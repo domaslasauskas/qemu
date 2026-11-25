@@ -41,6 +41,20 @@ config PCSPK
 config PL041
     bool
 
+config SGTL5000
+    bool
+    depends on I2C
+    default y if I2C_DEVICES
+
+config IMX6_SSI
+    bool
+
+config IMX6_AUDMUX
+    bool
+
+config IMX6_ASRC
+    bool
+
 config CS4231
     bool
 

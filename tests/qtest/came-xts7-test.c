@@ -1,0 +1,1957 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "libqtest.h"
+#include "libqos/i2c.h"
+#include "hw/i2c/imx_i2c.h"
+#include "qemu/bcd.h"
+#include "qobject/qdict.h"
+#include "qobject/qlist.h"
+#include <glib/gstdio.h>
+#include <unistd.h>
+
+#define RAM_BASE 0x10000000
+#define RAM_SIZE (512 * 1024 * 1024ULL)
+#define USDHC1_BASE 0x02190000
+#define USDHC2_BASE 0x02194000
+#define USDHC3_BASE 0x02198000
+#define USDHC4_BASE 0x0219c000
+#define SDHC_SYSAD 0x00
+#define SDHC_HOSTCTL 0x28
+#define I2C2_BASE 0x021a4000
+#define I2C3_BASE 0x021a8000
+#define ADV7280_ADDR 0x21
+#define PCF8563_ADDR 0x51
+#define AT24C01_ADDR 0x52
+#define SGTL5000_ADDR 0x0a
+#define ST1633I_ADDR 0x55
+#define SGTL5000_CHIP_ID 0x0000
+#define SGTL5000_CHIP_CLK_CTRL 0x0004
+#define SGTL5000_CHIP_ANA_POWER 0x0030
+#define SGTL5000_MAX_REG_OFFSET 0x013a
+#define GPIO5_BASE 0x020ac000
+#define GPIO4_BASE 0x020a8000
+#define GPIO3_BASE 0x020a4000
+#define GPIO1_BASE 0x0209c000
+#define GPIO_DATA 0x00
+#define GPIO_DIRECTION 0x04
+#define GPIO_PAD_STATUS 0x08
+#define GPIO_INTERRUPT_MASK 0x14
+#define GPIO_INTERRUPT_STATUS 0x18
+#define GPIO_LED_RED (1U << 23)
+#define GPIO_LED_BLUE (1U << 24)
+#define GPIO_FLOORCALL (1U << 6)
+#define GPIO_ALARMINPUT (1U << 3)
+#define GPIO_TOUCH_INT (1U << 7)
+#define GPIO_TOUCH_RESET (1U << 14)
+#define GPIO_ADV7280_PWRDWN (1U << 19)
+#define GPIO_ADV7280_RESET_N (1U << 11)
+#define GPIO_ADV7280_INTRQ (1U << 4)
+#define GPIO_ADV7280_VST (1U << 15)
+#define GPIO1_LOW_IRQ 66
+#define ST1633I_QOM_PATH "/machine/soc/i2c3/i2c-bus.2/child[0]"
+#define ADV7280_QOM_PATH "/machine/soc/i2c2/i2c-bus.1/child[3]"
+#define ST1633I_STATUS 0x01
+#define ST1633I_DEVICE_CONTROL 0x02
+#define ST1633I_RESOLUTION 0x04
+#define ST1633I_FW_REVISION 0x0c
+#define ST1633I_KEYS 0x11
+#define ST1633I_MAX_TOUCHES 0x3f
+#define ST1633I_SENSING_MODE 0xf0
+#define ST1633I_CHIP_ID 0xf4
+#define ANATOP_BASE 0x020c8000
+#define ANATOP_PLL1_CTRL 0x00
+#define ANATOP_PLL2_CTRL 0x30
+#define ANATOP_DIGPROG 0x260
+#define IMX6DL_REV1_3_DIGPROG 0x00610003
+#define ANATOP_PLL_LOCK (1U << 31)
+#define ANATOP_PLL_POWERDOWN (1U << 12)
+#define ANATOP_PLL2_DIV_SELECT (1U << 0)
+#define ANATOP_PLL1_DIV_SELECT 66U
+#define GPC_BASE 0x020dc000
+#define GPC_CNTR 0x000
+#define GPC_IMR1 0x008
+#define GPC_IMR2 0x00c
+#define GPC_IMR3 0x010
+#define GPC_IMR4 0x014
+#define GPC_GPU_PGC_CTRL 0x260
+#define GPC_GPU_PUPSCR 0x264
+#define GPC_GPU_PDNSCR 0x268
+#define MMDC0_BASE 0x021b0000
+#define MMDC1_BASE 0x021b4000
+#define AUDMUX_BASE 0x021d8000
+#define AUDMUX_PTCR1 0x00
+#define AUDMUX_PDCR1 0x04
+#define AUDMUX_PTCR4 0x18
+#define AUDMUX_PDCR4 0x1c
+#define AUDMUX_PTCR_MASK 0xfffff800
+#define AUDMUX_PDCR_MASK 0x0000f3ff
+#define ASRC_BASE 0x02034000
+#define ASRC_ASRCTR 0x00
+#define ASRC_ASRIER 0x04
+#define ASRC_ASRPM1 0x40
+#define ASRC_ASRPM2 0x44
+#define ASRC_ASRPM3 0x48
+#define ASRC_ASRPM4 0x4c
+#define ASRC_ASRPM5 0x50
+#define ASRC_ASRTFR1 0x54
+#define ASRC_ASR76K 0x98
+#define ASRC_ASR56K 0x9c
+#define ASRC_TF_BASE_MASK 0x00001fc0
+#define SDMA_BASE 0x020ec000
+#define SDMA_H_C0PTR 0x000
+#define SDMA_H_INTR 0x004
+#define SDMA_H_STATSTOP 0x008
+#define SDMA_H_START 0x00c
+#define SDMA_H_EVTOVR 0x010
+#define SDMA_H_DSPOVR 0x014
+#define SDMA_H_HOSTOVR 0x018
+#define SDMA_H_CONFIG 0x038
+#define SDMA_CHN0ADDR 0x05c
+#define SDMA_CHNPRI_0 0x100
+#define SDMA_CHNENBL0 0x200
+#define SDMA_H_CONFIG_MASK 0x00001813
+#define SSI1_BASE 0x02028000
+#define SSI_SCR 0x10
+#define SSI_STCR 0x1c
+#define SSI_SRCR 0x20
+#define SSI_SFCSR 0x2c
+#define MMDC_MDMISC 0x018
+#define MMDC_MAPSR 0x404
+#define MMDC_MAPSR_PSD (1U << 0)
+#define MMDC_MAPSR_PSS (1U << 4)
+#define MMDC_BOOT_MDMISC 0x00011740
+#define MMDC_BOOT_MAPSR 0x00011006
+#define SDHC_PRESENT_STATE 0x24
+#define SDHC_CARD_PRESENT (1 << 16)
+#define SDHC_ARGUMENT 0x08
+#define SDHC_CMDREG 0x0e
+#define SDHC_RSPREG0 0x10
+#define SDHC_BDATA 0x20
+#define SDHC_ADMASYSADDR 0x58
+#define SDHC_BLKSIZE 0x04
+#define SDHC_BLKCNT 0x06
+#define SDHC_TRNMOD 0x0c
+#define SDHC_CLKCON 0x2c
+#define SDHC_CMD_RESPONSE (3 << 0)
+#define SDHC_CMD_DATA_PRESENT (1 << 5)
+#define SDHC_TRNS_READ 0x0010
+#define SDHC_TRNS_DMA 0x0001
+#define SDHC_TRNS_BLK_CNT_EN 0x0002
+#define SDHC_CLOCK_ENABLE 0x0007
+#define SDHC_DATA_TRANSFER_STATE (0x00000f06)
+#define SDHC_CTRL_SDMA 0x00
+#define SDHC_CTRL_ADMA2_32 0x10
+#define SDIO_CMD(cmd) ((cmd) << 8)
+#define SDIO_CMD5_OCR 0x00ff8000
+#define SDIO_CMD52_WRITE (1U << 31)
+#define SDIO_FUNCTION1 (1U << 28)
+#define SDIO_R5_ERROR (1U << 11)
+#define SDIO_R5_FUNCTION_NUMBER (1U << 9)
+#define SDIO_R5_OUT_OF_RANGE (1U << 8)
+
+static gchar *create_test_image(void)
+{
+    gchar *path = NULL;
+    int fd = g_file_open_tmp("came-xts7-qtest-XXXXXX", &path, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, 4096), ==, 0);
+    close(fd);
+    return path;
+}
+
+static size_t count_trace_events(const gchar *trace, const gchar *event)
+{
+    const gchar *cursor = trace;
+    size_t count = 0;
+
+    while ((cursor = strstr(cursor, event))) {
+        count++;
+        cursor += strlen(event);
+    }
+    return count;
+}
+
+static void assert_trace_event_order(const gchar *trace,
+                                     const gchar * const *events,
+                                     size_t event_count)
+{
+    const gchar *cursor = trace;
+    size_t i;
+
+    for (i = 0; i < event_count; i++) {
+        cursor = strstr(cursor, events[i]);
+        g_assert_nonnull(cursor);
+        if (!cursor) {
+            return;
+        }
+        cursor += strlen(events[i]);
+    }
+}
+
+static void test_came_xts7_topology(void)
+{
+    gchar *sd_image = create_test_image();
+    gchar *emmc_image = create_test_image();
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    QDict *response;
+    QList *cpus;
+    uint32_t value;
+
+    trace_fd = g_file_open_tmp("came-xts7-ledtrace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-drive file=%s,format=raw,if=sd,index=0 "
+                      "-drive file=%s,format=raw,if=sd,index=2 "
+                      "-trace enable=led_set_intensity "
+                      "-trace enable=imx_gpio_write -trace file=%s",
+                      sd_image, emmc_image, trace_path);
+
+    response = qtest_qmp(qts, "{ 'execute': 'query-cpus-fast' }");
+    g_assert(qdict_haskey(response, "return"));
+    cpus = qdict_get_qlist(response, "return");
+    g_assert_cmpuint(qlist_size(cpus), ==, 2);
+    qobject_unref(response);
+
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_DIGPROG), ==,
+                    IMX6DL_REV1_3_DIGPROG);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_PLL1_CTRL), ==,
+                    ANATOP_PLL_LOCK | ANATOP_PLL1_DIV_SELECT);
+    qtest_writel(qts, ANATOP_BASE + ANATOP_PLL1_CTRL,
+                 ANATOP_PLL_POWERDOWN);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_PLL1_CTRL), ==,
+                    ANATOP_PLL_POWERDOWN);
+    qtest_writel(qts, ANATOP_BASE + ANATOP_PLL1_CTRL, ANATOP_PLL1_DIV_SELECT);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_PLL1_CTRL), ==,
+                    ANATOP_PLL_LOCK | ANATOP_PLL1_DIV_SELECT);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_PLL2_CTRL), ==,
+                    ANATOP_PLL_LOCK | ANATOP_PLL2_DIV_SELECT);
+    qtest_writel(qts, ANATOP_BASE + ANATOP_PLL2_CTRL,
+                 ANATOP_PLL_POWERDOWN);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_PLL2_CTRL), ==,
+                    ANATOP_PLL_POWERDOWN);
+    qtest_writel(qts, ANATOP_BASE + ANATOP_PLL2_CTRL, 0);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_PLL2_CTRL), ==,
+                    ANATOP_PLL_LOCK);
+    qtest_writel(qts, ANATOP_BASE + ANATOP_PLL2_CTRL,
+                 ANATOP_PLL2_DIV_SELECT);
+
+    value = 0x12345678;
+    qtest_memwrite(qts, RAM_BASE, &value, sizeof(value));
+    g_assert_cmphex(qtest_readl(qts, RAM_BASE), ==, value);
+    qtest_memwrite(qts, RAM_BASE + RAM_SIZE - sizeof(value), &value,
+                   sizeof(value));
+    g_assert_cmphex(qtest_readl(qts, RAM_BASE + RAM_SIZE - sizeof(value)),
+                    ==, value);
+
+    g_assert_cmphex(qtest_readl(qts, USDHC1_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_CARD_PRESENT, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_CARD_PRESENT, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC3_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_CARD_PRESENT, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC4_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_CARD_PRESENT, ==, 0);
+
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    (GPIO_FLOORCALL | GPIO_ALARMINPUT), ==,
+                    GPIO_FLOORCALL | GPIO_ALARMINPUT);
+    qtest_qom_set_bool(qts, "/machine", "floorcall-pressed", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_FLOORCALL, ==, 0);
+    qtest_qom_set_bool(qts, "/machine", "alarminput-pressed", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ALARMINPUT, ==, 0);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    (GPIO_FLOORCALL | GPIO_ALARMINPUT), ==, 0);
+    qtest_qom_set_bool(qts, "/machine", "floorcall-pressed", false);
+    qtest_qom_set_bool(qts, "/machine", "alarminput-pressed", false);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    (GPIO_FLOORCALL | GPIO_ALARMINPUT), ==,
+                    GPIO_FLOORCALL | GPIO_ALARMINPUT);
+
+    qtest_writel(qts, GPIO5_BASE + GPIO_DIRECTION,
+                 GPIO_LED_RED | GPIO_LED_BLUE);
+    g_assert_cmphex(qtest_readl(qts, GPIO5_BASE + GPIO_DIRECTION), ==,
+                    GPIO_LED_RED | GPIO_LED_BLUE);
+    qtest_writel(qts, GPIO5_BASE + GPIO_DATA, GPIO_LED_RED);
+    g_assert_cmphex(qtest_readl(qts, GPIO5_BASE + GPIO_DATA), ==,
+                    GPIO_LED_RED);
+    qtest_writel(qts, GPIO5_BASE + GPIO_DATA,
+                 GPIO_LED_RED | GPIO_LED_BLUE);
+    qtest_writel(qts, GPIO5_BASE + GPIO_DATA, GPIO_LED_BLUE);
+    qtest_writel(qts, GPIO5_BASE + GPIO_DATA, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIO5_BASE + GPIO_DATA), ==, 0);
+
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                           "desc:'LEDR' color:red intensity: 100%"));
+    g_assert_nonnull(strstr(trace,
+                           "desc:'LEDR' color:red intensity: 0%"));
+    g_assert_nonnull(strstr(trace,
+                           "desc:'LEDB' color:blue intensity: 100%"));
+    g_assert_nonnull(strstr(trace,
+                           "desc:'LEDB' color:blue intensity: 0%"));
+    g_assert_nonnull(strstr(trace,
+                           "/machine/soc/gpio5:[GDIR] <- 0x1800000"));
+    g_assert_nonnull(strstr(trace,
+                           "/machine/soc/gpio5:[DR] <- 0x1800000"));
+    g_assert_nonnull(strstr(trace, "/machine/soc/gpio5:[DR] <- 0x0"));
+    g_assert_cmpuint(count_trace_events(
+                         trace,
+                         "desc:'LEDR' color:red intensity: 100%"), ==, 2);
+    g_assert_cmpuint(count_trace_events(
+                         trace,
+                         "desc:'LEDR' color:red intensity: 0%"), ==, 3);
+    g_assert_cmpuint(count_trace_events(
+                         trace,
+                         "desc:'LEDB' color:blue intensity: 100%"), ==, 2);
+    g_assert_cmpuint(count_trace_events(
+                         trace,
+                         "desc:'LEDB' color:blue intensity: 0%"), ==, 3);
+    {
+        static const gchar * const events[] = {
+            "/machine/soc/gpio5:[GDIR] <- 0x1800000",
+            "desc:'LEDR' color:red intensity: 0%",
+            "desc:'LEDB' color:blue intensity: 0%",
+            "/machine/soc/gpio5:[DR] <- 0x800000",
+            "desc:'LEDR' color:red intensity: 100%",
+            "desc:'LEDB' color:blue intensity: 0%",
+            "/machine/soc/gpio5:[DR] <- 0x1800000",
+            "desc:'LEDR' color:red intensity: 100%",
+            "desc:'LEDB' color:blue intensity: 100%",
+            "/machine/soc/gpio5:[DR] <- 0x1000000",
+            "desc:'LEDR' color:red intensity: 0%",
+            "desc:'LEDB' color:blue intensity: 100%",
+            "/machine/soc/gpio5:[DR] <- 0x0",
+            "desc:'LEDR' color:red intensity: 0%",
+            "desc:'LEDB' color:blue intensity: 0%",
+        };
+
+        assert_trace_event_order(trace, events, ARRAY_SIZE(events));
+    }
+    g_free(trace);
+    g_unlink(trace_path);
+    g_free(trace_path);
+    g_unlink(sd_image);
+    g_unlink(emmc_image);
+    g_free(sd_image);
+    g_free(emmc_image);
+}
+
+static uint32_t came_xts7_sdio_command(QTestState *qts, uint32_t argument,
+                                       uint16_t command)
+{
+    qtest_writel(qts, USDHC2_BASE + SDHC_ARGUMENT, argument);
+    qtest_writew(qts, USDHC2_BASE + SDHC_CMDREG,
+                 command | SDHC_CMD_RESPONSE);
+    return qtest_readl(qts, USDHC2_BASE + SDHC_RSPREG0);
+}
+
+static uint32_t came_xts7_sdio_data_command(QTestState *qts,
+                                             uint32_t argument,
+                                             uint16_t command, bool write,
+                                             int dma_type)
+{
+    uint16_t transfer_mode = SDHC_TRNS_BLK_CNT_EN;
+
+    qtest_writeb(qts, USDHC2_BASE + SDHC_HOSTCTL,
+                 dma_type < 0 ? SDHC_CTRL_SDMA : dma_type);
+    if (!write) {
+        transfer_mode |= SDHC_TRNS_READ;
+    }
+    if (dma_type >= 0) {
+        transfer_mode |= SDHC_TRNS_DMA;
+        if (dma_type == SDHC_CTRL_ADMA2_32) {
+            qtest_writel(qts, USDHC2_BASE + SDHC_ADMASYSADDR,
+                         RAM_BASE + 0x100);
+        } else {
+            qtest_writel(qts, USDHC2_BASE + SDHC_SYSAD, RAM_BASE);
+        }
+    }
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKSIZE, 1);
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKCNT, 1);
+    qtest_writew(qts, USDHC2_BASE + SDHC_TRNMOD, transfer_mode);
+    qtest_writel(qts, USDHC2_BASE + SDHC_ARGUMENT, argument);
+    qtest_writew(qts, USDHC2_BASE + SDHC_CMDREG,
+                 command | SDHC_CMD_RESPONSE | SDHC_CMD_DATA_PRESENT);
+    return qtest_readl(qts, USDHC2_BASE + SDHC_RSPREG0);
+}
+
+static void came_xts7_sdio_read_bytes(QTestState *qts, uint32_t argument,
+                                      uint8_t *bytes, size_t len)
+{
+    size_t i;
+
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKSIZE, len);
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKCNT, 1);
+    qtest_writew(qts, USDHC2_BASE + SDHC_TRNMOD,
+                 SDHC_TRNS_READ | SDHC_TRNS_BLK_CNT_EN);
+    qtest_writel(qts, USDHC2_BASE + SDHC_ARGUMENT, argument);
+    qtest_writew(qts, USDHC2_BASE + SDHC_CMDREG,
+                 SDIO_CMD(53) | SDHC_CMD_RESPONSE | SDHC_CMD_DATA_PRESENT);
+
+    for (i = 0; i < len; i += 4) {
+        uint32_t value = qtest_readl(qts, USDHC2_BASE + SDHC_BDATA);
+        size_t count = MIN(len - i, sizeof(value));
+
+        memcpy(bytes + i, &value, count);
+    }
+}
+
+static void test_came_xts7_sdio(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7");
+    uint32_t response;
+
+    qtest_writew(qts, USDHC2_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    response = came_xts7_sdio_command(qts, SDIO_CMD5_OCR, SDIO_CMD(5));
+    g_assert_cmphex((response >> 28) & 0x7, ==, 1);
+    g_assert_cmphex(response & (1U << 31), !=, 0);
+
+    response = came_xts7_sdio_command(qts, 0, SDIO_CMD(3));
+    g_assert_cmphex(response >> 16, ==, 1);
+    came_xts7_sdio_command(qts, 1U << 16, SDIO_CMD(7));
+
+    /* The common CIS identifies the captured CSR product as 0x032a:0x0008. */
+    response = came_xts7_sdio_command(qts, 0x100e << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x08);
+    response = came_xts7_sdio_command(qts, 0x100d << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x03);
+
+    {
+        uint8_t cis[17];
+        uint8_t function_cis[44];
+
+        came_xts7_sdio_read_bytes(qts, (1U << 26) | (0x1000 << 9),
+                                  cis, sizeof(cis));
+        g_assert_cmphex(cis[0], ==, 0x21);
+        g_assert_cmphex(cis[1], ==, 0x02);
+        g_assert_cmphex(cis[4], ==, 0x22);
+        g_assert_cmphex(cis[5], ==, 0x04);
+        g_assert_cmphex(cis[10], ==, 0x20);
+        g_assert_cmphex(cis[11], ==, 0x04);
+        g_assert_cmphex(cis[12], ==, 0x2a);
+        g_assert_cmphex(cis[13], ==, 0x03);
+        g_assert_cmphex(cis[14], ==, 0x08);
+        g_assert_cmphex(cis[15], ==, 0x00);
+        g_assert_cmphex(cis[16], ==, 0xff);
+
+        came_xts7_sdio_read_bytes(qts,
+            (1U << 26) | (0x2000 << 9) | sizeof(function_cis),
+            function_cis, sizeof(function_cis));
+        g_assert_cmphex(function_cis[0], ==, 0x21);
+        g_assert_cmphex(function_cis[1], ==, 0x02);
+        g_assert_cmphex(function_cis[4], ==, 0x22);
+        g_assert_cmphex(function_cis[5], ==, 0x2a);
+        g_assert_cmphex(function_cis[6], ==, 0x01);
+        g_assert_cmphex(function_cis[18], ==, 0x00);
+        g_assert_cmphex(function_cis[19], ==, 0x02);
+    }
+
+    /* Function 1 rejects direct reads until the driver enables it. */
+    response = came_xts7_sdio_command(qts,
+        SDIO_FUNCTION1 | (0x1fd02 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & SDIO_R5_FUNCTION_NUMBER, !=, 0);
+
+    /* Enable function 1 and read the version register reported by the driver. */
+    response = came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x02 << 9) | 0x02, SDIO_CMD(52));
+    response = came_xts7_sdio_command(qts, 0x03 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x02);
+
+    response = came_xts7_sdio_command(qts,
+        SDIO_FUNCTION1 | (0x1fd02 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & SDIO_R5_FUNCTION_NUMBER, ==, 0);
+
+    response = came_xts7_sdio_command(qts,
+        SDIO_FUNCTION1 | (0x100 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+
+    {
+        const uint8_t chip_version[] = { 0x22, 0x3a };
+        uint8_t read_data[sizeof(chip_version)];
+        uint32_t transfer = SDIO_FUNCTION1 | (1U << 26) |
+                            (0x1fd02 << 9) | sizeof(chip_version);
+
+        came_xts7_sdio_read_bytes(qts, transfer, read_data,
+                                  sizeof(read_data));
+        g_assert_cmpmem(read_data, sizeof(read_data), chip_version,
+                        sizeof(chip_version));
+    }
+
+    response = came_xts7_sdio_command(qts,
+        SDIO_FUNCTION1 | (0x1fd02 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x22);
+    response = came_xts7_sdio_command(qts,
+        SDIO_FUNCTION1 | (0x1fd03 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x3a);
+
+    /* Rejected CMD53 commands return R5 status without starting data. */
+    response = came_xts7_sdio_data_command(qts,
+        SDIO_FUNCTION1 | (0x100 << 9) | 1, SDIO_CMD(53), false, -1);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+    response = came_xts7_sdio_data_command(qts,
+        SDIO_CMD52_WRITE | SDIO_FUNCTION1 | (0x100 << 9) | 1,
+        SDIO_CMD(53), true, -1);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+
+    /* Rejected SDMA requests must leave card and guest memory untouched. */
+    qtest_writeb(qts, RAM_BASE, 0xa5);
+    response = came_xts7_sdio_data_command(qts,
+        SDIO_FUNCTION1 | (0x100 << 9) | 1, SDIO_CMD(53), false,
+        SDHC_CTRL_SDMA);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, RAM_BASE), ==, 0xa5);
+
+    response = came_xts7_sdio_data_command(qts,
+        SDIO_CMD52_WRITE | SDIO_FUNCTION1 | (0x100 << 9) | 1,
+        SDIO_CMD(53), true, SDHC_CTRL_SDMA);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, RAM_BASE), ==, 0xa5);
+
+    /* Same checks with the ADMA2 mode advertised by the i.MX6 USDHC. */
+    {
+        uint8_t descriptor[] = {
+            0x23, 0x00, 0x01, 0x00, 0x00, 0x02, 0x00, 0x10
+        };
+
+        qtest_memwrite(qts, RAM_BASE + 0x100, descriptor,
+                       sizeof(descriptor));
+        qtest_writeb(qts, RAM_BASE + 0x200, 0xa5);
+        response = came_xts7_sdio_data_command(qts,
+            SDIO_FUNCTION1 | (0x100 << 9) | 1, SDIO_CMD(53), false,
+            SDHC_CTRL_ADMA2_32);
+        g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+        g_assert_cmphex(qtest_readl(qts,
+                        USDHC2_BASE + SDHC_PRESENT_STATE) &
+                        SDHC_DATA_TRANSFER_STATE, ==, 0);
+        g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+        g_assert_cmphex(qtest_readb(qts, RAM_BASE + 0x200), ==, 0xa5);
+
+        response = came_xts7_sdio_data_command(qts,
+            SDIO_CMD52_WRITE | SDIO_FUNCTION1 | (0x100 << 9) | 1,
+            SDIO_CMD(53), true, SDHC_CTRL_ADMA2_32);
+        g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+        g_assert_cmphex(qtest_readl(qts,
+                        USDHC2_BASE + SDHC_PRESENT_STATE) &
+                        SDHC_DATA_TRANSFER_STATE, ==, 0);
+        g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+        g_assert_cmphex(qtest_readb(qts, RAM_BASE + 0x200), ==, 0xa5);
+    }
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_rtc(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7");
+    IMXI2C i2c;
+    uint8_t set_time[] = { 0x02, 0x56, 0x34, 0x12, 0x03, 0x04, 0x05, 0x26 };
+    uint8_t reg = 0;
+    uint8_t reset_regs[3];
+    uint8_t values[7];
+
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+    i2c.parent.send(&i2c.parent, PCF8563_ADDR, &reg, 1);
+    i2c.parent.recv(&i2c.parent, PCF8563_ADDR, reset_regs,
+                    sizeof(reset_regs));
+    g_assert_cmphex(reset_regs[0], ==, 0x08);
+    g_assert_cmphex(reset_regs[1], ==, 0x00);
+    g_assert_cmphex(reset_regs[2] & 0x80, ==, 0x80);
+
+    reg = 0x09;
+    i2c.parent.send(&i2c.parent, PCF8563_ADDR, &reg, 1);
+    i2c.parent.recv(&i2c.parent, PCF8563_ADDR, values, 1);
+    g_assert_cmphex(values[0] & 0x80, ==, 0x80);
+
+    i2c.parent.send(&i2c.parent, PCF8563_ADDR, set_time, sizeof(set_time));
+    reg = 0x02;
+    i2c.parent.send(&i2c.parent, PCF8563_ADDR, &reg, 1);
+    i2c.parent.recv(&i2c.parent, PCF8563_ADDR, values, sizeof(values));
+
+    g_assert_cmphex(values[0] & 0x80, ==, 0x00);
+    g_assert_cmpuint(from_bcd(values[1] & 0x7f), ==, 34);
+    g_assert_cmpuint(from_bcd(values[2] & 0x3f), ==, 12);
+    g_assert_cmpuint(from_bcd(values[3] & 0x3f), ==, 3);
+    g_assert_cmpuint(values[4] & 0x07, ==, 4);
+    g_assert_cmpuint(from_bcd(values[5] & 0x1f), ==, 5);
+    g_assert_cmpuint(from_bcd(values[6]), ==, 26);
+
+    {
+        uint8_t stop[] = { 0x00, 0x20 };
+        uint8_t frozen_time[] = {
+            0x02, 0x10, 0x34, 0x12, 0x03, 0x04, 0x85, 0x26
+        };
+        uint8_t resume[] = { 0x00, 0x00 };
+
+        i2c.parent.send(&i2c.parent, PCF8563_ADDR, stop, sizeof(stop));
+        i2c.parent.send(&i2c.parent, PCF8563_ADDR, frozen_time,
+                        sizeof(frozen_time));
+        reg = 0x02;
+        i2c.parent.send(&i2c.parent, PCF8563_ADDR, &reg, 1);
+        i2c.parent.recv(&i2c.parent, PCF8563_ADDR, values, sizeof(values));
+        g_assert_cmphex(values[0], ==, 0x10);
+        g_assert_cmphex(values[5], ==, 0x85);
+        g_assert_cmphex(values[6], ==, 0x26);
+        i2c.parent.send(&i2c.parent, PCF8563_ADDR, resume, sizeof(resume));
+    }
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_eeprom(void)
+{
+    static const uint8_t captured_prefix[] = {
+        0x01, 0x00, 0x13, 0xff, 0x4c, 0x00, 0x61, 0xdd,
+        0x17, 0x09, 0x1a,
+    };
+    QTestState *qts = qtest_init("-machine came-xts7");
+    IMXI2C i2c;
+    uint8_t expected[128];
+    uint8_t actual[128];
+    uint8_t pointer;
+    uint8_t write[] = { 0x10, 0xa5 };
+    uint8_t value;
+
+    memset(expected, 0xff, sizeof(expected));
+    memcpy(expected, captured_prefix, sizeof(captured_prefix));
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+
+    /* Read the entire captured 24C01 image through the i.MX6 I2C2 MMIO path. */
+    pointer = 0;
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
+    i2c.parent.recv(&i2c.parent, AT24C01_ADDR, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+
+    /* The generic AT24 model remains writable. */
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, write, sizeof(write));
+    pointer = write[0];
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
+    i2c.parent.recv(&i2c.parent, AT24C01_ADDR, &value, 1);
+    g_assert_cmphex(value, ==, write[1]);
+    expected[write[0]] = write[1];
+
+    /* Device reset clears the address pointer and keeps the data contents. */
+    pointer = 0x7f;
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    i2c.parent.recv(&i2c.parent, AT24C01_ADDR, &value, 1);
+    g_assert_cmphex(value, ==, expected[0]);
+
+    pointer = 0;
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
+    i2c.parent.recv(&i2c.parent, AT24C01_ADDR, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+
+    qtest_quit(qts);
+}
+
+static void qtest_qom_set_uint32(QTestState *qts, const char *path,
+                                 const char *property, uint32_t value)
+{
+    QDict *response = qtest_qmp(qts,
+        "{ 'execute': 'qom-set', 'arguments': "
+        "{ 'path': %s, 'property': %s, 'value': %u } }",
+        path, property, value);
+
+    g_assert(qdict_haskey(response, "return"));
+    qobject_unref(response);
+}
+
+static void st1633i_i2c_read(IMXI2C *i2c, uint8_t reg, uint8_t *bytes,
+                             size_t length)
+{
+    i2c->parent.send(&i2c->parent, ST1633I_ADDR, &reg, 1);
+    i2c->parent.recv(&i2c->parent, ST1633I_ADDR, bytes, length);
+}
+
+static void st1633i_i2c_write(IMXI2C *i2c, uint8_t reg, uint8_t value)
+{
+    uint8_t bytes[] = { reg, value };
+
+    i2c->parent.send(&i2c->parent, ST1633I_ADDR, bytes, sizeof(bytes));
+}
+
+static void adv7280_i2c_read(IMXI2C *i2c, uint8_t reg, uint8_t *bytes,
+                             size_t length)
+{
+    i2c->parent.send(&i2c->parent, ADV7280_ADDR, &reg, 1);
+    i2c->parent.recv(&i2c->parent, ADV7280_ADDR, bytes, length);
+}
+
+static void adv7280_i2c_write(IMXI2C *i2c, uint8_t reg, uint8_t value)
+{
+    uint8_t bytes[] = { reg, value };
+
+    i2c->parent.send(&i2c->parent, ADV7280_ADDR, bytes, sizeof(bytes));
+}
+
+static void adv7280_i2c_write_expect_nack(IMXI2C *i2c, uint8_t addr,
+                                           const uint8_t *bytes, size_t len,
+                                           int nack_index)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+    size_t index;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IBB, !=, 0);
+
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, addr << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, !=, 0);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+
+    for (index = 0; index < len; index++) {
+        bool expected_ack = index != nack_index;
+
+        qtest_writeb(qts, i2c->addr + I2DR_ADDR, bytes[index]);
+        status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+        if (!expected_ack) {
+            /* The i.MX controller ends a transfer on a slave NACK. */
+            g_assert_cmphex(status & I2SR_IIF, ==, 0);
+            g_assert_cmphex(status & I2SR_RXAK, !=, 0);
+            control &= ~(I2CR_MSTA | I2CR_MTX);
+            qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+            status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+            g_assert_cmphex(status & I2SR_IBB, ==, 0);
+            return;
+        }
+        g_assert_cmphex(status & I2SR_IIF, !=, 0);
+        g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+        qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    }
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IBB, ==, 0);
+}
+
+static void adv7280_i2c_address_expect_nack(IMXI2C *i2c)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IBB, !=, 0);
+
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, ADV7280_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, ==, 0);
+    g_assert_cmphex(status & I2SR_RXAK, !=, 0);
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IBB, ==, 0);
+}
+
+static void adv7280_i2c_address_expect_ack(IMXI2C *i2c)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IBB, !=, 0);
+
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, ADV7280_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, !=, 0);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IBB, ==, 0);
+}
+
+static void adv7280_check_reset_registers(IMXI2C *i2c,
+                                          const uint8_t *registers,
+                                          const uint8_t *values,
+                                          size_t count)
+{
+    uint8_t value;
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        adv7280_i2c_read(i2c, registers[i], &value, 1);
+        g_assert_cmphex(value, ==, values[i]);
+    }
+}
+
+static void test_came_xts7_adv7280(void)
+{
+    static const uint8_t reset_regs[] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x07, 0x08, 0x0a,
+        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11,
+    };
+    static const uint8_t reset_values[] = {
+        0x0e, 0xc8, 0x04, 0x4c, 0x35, 0x7f, 0x80, 0x00,
+        0x00, 0x36, 0x7c, 0x00, 0x20, 0x00, 0x42,
+    };
+    gchar *trace_path = NULL;
+    gchar *trace;
+    uint8_t defaults[5];
+    uint8_t control[4];
+    uint8_t value;
+    int trace_fd;
+    QTestState *qts;
+    IMXI2C i2c;
+    uint32_t gpio4_data;
+    uint32_t gpio4_direction;
+    uint32_t gpio3_data;
+    uint32_t gpio3_direction;
+    size_t i;
+    const uint8_t invalid_subaddress[] = { 0x05 };
+    const uint8_t non_user_subaddress[] = { 0x00 };
+    const uint8_t software_reset[] = { 0x0f, 0x80 };
+    static const uint8_t map_values[] = { 0x00, 0x20, 0x40, 0x60 };
+
+    trace_fd = g_file_open_tmp("came-xts7-adv7280-trace-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=adv7280_register_read "
+                      "-trace enable=adv7280_register_write "
+                      "-trace enable=adv7280_map_select "
+                      "-trace enable=adv7280_powerdown "
+                      "-trace enable=adv7280_reset "
+                      "-trace enable=adv7280_reset_pin "
+                      "-trace enable=adv7280_gpio "
+                      "-trace enable=adv7280_unimplemented "
+                      "-trace file=%s", trace_path);
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+
+    /* GPIO_RESET: release the captured initially-in-reset, active-low line. */
+    gpio4_data = qtest_readl(qts, GPIO4_BASE + GPIO_DATA) |
+                 GPIO_ADV7280_RESET_N;
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, gpio4_data);
+    gpio4_direction = qtest_readl(qts, GPIO4_BASE + GPIO_DIRECTION) |
+                      GPIO_ADV7280_RESET_N;
+    qtest_writel(qts, GPIO4_BASE + GPIO_DIRECTION, gpio4_direction);
+    qtest_clock_step(qts, 5000000);
+
+    /* RESET_DEFAULTS: published byte defaults, power state and silicon ID. */
+    adv7280_i2c_read(&i2c, 0x00, defaults, sizeof(defaults));
+    g_assert_cmpmem(defaults, sizeof(defaults),
+                    ((uint8_t[]) { 0x0e, 0xc8, 0x04, 0x4c, 0x35 }), 5);
+    adv7280_i2c_read(&i2c, 0x0e, control, sizeof(control));
+    g_assert_cmpmem(control, sizeof(control),
+                    ((uint8_t[]) { 0x00, 0x20, 0x00, 0x42 }), 4);
+    adv7280_check_reset_registers(&i2c, reset_regs, reset_values,
+                                  ARRAY_SIZE(reset_regs));
+
+    /* REGISTER_ACCESS and IDENT: storage is writable; identity is read-only. */
+    adv7280_i2c_write(&i2c, 0x00, 0x5a);
+    adv7280_i2c_read(&i2c, 0x00, &value, 1);
+    g_assert_cmphex(value, ==, 0x5a);
+    adv7280_i2c_write(&i2c, 0x11, 0x00);
+    adv7280_i2c_read(&i2c, 0x11, &value, 1);
+    g_assert_cmphex(value, ==, 0x42);
+
+    /* POWERDOWN: both the software bit and raw PWRDWN pin leave I2C usable. */
+    adv7280_i2c_write(&i2c, 0x0f, 0x00);
+    gpio3_data = qtest_readl(qts, GPIO3_BASE + GPIO_DATA) &
+                 ~GPIO_ADV7280_PWRDWN;
+    qtest_writel(qts, GPIO3_BASE + GPIO_DATA, gpio3_data);
+    gpio3_direction = qtest_readl(qts, GPIO3_BASE + GPIO_DIRECTION) |
+                      GPIO_ADV7280_PWRDWN;
+    qtest_writel(qts, GPIO3_BASE + GPIO_DIRECTION, gpio3_direction);
+    adv7280_i2c_read(&i2c, 0x11, &value, 1);
+    g_assert_cmphex(value, ==, 0x42);
+    gpio3_data |= GPIO_ADV7280_PWRDWN;
+    qtest_writel(qts, GPIO3_BASE + GPIO_DATA, gpio3_data);
+    adv7280_i2c_write(&i2c, 0x0f, 0x20);
+    adv7280_i2c_read(&i2c, 0x11, &value, 1);
+    g_assert_cmphex(value, ==, 0x42);
+    adv7280_i2c_write(&i2c, 0x0f, 0x00);
+
+    /* MAP_SELECT: User only; other documented maps and selector 11 fail closed. */
+    for (i = 0; i < ARRAY_SIZE(map_values); i++) {
+        adv7280_i2c_write(&i2c, 0x0e, map_values[i]);
+        adv7280_i2c_read(&i2c, 0x0e, &value, 1);
+        g_assert_cmphex(value, ==, map_values[i]);
+        if (map_values[i]) {
+            adv7280_i2c_write_expect_nack(&i2c, ADV7280_ADDR,
+                                          non_user_subaddress,
+                                          sizeof(non_user_subaddress), 0);
+        }
+    }
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+
+    /* Unsupported subaddresses are NACKed at the subaddress byte. */
+    adv7280_i2c_write_expect_nack(&i2c, ADV7280_ADDR, invalid_subaddress,
+                                  sizeof(invalid_subaddress), 0);
+
+    /* RESET_N shorter than 5 ms preserves state; 5 ms restores defaults. */
+    gpio4_data = qtest_readl(qts, GPIO4_BASE + GPIO_DATA) |
+                 GPIO_ADV7280_RESET_N;
+    adv7280_i2c_write(&i2c, 0x00, 0x6b);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA,
+                 gpio4_data & ~GPIO_ADV7280_RESET_N);
+    qtest_clock_step(qts, 4000000);
+    adv7280_i2c_address_expect_nack(&i2c);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, gpio4_data);
+    adv7280_i2c_address_expect_ack(&i2c);
+    qtest_clock_step(qts, 5000000);
+    adv7280_i2c_read(&i2c, 0x00, &value, 1);
+    g_assert_cmphex(value, ==, 0x6b);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA,
+                 gpio4_data & ~GPIO_ADV7280_RESET_N);
+    qtest_clock_step(qts, 5000000);
+    adv7280_i2c_address_expect_nack(&i2c);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, gpio4_data);
+    adv7280_i2c_address_expect_ack(&i2c);
+    qtest_clock_step(qts, 5000000);
+    adv7280_i2c_read(&i2c, 0x00, &value, 1);
+    g_assert_cmphex(value, ==, 0x0e);
+    adv7280_check_reset_registers(&i2c, reset_regs, reset_values,
+                                  ARRAY_SIZE(reset_regs));
+
+    /* NACK during the 2 ms reset, then honor the 5 ms recommended wait. */
+    adv7280_i2c_write_expect_nack(&i2c, ADV7280_ADDR, software_reset,
+                                  sizeof(software_reset), 1);
+    adv7280_i2c_address_expect_nack(&i2c);
+    qtest_clock_step(qts, 2000000);
+    adv7280_i2c_address_expect_ack(&i2c);
+    qtest_clock_step(qts, 5000000);
+    adv7280_i2c_read(&i2c, 0x00, &value, 1);
+    g_assert_cmphex(value, ==, 0x0e);
+    adv7280_i2c_read(&i2c, 0x0f, &value, 1);
+    g_assert_cmphex(value, ==, 0x20);
+    adv7280_check_reset_registers(&i2c, reset_regs, reset_values,
+                                  ARRAY_SIZE(reset_regs));
+
+    /* Captured raw GPIO outputs route to GPIO1_4 and GPIO4_15. */
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "intrq-level-high", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "intrq-level-high", false);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "vst-level-high", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO4_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_VST, ==, GPIO_ADV7280_VST);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "vst-level-high", false);
+    g_assert_cmphex(qtest_readl(qts, GPIO4_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_VST, ==, 0);
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "map=0 reg=0x11 value=0x42"));
+    g_assert_nonnull(strstr(trace, "map=2"));
+    g_assert_nonnull(strstr(trace, "map=3 reg=0x00 is_write=0"));
+    g_assert_nonnull(strstr(trace, "effective=1"));
+    g_assert_nonnull(strstr(trace, "effective=0"));
+    g_assert_nonnull(strstr(trace, "reg=0x05 is_write=0"));
+    g_assert_nonnull(strstr(trace, "software asserted=1 applied=1"));
+    g_assert_nonnull(strstr(trace, "asserted=1 applied=1"));
+    g_assert_nonnull(strstr(trace, "intrq level=1"));
+    g_assert_nonnull(strstr(trace, "vst level=1"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_st1633i(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    IMXI2C i2c;
+    uint8_t status;
+    uint8_t resolution[3];
+    uint8_t firmware[4];
+    uint8_t identity[3];
+    uint8_t value;
+    uint8_t points[5];
+    const uint8_t point_sample[] = { 0x00, 0xa1, 0xab, 0x2d, 0 };
+
+    trace_fd = g_file_open_tmp("came-xts7-st1633i-trace-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=st1633i_register_read "
+                      "-trace enable=st1633i_register_write "
+                      "-trace enable=st1633i_unimplemented "
+                      "-trace enable=st1633i_touch_update "
+                      "-trace enable=st1633i_irq "
+                      "-trace enable=st1633i_reset_pin "
+                      "-trace file=%s", trace_path);
+    imx_i2c_init(&i2c, qts, I2C3_BASE);
+
+    /* IDENTITY_READ, PROBE_SEQUENCE: captured driver probe values. */
+    st1633i_i2c_read(&i2c, ST1633I_STATUS, &status, 1);
+    g_assert_cmphex(status, ==, 0);
+    st1633i_i2c_read(&i2c, ST1633I_RESOLUTION, resolution,
+                     sizeof(resolution));
+    g_assert_cmphex(resolution[0], ==, 0x42);
+    g_assert_cmphex(resolution[1], ==, 0x00);
+    g_assert_cmphex(resolution[2], ==, 0x58);
+    g_assert_cmpuint(((resolution[0] & 0xf0) << 4) | resolution[1], ==,
+                     1024);
+    g_assert_cmpuint(((resolution[0] & 0x0f) << 8) | resolution[2], ==,
+                     600);
+    st1633i_i2c_read(&i2c, ST1633I_CHIP_ID, identity, sizeof(identity));
+    g_assert_cmphex(identity[0], ==, 6);
+    g_assert_cmphex(identity[1], ==, 21);
+    g_assert_cmphex(identity[2], ==, 12);
+    st1633i_i2c_read(&i2c, ST1633I_FW_REVISION, firmware,
+                     sizeof(firmware));
+    g_assert_cmphex(firmware[0], ==, 5);
+    g_assert_cmphex(firmware[1], ==, 11);
+    g_assert_cmphex(firmware[2], ==, 3);
+    g_assert_cmphex(firmware[3], ==, 23);
+    /* The driver selects protocol A from chip ID 6 and reads sensing at 0xf0. */
+    st1633i_i2c_read(&i2c, ST1633I_SENSING_MODE, &value, 1);
+    g_assert_cmphex(value & 0x03, ==, 2);
+    /* Generic I2C_PROTOCOL (0x3e) is not read by the captured chip-ID path. */
+    st1633i_i2c_read(&i2c, 0x3e, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    st1633i_i2c_read(&i2c, ST1633I_MAX_TOUCHES, &value, 1);
+    g_assert_cmphex(value, ==, 1);
+
+    /* Reserved offsets return zero and captured identity bytes stay read-only. */
+    st1633i_i2c_read(&i2c, 0x0a, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    st1633i_i2c_write(&i2c, 0x0a, 0x5a);
+    /* This single-contact protocol-A variant has no protocol-B slot 1. */
+    st1633i_i2c_read(&i2c, 0x16, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    st1633i_i2c_write(&i2c, 0x16, 0x5a);
+    st1633i_i2c_read(&i2c, 0x16, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    st1633i_i2c_write(&i2c, ST1633I_CHIP_ID, 0);
+    st1633i_i2c_read(&i2c, ST1633I_CHIP_ID, &value, 1);
+    g_assert_cmphex(value, ==, 6);
+
+    /* TOUCH_RELEASE: idle has no valid point and IRQ is deasserted high. */
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points), (uint8_t[5]){ 0 }, 5);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
+
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_MASK, GPIO_TOUCH_INT);
+    /* TOUCH_ASSERT: report one protocol-A point with its four-byte stride. */
+    qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-x", 0x2ab);
+    qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-y", 0x12d);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", true);
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points), point_sample,
+                    sizeof(point_sample));
+    /* Protocol A uses a four-byte stride; byte 4 is ignored by the driver. */
+    g_assert_cmphex(points[4], ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS) &
+                    GPIO_TOUCH_INT, ==, GPIO_TOUCH_INT);
+    g_assert_true(qtest_get_irq(qts, GPIO1_LOW_IRQ));
+
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", false);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+    g_assert_false(qtest_get_irq(qts, GPIO1_LOW_IRQ));
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmphex(points[1] & 0x80, ==, 0);
+
+    /* Host coordinates outside the captured panel dimensions are clamped. */
+    qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-x", UINT32_MAX);
+    qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-y", UINT32_MAX);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", true);
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points),
+                    ((uint8_t[]) { 0x00, 0xb2, 0xff, 0x57, 0 }), 5);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", false);
+
+    /* HARDWARE_RESET: GPIO4_14 is the captured active-low reset input. */
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DIRECTION, GPIO_TOUCH_RESET);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    st1633i_i2c_write(&i2c, ST1633I_DEVICE_CONTROL, 0x5a);
+    st1633i_i2c_read(&i2c, ST1633I_DEVICE_CONTROL, &value, 1);
+    g_assert_cmphex(value, ==, 0x5a);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, 0);
+    st1633i_i2c_read(&i2c, ST1633I_DEVICE_CONTROL, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points), (uint8_t[5]){ 0 }, 5);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
+    st1633i_i2c_read(&i2c, ST1633I_CHIP_ID, identity, sizeof(identity));
+    g_assert_cmphex(identity[0], ==, 6);
+    g_assert_cmphex(identity[1], ==, 21);
+    g_assert_cmphex(identity[2], ==, 12);
+    st1633i_i2c_read(&i2c, ST1633I_SENSING_MODE, &value, 1);
+    g_assert_cmphex(value, ==, 2);
+
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "reg=0xf4 value=0x06"));
+    g_assert_nonnull(strstr(trace, "reg=0x04 value=0x42"));
+    g_assert_nonnull(strstr(trace, "reg=0x0a is_write=0 value=0x00"));
+    g_assert_nonnull(strstr(trace, "reg=0x0a is_write=1 value=0x5a"));
+    g_assert_nonnull(strstr(trace, "reg=0x3e is_write=0 value=0x00"));
+    g_assert_nonnull(strstr(trace, "reg=0x16 is_write=0 value=0x00"));
+    g_assert_nonnull(strstr(trace, "reg=0x16 is_write=1 value=0x5a"));
+    g_assert_nonnull(strstr(trace, "reg=0xf4 is_write=1 value=0x00"));
+    g_assert_nonnull(strstr(trace, "active=1 x=683 y=301"));
+    g_assert_nonnull(strstr(trace, "active=1 x=1023 y=599"));
+    g_assert_nonnull(strstr(trace, "asserted=1"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void sgtl5000_i2c_write(IMXI2C *i2c, uint16_t reg,
+                               const uint16_t *values, size_t nvalues)
+{
+    uint8_t *buffer = g_malloc(2 + 2 * nvalues);
+    size_t i;
+
+    buffer[0] = reg >> 8;
+    buffer[1] = reg;
+    for (i = 0; i < nvalues; i++) {
+        buffer[2 + 2 * i] = values[i] >> 8;
+        buffer[3 + 2 * i] = values[i];
+    }
+    i2c->parent.send(&i2c->parent, SGTL5000_ADDR, buffer,
+                     2 + 2 * nvalues);
+    g_free(buffer);
+}
+
+static void sgtl5000_i2c_read(IMXI2C *i2c, uint16_t reg,
+                              uint8_t *buffer, uint16_t length)
+{
+    uint8_t address[] = { reg >> 8, reg };
+
+    i2c->parent.send(&i2c->parent, SGTL5000_ADDR, address, sizeof(address));
+    i2c->parent.recv(&i2c->parent, SGTL5000_ADDR, buffer, length);
+}
+
+static void sgtl5000_i2c_read_repeated_start(IMXI2C *i2c, uint16_t reg,
+                                              uint8_t *buffer,
+                                              uint16_t length)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX |
+                      I2CR_TXAK;
+    uint8_t status;
+    uint8_t address[] = { reg >> 8, reg };
+    size_t i;
+
+    g_assert_cmpuint(length, >, 0);
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, SGTL5000_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert((status & I2SR_IIF) != 0);
+    g_assert((status & I2SR_RXAK) == 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+
+    for (i = 0; i < sizeof(address); i++) {
+        qtest_writeb(qts, i2c->addr + I2DR_ADDR, address[i]);
+        status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+        g_assert((status & I2SR_IIF) != 0);
+        g_assert((status & I2SR_RXAK) == 0);
+        qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    }
+
+    /* Keep master mode asserted and set RSTA to issue a repeated START. */
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control | I2CR_RSTA);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert((status & I2SR_IBB) != 0);
+
+    /* The regular receive helper issues the read address without a new STOP. */
+    i2c->parent.recv(&i2c->parent, SGTL5000_ADDR, buffer, length);
+}
+
+static void test_came_xts7_sgtl5000(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    IMXI2C i2c;
+    const uint16_t control_words[] = { 0x1234, 0xabcd };
+    const uint16_t power_value[] = { 0x7260 };
+    const uint16_t alternate_id[] = { 0xdead };
+    const uint16_t outside_value[] = { 0xbeef };
+    uint8_t id[2];
+    uint8_t words[4];
+    uint8_t readback[2];
+    uint8_t incomplete[] = { 0x00, 0x24, 0xaa };
+
+    trace_fd = g_file_open_tmp("came-xts7-sgtl5000-trace-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=sgtl5000_reset "
+                      "-trace enable=sgtl5000_register_read "
+                      "-trace enable=sgtl5000_register_write "
+                      "-trace enable=sgtl5000_unimplemented "
+                      "-trace file=%s", trace_path);
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+
+    /* CHIP_ID returns the captured part and revision bytes, MSB first. */
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ID, id, sizeof(id));
+    g_assert_cmphex(id[0], ==, 0xa0);
+    g_assert_cmphex(id[1], ==, 0x11);
+
+    /* The real Linux codec probe uses a repeated-START register read. */
+    sgtl5000_i2c_read_repeated_start(&i2c, SGTL5000_CHIP_ID,
+                                     id, sizeof(id));
+    g_assert_cmphex(id[0], ==, 0xa0);
+    g_assert_cmphex(id[1], ==, 0x11);
+
+    /* CHIP_ID is read-only. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ID, alternate_id,
+                       ARRAY_SIZE(alternate_id));
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ID, id, sizeof(id));
+    g_assert_cmphex(id[0], ==, 0xa0);
+    g_assert_cmphex(id[1], ==, 0x11);
+
+    /* Two complete words write and read back with address auto-increment. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL, control_words,
+                       ARRAY_SIZE(control_words));
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, words, sizeof(words));
+    g_assert_cmphex(words[0], ==, 0x12);
+    g_assert_cmphex(words[1], ==, 0x34);
+    g_assert_cmphex(words[2], ==, 0xab);
+    g_assert_cmphex(words[3], ==, 0xcd);
+
+    /* An incomplete I2C data pair does not commit its high byte. */
+    i2c.parent.send(&i2c.parent, SGTL5000_ADDR, incomplete,
+                    sizeof(incomplete));
+    sgtl5000_i2c_read(&i2c, 0x0024, readback, sizeof(readback));
+    g_assert_cmphex(readback[0], ==, 0x00);
+    g_assert_cmphex(readback[1], ==, 0x00);
+
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ANA_POWER, power_value,
+                       ARRAY_SIZE(power_value));
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_POWER, readback,
+                      sizeof(readback));
+    g_assert_cmphex(readback[0], ==, 0x72);
+    g_assert_cmphex(readback[1], ==, 0x60);
+
+    /* Out-of-window reads are zero and writes are discarded by policy. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_MAX_REG_OFFSET + 2, outside_value,
+                       ARRAY_SIZE(outside_value));
+    sgtl5000_i2c_read(&i2c, SGTL5000_MAX_REG_OFFSET + 2,
+                      readback, sizeof(readback));
+    g_assert_cmphex(readback[0], ==, 0x00);
+    g_assert_cmphex(readback[1], ==, 0x00);
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL + 1, outside_value,
+                       ARRAY_SIZE(outside_value));
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL + 1,
+                      readback, sizeof(readback));
+    g_assert_cmphex(readback[0], ==, 0x00);
+    g_assert_cmphex(readback[1], ==, 0x00);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ID, id, sizeof(id));
+    g_assert_cmphex(id[0], ==, 0xa0);
+    g_assert_cmphex(id[1], ==, 0x11);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(readback[0], ==, 0x00);
+    g_assert_cmphex(readback[1], ==, 0x00);
+
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "reg=0x0000 value=0xa011"));
+    g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x1234"));
+    g_assert_nonnull(strstr(trace, "reg=0x0006 value=0xabcd"));
+    g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x7260"));
+    g_assert_cmpuint(count_trace_events(trace,
+                                       "sgtl5000_unimplemented"), ==, 4);
+    g_assert_cmpuint(count_trace_events(trace, "sgtl5000_reset"), ==, 2);
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_gpc(void)
+{
+    static const uint32_t imr_offsets[] = {
+        GPC_IMR1, GPC_IMR2, GPC_IMR3, GPC_IMR4,
+    };
+    static const uint32_t imr_values[] = {
+        0xaaaaaaaa, 0x55555555, 0x12345678, 0x87654321,
+    };
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    size_t i;
+
+    trace_fd = g_file_open_tmp("came-xts7-gpc-trace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=imx6_gpc_reset "
+                      "-trace enable=imx6_gpc_register_read "
+                      "-trace enable=imx6_gpc_register_write "
+                      "-trace enable=imx6_gpc_unimplemented "
+                      "-trace enable=imx6_gpc_cntr_complete "
+                      "-trace file=%s", trace_path);
+
+    /* GPC_RESET: zero is the deterministic model reset, not a TRM claim. */
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0);
+    /* GPC_IMR1_WRITE through GPC_IMR4_WRITE */
+    for (i = 0; i < ARRAY_SIZE(imr_offsets); i++) {
+        g_assert_cmphex(qtest_readl(qts, GPC_BASE + imr_offsets[i]), ==, 0);
+        qtest_writel(qts, GPC_BASE + imr_offsets[i], imr_values[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(imr_offsets); i++) {
+        g_assert_cmphex(qtest_readl(qts, GPC_BASE + imr_offsets[i]), ==,
+                        imr_values[i]);
+    }
+
+    /* GPC_CNTR_POWER_REQUEST */
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00010001);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00020002);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00020000);
+
+    /* Other CNTR bits pass through as emulator policy only. */
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00010000);
+    qtest_writeb(qts, GPC_BASE + GPC_CNTR, 0xff);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+    qtest_writew(qts, GPC_BASE + GPC_CNTR, 0xffff);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+    qtest_writel(qts, GPC_BASE + GPC_CNTR + 1, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+
+    /* PGC_GPU_CTRL_WRITE, PGC_GPU_PUPSCR_WRITE, PGC_GPU_PDNSCR_WRITE */
+    qtest_writel(qts, GPC_BASE + GPC_GPU_PGC_CTRL, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_GPU_PGC_CTRL), ==, 1);
+    qtest_writel(qts, GPC_BASE + GPC_GPU_PUPSCR, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_GPU_PUPSCR), ==,
+                    0x00003f3f);
+    qtest_writel(qts, GPC_BASE + GPC_GPU_PDNSCR, 0x00001234);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_GPU_PDNSCR), ==,
+                    0x00001234);
+
+    /* GPC_RULE_UNIMPLEMENTED_READ / GPC_RULE_UNIMPLEMENTED_WRITE */
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + 0x100), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + 0x100), ==, 0);
+    qtest_writel(qts, GPC_BASE + 0x100, 0xdeadbeef);
+    qtest_writel(qts, GPC_BASE + 0x100, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + 0x100), ==, 0);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0);
+    for (i = 0; i < ARRAY_SIZE(imr_offsets); i++) {
+        g_assert_cmphex(qtest_readl(qts, GPC_BASE + imr_offsets[i]), ==, 0);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_GPU_PGC_CTRL), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_GPU_PUPSCR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_GPU_PDNSCR), ==, 0);
+    /* Reset clears diagnostic suppression, so the same offset logs again. */
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + 0x100), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + 0x100), ==, 0);
+    qtest_writel(qts, GPC_BASE + 0x100, 0xdeadbeef);
+    qtest_writel(qts, GPC_BASE + 0x100, 0xcafebabe);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_gpc_unimplemented"), ==, 4);
+    g_assert_cmpuint(count_trace_events(trace,
+                         "offset 0x100 is_write 0"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                         "offset 0x100 is_write 1"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_gpc_cntr_complete"), ==, 3);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_gpc_register_write"), ==, 10);
+    g_assert_nonnull(strstr(trace, "imx6_gpc_register_read"));
+    g_assert_nonnull(strstr(trace, "imx6_gpc_reset"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_mmdc(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+
+    trace_fd = g_file_open_tmp("came-xts7-mmdc-trace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=imx6_mmdc_register_read "
+                      "-trace enable=imx6_mmdc_register_write "
+                      "-trace enable=imx6_mmdc_mapsr_transition "
+                      "-trace enable=imx6_mmdc_unimplemented "
+                      "-trace enable=imx6_mmdc_reset "
+                      "-trace file=%s", trace_path);
+
+    /* MMDC_RULE_MDMISC_DDR_TYPE: values are taken from the captured DCD. */
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MDMISC), ==,
+                    MMDC_BOOT_MDMISC);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MAPSR), ==,
+                    MMDC_BOOT_MAPSR);
+    g_assert_cmphex(qtest_readl(qts, MMDC1_BASE), ==, 0);
+
+    /* MMDC_RULE_MAPSR_AUTO_POWER_SAVE: emulator completion policy. */
+    qtest_writel(qts, MMDC0_BASE + MMDC_MAPSR, MMDC_BOOT_MAPSR);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MAPSR), ==,
+                    MMDC_BOOT_MAPSR | MMDC_MAPSR_PSS);
+    qtest_writel(qts, MMDC0_BASE + MMDC_MAPSR,
+                 MMDC_BOOT_MAPSR | MMDC_MAPSR_PSS | MMDC_MAPSR_PSD);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MAPSR), ==,
+                    MMDC_BOOT_MAPSR | MMDC_MAPSR_PSD);
+
+    /* PSS is status; an unsupported width/alignment does not change MAPSR. */
+    qtest_writeb(qts, MMDC0_BASE + MMDC_MAPSR, 0xff);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MAPSR), ==,
+                    MMDC_BOOT_MAPSR | MMDC_MAPSR_PSD);
+    qtest_writel(qts, MMDC0_BASE + MMDC_MAPSR + 1, 0);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MAPSR), ==,
+                    MMDC_BOOT_MAPSR | MMDC_MAPSR_PSD);
+
+    /* MDMISC retains writes in the register-access subset. */
+    qtest_writel(qts, MMDC0_BASE + MMDC_MDMISC, 0);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MDMISC), ==, 0);
+    qtest_writel(qts, MMDC0_BASE + MMDC_MDMISC, MMDC_BOOT_MDMISC);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MDMISC), ==,
+                    MMDC_BOOT_MDMISC);
+
+    /* MMDC_RULE_UNIMPLEMENTED_READ / MMDC_RULE_UNIMPLEMENTED_WRITE */
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + 0x100), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + 0x100), ==, 0);
+    qtest_writel(qts, MMDC0_BASE + 0x100, 0xdeadbeef);
+    qtest_writel(qts, MMDC0_BASE + 0x100, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + 0x100), ==, 0);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MDMISC), ==,
+                    MMDC_BOOT_MDMISC);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + MMDC_MAPSR), ==,
+                    MMDC_BOOT_MAPSR);
+    /* Reset clears unimplemented-access suppression state. */
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + 0x100), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MMDC0_BASE + 0x100), ==, 0);
+    qtest_writel(qts, MMDC0_BASE + 0x100, 0xdeadbeef);
+    qtest_writel(qts, MMDC0_BASE + 0x100, 0xcafebabe);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_mmdc_unimplemented"), ==, 4);
+    g_assert_cmpuint(count_trace_events(trace,
+                         "offset 0x100 is_write 0"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                         "offset 0x100 is_write 1"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                         "imx6_mmdc_mapsr_transition"), ==, 2);
+    g_assert_nonnull(strstr(trace, "automatic power saving enabled 1"));
+    g_assert_nonnull(strstr(trace, "automatic power saving enabled 0"));
+    g_assert_nonnull(strstr(trace, "offset 0x18 value 0x11740"));
+    g_assert_nonnull(strstr(trace, "offset 0x404 value 0x11006"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ssi1(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+
+    trace_fd = g_file_open_tmp("came-xts7-ssi-trace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=imx6_ssi_register_read "
+                      "-trace enable=imx6_ssi_register_write "
+                      "-trace enable=imx6_ssi_unimplemented "
+                      "-trace enable=imx6_ssi_invalid_access "
+                      "-trace enable=imx6_ssi_reset -trace file=%s",
+                      trace_path);
+
+    /* SSI1_RESET: documented i.MX6SDL register reset values. */
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_STCR), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810081);
+
+    /* Probe-format values from the captured NXP fsl_ssi driver. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0x1058);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x20d);
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0x20d);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 0x00dd00dd);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0x1058);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_STCR), ==, 0x20d);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x20d);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00dd00dd);
+
+    /* RegisterInfo masks reserved bits and unmodeled FIFO counts. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0xffffffff);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0xffffffff);
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0xffffffff);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0x1dff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_STCR), ==, 0x3ff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x7ff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00ff00ff);
+
+    /* SSI1_INVALID_ACCESS: strict width/alignment policy does not mutate. */
+    qtest_writeb(qts, SSI1_BASE + SSI_SCR, 0x5a);
+    (void)qtest_readw(qts, SSI1_BASE + SSI_SCR);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR + 1, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0x1dff);
+
+    /* FIFO data and status retain the device's visible placeholder policy. */
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
+    qtest_writel(qts, SSI1_BASE + 0x00, 0xdeadbeef);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
+    qtest_writel(qts, SSI1_BASE + 0x00, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x14), ==, 0);
+    qtest_writel(qts, SSI1_BASE + 0x14, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x14), ==, 0);
+    qtest_writel(qts, SSI1_BASE + 0x14, 0xdeadbeef);
+
+    /* Unsupported accesses do not change any modeled control register. */
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0x1dff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_STCR), ==, 0x3ff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x7ff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00ff00ff);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_STCR), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810081);
+
+    /* Reset clears the once-per-offset/direction diagnostic suppression. */
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
+    qtest_writel(qts, SSI1_BASE + 0x00, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x14), ==, 0);
+    qtest_writel(qts, SSI1_BASE + 0x14, 0x87654321);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x14), ==, 0);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'quit' }");
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_ssi_unimplemented"), ==, 8);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_ssi_invalid_access"), ==, 3);
+    g_assert_nonnull(strstr(trace,
+                            "offset 0x00000010 value 0x00001058"));
+    g_assert_nonnull(strstr(trace,
+                            "offset 0x0000001c value 0x0000020d"));
+    g_assert_nonnull(strstr(trace,
+                            "offset 0x00000020 value 0x0000020d"));
+    g_assert_nonnull(strstr(trace,
+                            "offset 0x0000002c value 0x00dd00dd"));
+    g_assert_nonnull(strstr(trace, "offset 0x0 is_write 0"));
+    g_assert_nonnull(strstr(trace, "offset 0x0 is_write 1"));
+    g_assert_nonnull(strstr(trace, "offset 0x14 is_write 0"));
+    g_assert_nonnull(strstr(trace, "offset 0x14 is_write 1"));
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "offset 0x0 is_write 0"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "offset 0x0 is_write 1"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "offset 0x14 is_write 0"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "offset 0x14 is_write 1"), ==, 2);
+    g_assert_nonnull(strstr(trace, "imx6_ssi_reset"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_audmux(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+
+    trace_fd = g_file_open_tmp("came-xts7-audmux-trace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-d guest_errors "
+                      "-trace enable=imx6_audmux_register_read "
+                      "-trace enable=imx6_audmux_register_write "
+                      "-trace enable=imx6_audmux_unimplemented "
+                      "-trace enable=imx6_audmux_invalid_access "
+                      "-trace enable=imx6_audmux_reset -trace file=%s",
+                      trace_path);
+
+    /* AUDMUX_RESET: zero is the deterministic QEMU policy, not a silicon claim. */
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR4), ==, 0);
+
+    /* AUDMUX_R1..R4: captured Linux configuration for internal port 1/external port 4. */
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PTCR1, 0x9cc00800);
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PDCR1, 0x00006000);
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PTCR4, 0x00000800);
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PDCR4, 0x00000000);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR1), ==,
+                    0x9cc00800);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR1), ==,
+                    0x00006000);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR4), ==,
+                    0x00000800);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR4), ==, 0);
+
+    /* Defined-bit masks are from the AUDMUX v2 PTCR and PDCR fields. */
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PTCR1, UINT32_MAX);
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PDCR1, UINT32_MAX);
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PTCR4, UINT32_MAX);
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PDCR4, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR1), ==,
+                    AUDMUX_PTCR_MASK);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR1), ==,
+                    AUDMUX_PDCR_MASK);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR4), ==,
+                    AUDMUX_PTCR_MASK);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR4), ==,
+                    AUDMUX_PDCR_MASK);
+
+    /* AUDMUX_INVALID: reject byte, halfword and unaligned accesses. */
+    qtest_writeb(qts, AUDMUX_BASE + AUDMUX_PTCR1, 0x5a);
+    (void)qtest_readw(qts, AUDMUX_BASE + AUDMUX_PTCR1);
+    /* qtest splits this unaligned word into byte/halfword MMIO transactions. */
+    qtest_writel(qts, AUDMUX_BASE + AUDMUX_PTCR1 + 1, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR1), ==,
+                    AUDMUX_PTCR_MASK);
+
+    /* AUDMUX_UNIMPLEMENTED: other ports remain visible as zero/discard placeholders. */
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + 0x20), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + 0x20), ==, 0);
+    qtest_writel(qts, AUDMUX_BASE + 0x20, 0xdeadbeef);
+    qtest_writel(qts, AUDMUX_BASE + 0x20, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + 0x20), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR1), ==,
+                    AUDMUX_PTCR_MASK);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR1), ==,
+                    AUDMUX_PDCR_MASK);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PTCR4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + AUDMUX_PDCR4), ==, 0);
+
+    /* Reset clears the once-per-offset/direction suppression state. */
+    g_assert_cmphex(qtest_readl(qts, AUDMUX_BASE + 0x20), ==, 0);
+    qtest_writel(qts, AUDMUX_BASE + 0x20, 0x12345678);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'quit' }");
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_audmux_unimplemented"), ==, 4);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_audmux_invalid_access"), ==, 5);
+    g_assert_nonnull(strstr(trace, "offset 0x00000000 value 0x9cc00800"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000004 value 0x00006000"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000018 value 0x00000800"));
+    g_assert_nonnull(strstr(trace, "offset 0x0000001c value 0x00000000"));
+    g_assert_nonnull(strstr(trace, "offset 0x20 is_write 0"));
+    g_assert_nonnull(strstr(trace, "offset 0x20 is_write 1"));
+    g_assert_cmpuint(count_trace_events(trace, "offset 0x20 is_write 0"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace, "offset 0x20 is_write 1"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_audmux_reset"), >=, 2);
+    g_assert_cmpuint(count_trace_events(
+                         trace,
+                         "change of value in reserved bitfields: 0xffff0c00"),
+                     ==, 2);
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_asrc(void)
+{
+    static const uint32_t offsets[] = {
+        ASRC_ASRCTR, ASRC_ASRIER, ASRC_ASRPM1, ASRC_ASRPM2,
+        ASRC_ASRPM3, ASRC_ASRPM4, ASRC_ASRPM5, ASRC_ASRTFR1,
+        ASRC_ASR76K, ASRC_ASR56K,
+    };
+    static const uint32_t values[] = {
+        0x00000001, 0x00000000, 0x007fffff, 0x00255555,
+        0x00ff7280, 0x00ff7280, 0x00ff7280, 0x00001f00,
+        0x000006d6, 0x00000947,
+    };
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    size_t i;
+
+    trace_fd = g_file_open_tmp("came-xts7-asrc-trace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 -d guest_errors "
+                      "-trace enable=imx6_asrc_register_read "
+                      "-trace enable=imx6_asrc_register_write "
+                      "-trace enable=imx6_asrc_unimplemented "
+                      "-trace enable=imx6_asrc_invalid_access "
+                      "-trace enable=imx6_asrc_reset -trace file=%s",
+                      trace_path);
+
+    /* ASRC_RESET: zeros are QEMU policy; captured silicon reset is unknown. */
+    for (i = 0; i < ARRAY_SIZE(offsets); i++) {
+        g_assert_cmphex(qtest_readl(qts, ASRC_BASE + offsets[i]), ==, 0);
+    }
+
+    /* ASRC_INIT_*: retain the values seen in the captured Linux init trace. */
+    for (i = 0; i < ARRAY_SIZE(offsets); i++) {
+        qtest_writel(qts, ASRC_BASE + offsets[i], values[i]);
+        g_assert_cmphex(qtest_readl(qts, ASRC_BASE + offsets[i]), ==,
+                        values[i]);
+    }
+
+    /* ASRTFR1 exposes only TF_BASE[12:6], including the captured value 0x7c. */
+    qtest_writel(qts, ASRC_BASE + ASRC_ASRTFR1, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, ASRC_BASE + ASRC_ASRTFR1), ==,
+                    ASRC_TF_BASE_MASK);
+
+    /* ASRC_INVALID: reject subword and misaligned operations before dispatch. */
+    qtest_writeb(qts, ASRC_BASE + ASRC_ASRCTR, 0x5a);
+    (void)qtest_readw(qts, ASRC_BASE + ASRC_ASRCTR);
+    qtest_writel(qts, ASRC_BASE + ASRC_ASRCTR + 1, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, ASRC_BASE + ASRC_ASRCTR), ==, 1);
+
+    /* ASRC_UNIMPLEMENTED: all non-captured words remain visible placeholders. */
+    g_assert_cmphex(qtest_readl(qts, ASRC_BASE + 0x38), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ASRC_BASE + 0x38), ==, 0);
+    qtest_writel(qts, ASRC_BASE + 0x38, 0xdeadbeef);
+    qtest_writel(qts, ASRC_BASE + 0x38, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, ASRC_BASE + 0x38), ==, 0);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    for (i = 0; i < ARRAY_SIZE(offsets); i++) {
+        g_assert_cmphex(qtest_readl(qts, ASRC_BASE + offsets[i]), ==, 0);
+    }
+    g_assert_cmphex(qtest_readl(qts, ASRC_BASE + 0x38), ==, 0);
+    qtest_writel(qts, ASRC_BASE + 0x38, 0x12345678);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'quit' }");
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace, "imx6_asrc_unimplemented"),
+                     ==, 4);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_asrc_invalid_access"),
+                     ==, 5);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_asrc_reset"), >=, 2);
+    g_assert_nonnull(strstr(trace, "offset 0x00000000 value 0x00000001"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000040 value 0x007fffff"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000044 value 0x00255555"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000048 value 0x00ff7280"));
+    g_assert_nonnull(strstr(trace, "offset 0x0000004c value 0x00ff7280"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000050 value 0x00ff7280"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000054 value 0x00001f00"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000098 value 0x000006d6"));
+    g_assert_nonnull(strstr(trace, "offset 0x0000009c value 0x00000947"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_sdma(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+
+    trace_fd = g_file_open_tmp("came-xts7-sdma-trace-XXXXXX", &trace_path,
+                               NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 -d guest_errors "
+                      "-trace enable=imx6_sdma_register_read "
+                      "-trace enable=imx6_sdma_register_write "
+                      "-trace enable=imx6_sdma_unimplemented "
+                      "-trace enable=imx6_sdma_invalid_access "
+                      "-trace enable=imx6_sdma_reset -trace file=%s",
+                      trace_path);
+
+    /* SDMA_RESET uses explicit QEMU zeros; silicon reset values are unknown. */
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_C0PTR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_STATSTOP), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_CONFIG), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0 + 47 * 4),
+                    ==, 0);
+
+    /* SDMA_CAPTURED_INIT: representative retained control and bank words. */
+    qtest_writel(qts, SDMA_BASE + SDMA_H_C0PTR, 0x22000000);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_EVTOVR, 1);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_DSPOVR, 1);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_HOSTOVR, 0);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_CONFIG, 3);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHN0ADDR, 0x4050);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, 7);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNENBL0, 0x12345678);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNENBL0 + 47 * 4, 0x80000001);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_C0PTR), ==,
+                    0x22000000);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTOVR), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_DSPOVR), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_HOSTOVR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_CONFIG), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHN0ADDR), ==,
+                    0x4050);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 7);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0), ==,
+                    0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0 + 47 * 4), ==,
+                    0x80000001);
+
+    /* Fields are retained; commands self-clear without running an engine. */
+    qtest_writel(qts, SDMA_BASE + SDMA_H_CONFIG, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_CONFIG), ==,
+                    SDMA_H_CONFIG_MASK);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 7);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_START), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_STATSTOP), ==, 0);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_INTR, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+
+    /* SDMA_INVALID: reject byte, halfword and unaligned accesses. */
+    qtest_writeb(qts, SDMA_BASE + SDMA_H_C0PTR, 0x5a);
+    (void)qtest_readw(qts, SDMA_BASE + SDMA_H_C0PTR);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_C0PTR + 1, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_C0PTR), ==,
+                    0x22000000);
+
+    /* SDMA_UNIMPLEMENTED: unsupported words read zero and discard writes. */
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + 0x03c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + 0x03c), ==, 0);
+    qtest_writel(qts, SDMA_BASE + 0x03c, 0xdeadbeef);
+    qtest_writel(qts, SDMA_BASE + 0x03c, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + 0x03c), ==, 0);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_C0PTR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_STATSTOP), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_CONFIG), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0 + 47 * 4),
+                    ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + 0x03c), ==, 0);
+    qtest_writel(qts, SDMA_BASE + 0x03c, 0x12345678);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'quit' }");
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_unimplemented"),
+                     ==, 4);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_invalid_access"),
+                     ==, 5);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_reset"), >=, 2);
+    g_assert_nonnull(strstr(trace, "offset 0x00000000 value 0x22000000"));
+    g_assert_nonnull(strstr(trace, "offset 0x00000010 value 0x00000001"));
+    g_assert_nonnull(strstr(trace, "offset 0x0000005c value 0x00004050"));
+    g_assert_nonnull(strstr(trace, "offset 0x0000000c value 0x00000001"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    qtest_add_func("came-xts7/topology", test_came_xts7_topology);
+    qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
+    qtest_add_func("came-xts7/rtc", test_came_xts7_rtc);
+    qtest_add_func("came-xts7/eeprom", test_came_xts7_eeprom);
+    qtest_add_func("came-xts7/st1633i", test_came_xts7_st1633i);
+    qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);
+    qtest_add_func("came-xts7/sgtl5000", test_came_xts7_sgtl5000);
+    qtest_add_func("came-xts7/gpc", test_came_xts7_gpc);
+    qtest_add_func("came-xts7/mmdc", test_came_xts7_mmdc);
+    qtest_add_func("came-xts7/ssi1", test_came_xts7_ssi1);
+    qtest_add_func("came-xts7/audmux", test_came_xts7_audmux);
+    qtest_add_func("came-xts7/asrc", test_came_xts7_asrc);
+    qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);
+    return g_test_run();
+}

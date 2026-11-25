@@ -1,5 +1,12 @@
 # See docs/devel/tracing.rst for syntax documentation.
 
+# imx6_gpc.c
+imx6_gpc_register_read(uint64_t offset, uint32_t value) "offset 0x%" PRIx64 " value 0x%08x"
+imx6_gpc_register_write(uint64_t offset, uint32_t value) "offset 0x%" PRIx64 " value 0x%08x"
+imx6_gpc_cntr_complete(uint32_t request, uint32_t value) "request 0x%08x completed, CNTR 0x%08x"
+imx6_gpc_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
+imx6_gpc_reset(void) "reset"
+
 # i8259.c
 i8259_update_irq(bool master, uint8_t imr, uint8_t irr, uint8_t padd) "master %d imr %"PRIu8" irr %"PRIu8" padd %"PRIu8
 i8259_set_irq(bool master, int irq, int level) "master %d irq %d level %d"

@@ -1022,6 +1022,14 @@ static void sdhci_data_transfer(void *opaque)
 {
     SDHCIState *s = (SDHCIState *)opaque;
 
+    /* Do not start a host data phase if the card rejected or is not ready
+     * for the requested transfer direction.
+     */
+    if ((s->trnmod & SDHC_TRNS_READ) ?
+        !sdbus_data_ready(&s->sdbus) : !sdbus_receive_ready(&s->sdbus)) {
+        return;
+    }
+
     if (s->trnmod & SDHC_TRNS_DMA) {
         switch (sdhci_get_dma_type(s)) {
         case SDHC_CTRL_SDMA:
@@ -1057,9 +1065,9 @@ static void sdhci_data_transfer(void *opaque)
             break;
         }
     } else {
-        if ((s->trnmod & SDHC_TRNS_READ) && sdbus_data_ready(&s->sdbus)) {
+        if (s->trnmod & SDHC_TRNS_READ) {
             s->prnsts |= SDHC_DOING_READ | SDHC_DATA_INHIBIT |
-                    SDHC_DAT_LINE_ACTIVE;
+                         SDHC_DAT_LINE_ACTIVE;
             sdhci_read_block_from_card(s);
         } else {
             s->prnsts |= SDHC_DOING_WRITE | SDHC_DAT_LINE_ACTIVE |

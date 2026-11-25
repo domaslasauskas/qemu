@@ -53,3 +53,12 @@ virtio_input_queue_full(void) "queue full"
 lasips2_reg_read(unsigned int size, int id, uint64_t addr, const char *name, uint64_t val) "%u %d addr 0x%"PRIx64 "%s -> 0x%"PRIx64
 lasips2_reg_write(unsigned int size, int id, uint64_t addr, const char *name, uint64_t val) "%u %d addr 0x%"PRIx64 "%s <- 0x%"PRIx64
 lasips2_intr(unsigned int val) "%d"
+
+# st1633i.c
+st1633i_register_read(uint8_t addr, uint8_t value) "reg=0x%02x value=0x%02x"
+st1633i_register_write(uint8_t addr, uint8_t value) "reg=0x%02x value=0x%02x"
+st1633i_unimplemented(uint8_t addr, bool is_write, uint8_t value) "reg=0x%02x is_write=%d value=0x%02x"
+st1633i_touch_update(bool active, uint32_t x, uint32_t y) "active=%d x=%u y=%u"
+st1633i_irq(bool active, int level) "active=%d level=%d"
+st1633i_reset_pin(bool asserted) "asserted=%d"
+st1633i_reset(void) "reset"

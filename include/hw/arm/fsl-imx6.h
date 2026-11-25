@@ -18,6 +18,10 @@
 #define FSL_IMX6_H
 
 #include "hw/cpu/a9mpcore.h"
+#include "hw/audio/imx6_ssi.h"
+#include "hw/audio/imx6_audmux.h"
+#include "hw/audio/imx6_asrc.h"
+#include "hw/dma/imx6_sdma.h"
 #include "hw/misc/imx6_ccm.h"
 #include "hw/misc/imx6_src.h"
 #include "hw/misc/imx7_snvs.h"
@@ -36,6 +40,8 @@
 #include "hw/pci-host/designware.h"
 #include "hw/core/or-irq.h"
 #include "hw/core/sysbus.h"
+#include "hw/intc/imx6_gpc.h"
+#include "hw/misc/imx6_mmdc.h"
 #include "system/memory.h"
 #include "target/arm/cpu.h"
 #include "net/can_emu.h"
@@ -63,6 +69,12 @@ struct FslIMX6State {
     A9MPPrivState      a9mpcore;
     IMX6CCMState       ccm;
     IMX6SRCState       src;
+    IMX6SSIState      *ssi1;
+    IMX6AUDMUXState   *audmux;
+    IMX6ASRCState     *asrc;
+    IMX6SDMAState     *sdma;
+    IMX6GPCState      *gpc;
+    IMX6MMDCState     *mmdc;
     IMX7SNVSState      snvs;
     IMXSerialState     uart[FSL_IMX6_NUM_UARTS];
     IMXGPTState        gpt;
@@ -82,6 +94,12 @@ struct FslIMX6State {
     MemoryRegion       caam;
     MemoryRegion       ocram;
     MemoryRegion       ocram_alias;
+    MemoryRegion       anatop;
+    uint32_t           anatop_digprog;
+    uint32_t           anatop_pll1_ctrl;
+    uint32_t           anatop_pll2_ctrl;
+    uint64_t           anatop_unimp_reads[16];
+    uint64_t           anatop_unimp_writes[16];
     uint32_t           phy_num;
 
     CanBusState       *canbus[FSL_IMX6_NUM_CANS];
@@ -212,6 +230,16 @@ struct FslIMX6State {
 /* AIPS2 end */
 #define FSL_IMX6_AIPS_1_ADDR 0x02000000
 #define FSL_IMX6_AIPS_1_SIZE 0x100000
+#define FSL_IMX6_ANATOP_ADDR 0x020C8000
+#define FSL_IMX6_ANATOP_SIZE 0x1000
+#define FSL_IMX6_ANATOP_PLL1_CTRL 0x000
+#define FSL_IMX6_ANATOP_PLL2_CTRL 0x030
+#define FSL_IMX6_ANATOP_DIGPROG 0x260
+#define FSL_IMX6_ANATOP_PLL_LOCK (1U << 31)
+#define FSL_IMX6_ANATOP_PLL_POWERDOWN (1U << 12)
+#define FSL_IMX6_ANATOP_PLL2_DIV_SELECT (1U << 0)
+#define FSL_IMX6_ANATOP_PLL1_DIV_SELECT 66U
+#define FSL_IMX6_DIGPROG_IMX6DL_REV1_3 0x00610003
 /* AIPS1 */
 #define FSL_IMX6_SDMA_ADDR 0x020EC000
 #define FSL_IMX6_SDMA_SIZE 0x4000

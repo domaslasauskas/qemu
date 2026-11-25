@@ -11,6 +11,9 @@ config IMX_AVIC
 config IMX_GPCV2
     bool
 
+config IMX6_GPC
+    bool
+
 config PL190
     bool
 

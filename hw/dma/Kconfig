@@ -33,3 +33,7 @@ config XLNX_CSU_DMA
 
 config K230_GSDMA
     bool
+
+config IMX6_SDMA
+    bool
+    select REGISTER

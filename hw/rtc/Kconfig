@@ -8,6 +8,11 @@ config M41T80
     depends on I2C
     default y if I2C_DEVICES
 
+config PCF8563
+    bool
+    depends on I2C
+    default y if I2C_DEVICES
+
 config M48T59
     bool
 

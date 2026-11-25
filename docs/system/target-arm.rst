@@ -83,6 +83,7 @@ Board-specific documentation
    arm/bananapi_m2u.rst
    arm/b-l475e-iot01a.rst
    arm/sabrelite
+   arm/came-xts7
    arm/digic
    arm/cubieboard
    arm/emcraft-sf2

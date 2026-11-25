@@ -208,6 +208,31 @@ struct SDState {
     char *preset_auth_key;
 };
 
+#define CSR_UNIFI_VERSION_LO 0x1fd02
+#define CSR_UNIFI_VERSION_HI 0x1fd03
+#define CSR_UNIFI_ADDRESS_MASK ((1U << 17) - 1)
+#define CSR_UNIFI_R5_ERROR (1U << 11)
+#define CSR_UNIFI_R5_FUNCTION_NUMBER (1U << 9)
+#define CSR_UNIFI_R5_OUT_OF_RANGE (1U << 8)
+
+typedef struct CsrUniFiState {
+    SDState parent_obj;
+
+    uint8_t cccr[0x20];
+    uint8_t fbr1[0x20];
+    uint16_t rca;
+    uint32_t transfer_addr;
+    uint32_t transfer_remaining;
+    uint8_t transfer_function;
+    bool transfer_increment;
+    bool transfer_write;
+    bool function_enabled;
+    bool selected;
+} CsrUniFiState;
+
+#define CSR_UNIFI_SDIO(obj) \
+    OBJECT_CHECK(CsrUniFiState, (obj), TYPE_CSR_UNIFI_SDIO)
+
 static void sd_realize(DeviceState *dev, Error **errp);
 
 static const SDProto sd_proto_spi;
@@ -3294,6 +3319,399 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
     sc->set_csd = emmc_set_csd;
 }
 
+/*
+ * The SD bus core only models SD and eMMC memory cards.  This small SDIO card
+ * model provides the standard discovery/register interface used by the CSR
+ * UniFi function on Came XTS 7; its WLAN firmware and packet engine are not
+ * emulated.
+ */
+static const uint8_t csr_unifi_common_cis[] = {
+    0x21, 0x02, 0x0c, 0x00,             /* CISTPL_FUNCID: network */
+    0x22, 0x04, 0x00, 0x00, 0x02, 0x5a, /* 512-byte block, 50 Mbps */
+    0x20, 0x04, 0x2a, 0x03, 0x08, 0x00, /* CSR, product 0x0008 */
+    0xff,
+};
+
+static const uint8_t csr_unifi_function1_cis[] = {
+    0x21, 0x02, 0x0c, 0x00,
+    0x22, 0x2a,
+    0x01, 0x01, 0x00,                   /* function 1, wake, std-I/O rev */
+    0x00, 0x00, 0x00, 0x00,             /* product serial number */
+    0x00, 0x00, 0x00, 0x00,             /* CSA size */
+    0x00,                               /* CSA properties */
+    0x00, 0x02,                         /* max block size */
+    0x00, 0x80, 0xff, 0x00,             /* supported OCR */
+    0x14, 0x32, 0xc8, 0x05, 0x07, 0x0a,
+    0xb8, 0x0b, 0x58, 0x1b, 0xf4, 0x01,
+    0x32, 0x00, 0xc8, 0x00, 0xc8, 0x00,
+    0x5e, 0x01, 0x78, 0x00, 0xc8, 0x00,
+    0xff,
+};
+
+static uint8_t csr_unifi_f0_read(CsrUniFiState *s, uint32_t address)
+{
+    if (address < sizeof(s->cccr)) {
+        return s->cccr[address];
+    }
+    if (address >= 0x100 && address < 0x100 + sizeof(s->fbr1)) {
+        return s->fbr1[address - 0x100];
+    }
+    if (address >= 0x1000 &&
+        address < 0x1000 + sizeof(csr_unifi_common_cis)) {
+        return csr_unifi_common_cis[address - 0x1000];
+    }
+    if (address >= 0x2000 &&
+        address < 0x2000 + sizeof(csr_unifi_function1_cis)) {
+        return csr_unifi_function1_cis[address - 0x2000];
+    }
+    qemu_log_mask(LOG_UNIMP,
+                  "CSR UniFi SDIO: unimplemented function 0 read at 0x%x\n",
+                  address);
+    return 0xff;
+}
+
+static void csr_unifi_f0_write(CsrUniFiState *s, uint32_t address,
+                               uint8_t value)
+{
+    if (address == 0x02) {              /* IOEx */
+        s->cccr[0x02] = value & 0x02;
+        s->cccr[0x03] = s->cccr[0x02];  /* IORx: function becomes ready */
+        s->function_enabled = !!(s->cccr[0x02] & 0x02);
+    } else if (address == 0x04) {       /* IENx */
+        s->cccr[0x04] = value & 0x03;
+    } else if (address == 0x06) {       /* ABORT */
+        if (value & 0x08) {
+            s->function_enabled = false;
+            s->selected = false;
+            s->cccr[0x02] = 0;
+            s->cccr[0x03] = 0;
+        }
+        s->cccr[0x06] = value & 0x07;
+    } else if (address == 0x07) {       /* bus interface control */
+        s->cccr[0x07] = value & 0x03;
+    } else if (address == 0x13) {       /* speed select */
+        s->cccr[0x13] = (value & 0x02) | 0x01;
+    } else if (address >= 0x100 && address < 0x100 + sizeof(s->fbr1)) {
+        unsigned int offset = address - 0x100;
+
+        if (offset == 0x10 || offset == 0x11) {
+            s->fbr1[offset] = value;
+        }
+    } else {
+        qemu_log_mask(LOG_UNIMP,
+                      "CSR UniFi SDIO: unimplemented function 0 write "
+                      "at 0x%x value 0x%02x\n", address, value);
+    }
+}
+
+static bool csr_unifi_fn1_version_access(uint32_t address, size_t length,
+                                         bool increment, bool write)
+{
+    return !write && increment && address == CSR_UNIFI_VERSION_LO &&
+           length == 2;
+}
+
+static uint8_t csr_unifi_fn1_read(uint32_t address)
+{
+    if (address == CSR_UNIFI_VERSION_LO) {
+        return 0x22;
+    }
+    if (address == CSR_UNIFI_VERSION_HI) {
+        return 0x3a;
+    }
+
+    qemu_log_mask(LOG_UNIMP,
+                  "CSR UniFi SDIO: unimplemented function 1 read at 0x%x\n",
+                  address);
+    return 0xff;
+}
+
+static void csr_unifi_fn1_write(uint32_t address, uint8_t value)
+{
+    qemu_log_mask(LOG_UNIMP,
+                  "CSR UniFi SDIO: unimplemented function 1 write "
+                  "at 0x%x value 0x%02x\n", address, value);
+}
+
+static void csr_unifi_reset(DeviceState *dev)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(dev);
+
+    memset(s->cccr, 0, sizeof(s->cccr));
+    memset(s->fbr1, 0, sizeof(s->fbr1));
+    s->cccr[0x00] = 0x22;               /* CCCR 1.2, SDIO 2.0 */
+    s->cccr[0x01] = 0x01;               /* SD Physical Spec 1.10 */
+    s->cccr[0x08] = 0x07;               /* direct, multiblock, read-wait */
+    s->cccr[0x0a] = 0x10;               /* common CIS at 0x001000 */
+    s->cccr[0x13] = 0x01;               /* high-speed capable */
+    s->fbr1[0x09] = 0x00;
+    s->fbr1[0x0a] = 0x20;               /* function CIS at 0x002000 */
+    s->fbr1[0x10] = 0x00;
+    s->fbr1[0x11] = 0x02;               /* 512-byte blocks */
+    s->rca = 1;
+    s->transfer_addr = 0;
+    s->transfer_remaining = 0;
+    s->transfer_function = 0;
+    s->transfer_increment = false;
+    s->transfer_write = false;
+    s->function_enabled = false;
+    s->selected = false;
+
+    /* Captured function-1 driver read returns chip version 0x3A22. */
+}
+
+static void csr_unifi_realize(DeviceState *dev, Error **errp)
+{
+    SDBus *bus = SD_BUS(qdev_get_parent_bus(dev));
+
+    csr_unifi_reset(dev);
+    sdbus_set_inserted(bus, true);
+    sdbus_set_readonly(bus, false);
+}
+
+static bool csr_unifi_get_inserted(SDState *sd)
+{
+    return true;
+}
+
+static bool csr_unifi_get_readonly(SDState *sd)
+{
+    return false;
+}
+
+static void csr_unifi_set_voltage(SDState *sd, uint16_t millivolts)
+{
+}
+
+static uint8_t csr_unifi_get_dat_lines(SDState *sd)
+{
+    return 0x0f;
+}
+
+static bool csr_unifi_get_cmd_line(SDState *sd)
+{
+    return true;
+}
+
+static uint8_t csr_unifi_f0_read_or_write(CsrUniFiState *s, bool write,
+                                         uint32_t address, uint8_t value)
+{
+    if (write) {
+        csr_unifi_f0_write(s, address, value);
+        return csr_unifi_f0_read(s, address);
+    }
+    return csr_unifi_f0_read(s, address);
+}
+
+static size_t csr_unifi_do_command(SDState *sd, SDRequest *req,
+                                   uint8_t *response, size_t respsz)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(sd);
+    uint32_t r = 0;
+
+    switch (req->cmd) {
+    case 0:                             /* GO_IDLE_STATE */
+        csr_unifi_reset(DEVICE(s));
+        return 0;
+    case 3:                             /* SEND_RELATIVE_ADDR */
+        r = (uint32_t)s->rca << 16;
+        break;
+    case 5:                             /* IO_SEND_OP_COND (R4) */
+        r = (1U << 31) | (1U << 28) | 0x00ff8000;
+        break;
+    case 7:                             /* SELECT/DESELECT_CARD */
+        if ((req->arg >> 16) == s->rca) {
+            s->selected = true;
+            r = (4U << 9) | (1U << 8);  /* transfer, ready */
+        } else {
+            s->selected = false;
+            r = (3U << 9) | (1U << 8);  /* standby, ready */
+        }
+        break;
+    case 13:                            /* SEND_STATUS */
+        r = ((s->selected ? 4U : 3U) << 9) | (1U << 8);
+        break;
+    case 52: {                          /* IO_RW_DIRECT (R5) */
+        bool write = extract32(req->arg, 31, 1);
+        bool raw = extract32(req->arg, 27, 1);
+        unsigned int function = extract32(req->arg, 28, 3);
+        uint32_t address = extract32(req->arg, 9, 17);
+        uint8_t value = req->arg & 0xff;
+        uint32_t status = 0;
+
+        if (function > 1) {
+            status |= CSR_UNIFI_R5_FUNCTION_NUMBER;
+        } else if (function == 1 && !s->function_enabled) {
+            status |= CSR_UNIFI_R5_FUNCTION_NUMBER;
+        } else if (function == 0) {
+            value = csr_unifi_f0_read_or_write(s, write, address, value);
+        } else {
+            if (write || (address != CSR_UNIFI_VERSION_LO &&
+                          address != CSR_UNIFI_VERSION_HI)) {
+                qemu_log_mask(LOG_UNIMP,
+                              "CSR UniFi SDIO: unsupported CMD52 %s "
+                              "at function 1 address 0x%x\n",
+                              write ? "write" : "read", address);
+                status |= write ? CSR_UNIFI_R5_ERROR :
+                                  CSR_UNIFI_R5_OUT_OF_RANGE;
+            } else {
+                value = csr_unifi_fn1_read(address);
+            }
+        }
+        r = status | ((write && !raw) ? 0 : value);
+        break;
+    }
+    case 53: {                          /* IO_RW_EXTENDED (R5 + data) */
+        bool write = extract32(req->arg, 31, 1);
+        bool block_mode = extract32(req->arg, 27, 1);
+        unsigned int function = extract32(req->arg, 28, 3);
+        unsigned int count = extract32(req->arg, 0, 9);
+        uint32_t address = extract32(req->arg, 9, 17);
+        uint32_t status = 0;
+        size_t transfer_length;
+
+        s->transfer_remaining = 0;
+        if (function > 1 || (function == 1 && !s->function_enabled)) {
+            status |= CSR_UNIFI_R5_FUNCTION_NUMBER;
+        } else {
+            if (block_mode) {
+                unsigned int block_size = function == 0 ? 512 :
+                    s->fbr1[0x10] | (s->fbr1[0x11] << 8);
+
+                s->transfer_remaining = (count ? count : 512) * block_size;
+            } else {
+                s->transfer_remaining = count ? count : 512;
+            }
+            s->transfer_addr = address;
+            s->transfer_function = function;
+            s->transfer_increment = extract32(req->arg, 26, 1);
+            s->transfer_write = write;
+            transfer_length = s->transfer_remaining;
+
+            if (function == 1 &&
+                !csr_unifi_fn1_version_access(address, transfer_length,
+                                               s->transfer_increment, write)) {
+                qemu_log_mask(LOG_UNIMP,
+                              "CSR UniFi SDIO: unsupported CMD53 %s at "
+                              "function 1 address 0x%x length %zu\n",
+                              write ? "write" : "read", address,
+                              transfer_length);
+                s->transfer_remaining = 0;
+                status |= write ? CSR_UNIFI_R5_ERROR :
+                                  CSR_UNIFI_R5_OUT_OF_RANGE;
+            }
+        }
+        r = status;
+        break;
+    }
+    default:
+        return 0;
+    }
+
+    g_assert(respsz >= 4);
+    stl_be_p(response, r);
+    return 4;
+}
+
+static size_t csr_unifi_read_data(SDState *sd, void *buf, size_t len)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(sd);
+    uint8_t *out = buf;
+    size_t count = MIN(len, s->transfer_remaining);
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        out[i] = s->transfer_function == 0 ?
+            csr_unifi_f0_read(s, s->transfer_addr) :
+            csr_unifi_fn1_read(s->transfer_addr);
+        if (s->transfer_increment) {
+            s->transfer_addr = (s->transfer_addr + 1) &
+                               CSR_UNIFI_ADDRESS_MASK;
+        }
+    }
+    memset(out + count, 0, len - count);
+    s->transfer_remaining -= count;
+    return len;
+}
+
+static size_t csr_unifi_write_data(SDState *sd, const void *buf, size_t len)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(sd);
+    const uint8_t *in = buf;
+    size_t count = MIN(len, s->transfer_remaining);
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (s->transfer_function == 0) {
+            csr_unifi_f0_write(s, s->transfer_addr, in[i]);
+        } else {
+            csr_unifi_fn1_write(s->transfer_addr, in[i]);
+        }
+        if (s->transfer_increment) {
+            s->transfer_addr = (s->transfer_addr + 1) &
+                               CSR_UNIFI_ADDRESS_MASK;
+        }
+    }
+    s->transfer_remaining -= count;
+    return len;
+}
+
+static bool csr_unifi_receive_ready(SDState *sd)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(sd);
+
+    return s->transfer_write && s->transfer_remaining;
+}
+
+static bool csr_unifi_data_ready(SDState *sd)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(sd);
+
+    return !s->transfer_write && s->transfer_remaining;
+}
+
+static const VMStateDescription csr_unifi_vmstate = {
+    .name = TYPE_CSR_UNIFI_SDIO,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT8_ARRAY(cccr, CsrUniFiState, 0x20),
+        VMSTATE_UINT8_ARRAY(fbr1, CsrUniFiState, 0x20),
+        VMSTATE_UINT16(rca, CsrUniFiState),
+        VMSTATE_UINT32(transfer_addr, CsrUniFiState),
+        VMSTATE_UINT32(transfer_remaining, CsrUniFiState),
+        VMSTATE_UINT8(transfer_function, CsrUniFiState),
+        VMSTATE_BOOL(transfer_increment, CsrUniFiState),
+        VMSTATE_BOOL(transfer_write, CsrUniFiState),
+        VMSTATE_BOOL(function_enabled, CsrUniFiState),
+        VMSTATE_BOOL(selected, CsrUniFiState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static void csr_unifi_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    SDCardClass *sc = SDMMC_COMMON_CLASS(klass);
+
+    dc->desc = "CSR UniFi SDIO WLAN function";
+    dc->realize = csr_unifi_realize;
+    dc->vmsd = &csr_unifi_vmstate;
+    device_class_set_legacy_reset(dc, csr_unifi_reset);
+    set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
+
+    sc->set_voltage = csr_unifi_set_voltage;
+    sc->get_dat_lines = csr_unifi_get_dat_lines;
+    sc->get_cmd_line = csr_unifi_get_cmd_line;
+    sc->do_command = csr_unifi_do_command;
+    sc->write_data = csr_unifi_write_data;
+    sc->read_data = csr_unifi_read_data;
+    sc->receive_ready = csr_unifi_receive_ready;
+    sc->data_ready = csr_unifi_data_ready;
+    sc->get_inserted = csr_unifi_get_inserted;
+    sc->get_readonly = csr_unifi_get_readonly;
+}
+
 static const TypeInfo sd_types[] = {
     {
         .name           = TYPE_SDMMC_COMMON,
@@ -3319,6 +3737,12 @@ static const TypeInfo sd_types[] = {
         .name           = TYPE_EMMC,
         .parent         = TYPE_SDMMC_COMMON,
         .class_init     = emmc_class_init,
+    },
+    {
+        .name           = TYPE_CSR_UNIFI_SDIO,
+        .parent         = TYPE_SDMMC_COMMON,
+        .instance_size  = sizeof(CsrUniFiState),
+        .class_init     = csr_unifi_class_init,
     },
 };
 

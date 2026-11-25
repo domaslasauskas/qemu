@@ -128,6 +128,13 @@ imx7_gpr_read(uint64_t offset) "addr 0x%08" PRIx64
 imx7_gpr_write(uint64_t offset, uint64_t value) "addr 0x%08" PRIx64 "value 0x%08" PRIx64
 
 # imx7_snvs.c
+
+# imx6_mmdc.c
+imx6_mmdc_register_read(uint64_t offset, uint64_t value) "offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_mmdc_register_write(uint64_t offset, uint64_t value) "offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_mmdc_mapsr_transition(bool enabled, uint32_t value) "automatic power saving enabled %d MAPSR 0x%08x"
+imx6_mmdc_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
+imx6_mmdc_reset(uint32_t mdmisc, uint32_t mapsr) "boot MDMISC 0x%08x MAPSR 0x%08x"
 imx7_snvs_read(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS read: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"
 imx7_snvs_write(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS write: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"
 
@@ -474,3 +481,13 @@ restore_host_x86_igvm(void) ""
 # tt_atlantis_prcm.c
 tt_atlantis_prcm_read(uint32_t domain, uint64_t offset, uint64_t data) "domain 0x%02x offset 0x%" PRIx64 " data 0x%" PRIx64
 tt_atlantis_prcm_write(uint32_t domain, uint64_t offset, uint64_t data) "domain 0x%02x offset 0x%" PRIx64 " data 0x%" PRIx64
+
+# adv7280.c
+adv7280_register_read(uint8_t map, uint8_t reg, uint8_t value) "map=%u reg=0x%02x value=0x%02x"
+adv7280_register_write(uint8_t map, uint8_t reg, uint8_t value) "map=%u reg=0x%02x value=0x%02x"
+adv7280_map_select(uint8_t map) "map=%u"
+adv7280_powerdown(bool register_powerdown, bool pwrdown_pin_high, bool effective) "register=%d pin_high=%d effective=%d"
+adv7280_reset(const char *source, bool asserted, bool applied) "%s asserted=%d applied=%d"
+adv7280_reset_pin(bool asserted, bool applied) "asserted=%d applied=%d"
+adv7280_gpio(const char *pin, bool level) "%s level=%d"
+adv7280_unimplemented(uint8_t map, uint8_t reg, bool is_write, uint8_t value) "map=%u reg=0x%02x is_write=%d value=0x%02x"

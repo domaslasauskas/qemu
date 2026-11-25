@@ -1,5 +1,22 @@
 # See docs/devel/tracing.rst for syntax documentation.
 
+# imx6_ssi.c
+imx6_audmux_register_read(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
+imx6_audmux_register_write(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
+imx6_audmux_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
+imx6_audmux_invalid_access(uint64_t offset, unsigned size, bool is_write) "offset 0x%" PRIx64 " size %u is_write %d"
+imx6_audmux_reset(void) "reset"
+imx6_ssi_register_read(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
+imx6_ssi_register_write(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
+imx6_ssi_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
+imx6_ssi_invalid_access(uint64_t offset, unsigned size, bool is_write) "offset 0x%" PRIx64 " size %u is_write %d"
+imx6_ssi_reset(void) "reset"
+imx6_asrc_register_read(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
+imx6_asrc_register_write(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
+imx6_asrc_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
+imx6_asrc_invalid_access(uint64_t offset, unsigned size, bool is_write) "offset 0x%" PRIx64 " size %u is_write %d"
+imx6_asrc_reset(void) "reset"
+
 # cs4231.c
 cs4231_mem_readl_dreg(uint32_t reg, uint32_t ret) "read dreg %d: 0x%02x"
 cs4231_mem_readl_reg(uint32_t reg, uint32_t ret) "read reg %d: 0x%08x"
@@ -34,6 +51,11 @@ via_ac97_sgd_read(uint64_t addr, unsigned size, uint64_t val) "0x%"PRIx64" %d ->
 via_ac97_sgd_write(uint64_t addr, unsigned size, uint64_t val) "0x%"PRIx64" %d <- 0x%"PRIx64
 
 # asc.c
+sgtl5000_register_read(uint16_t address, uint16_t value) "reg=0x%04x value=0x%04x"
+sgtl5000_register_write(uint16_t address, uint16_t value) "reg=0x%04x value=0x%04x"
+sgtl5000_unimplemented(uint16_t address, bool is_write) "reg=0x%04x is_write=%d"
+sgtl5000_reset(void) "control register bank reset"
+
 asc_read_fifo(const char fifo, int reg, unsigned size, uint64_t value) "fifo %c reg=0x%03x size=%u value=0x%"PRIx64
 asc_read_reg(int reg, unsigned size, uint64_t value) "reg=0x%03x size=%u value=0x%"PRIx64
 asc_read_extreg(const char fifo, int reg, unsigned size, uint64_t value) "fifo %c reg=0x%03x size=%u value=0x%"PRIx64

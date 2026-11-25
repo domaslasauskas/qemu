@@ -29,6 +29,7 @@
 #include "system/system.h"
 #include "chardev/char.h"
 #include "qemu/error-report.h"
+#include "qemu/log.h"
 #include "qemu/module.h"
 #include "target/arm/cpu-qom.h"
 
@@ -36,17 +37,132 @@
 
 #define NAME_SIZE 20
 
+static bool fsl_imx6_anatop_first_unimp_access(FslIMX6State *s,
+                                               hwaddr offset, bool is_write)
+{
+    uint64_t *accesses = is_write ? s->anatop_unimp_writes :
+                                    s->anatop_unimp_reads;
+    unsigned int reg = offset / sizeof(uint32_t);
+    uint64_t mask = 1ULL << (reg % 64);
+
+    if (accesses[reg / 64] & mask) {
+        return false;
+    }
+    accesses[reg / 64] |= mask;
+    return true;
+}
+
+static uint32_t fsl_imx6_anatop_pll_read(uint32_t value)
+{
+    if (!(value & FSL_IMX6_ANATOP_PLL_POWERDOWN)) {
+        value |= FSL_IMX6_ANATOP_PLL_LOCK;
+    }
+    return value;
+}
+
+static void fsl_imx6_anatop_pll_write(uint32_t *reg, uint32_t value)
+{
+    /* LOCK is read-only; a powered PLL locks immediately in this model. */
+    *reg = value & ~FSL_IMX6_ANATOP_PLL_LOCK;
+}
+
+static uint64_t fsl_imx6_anatop_read(void *opaque, hwaddr offset,
+                                    unsigned size)
+{
+    FslIMX6State *s = opaque;
+
+    if (offset == FSL_IMX6_ANATOP_DIGPROG && size == 4) {
+        return s->anatop_digprog;
+    }
+    if (offset == FSL_IMX6_ANATOP_PLL1_CTRL && size == 4) {
+        return fsl_imx6_anatop_pll_read(s->anatop_pll1_ctrl);
+    }
+    if (offset == FSL_IMX6_ANATOP_PLL2_CTRL && size == 4) {
+        return fsl_imx6_anatop_pll_read(s->anatop_pll2_ctrl);
+    }
+
+    if (fsl_imx6_anatop_first_unimp_access(s, offset, false)) {
+        qemu_log_mask(LOG_UNIMP,
+                      "%s: unimplemented read at offset 0x%" HWADDR_PRIx
+                      " size %u\n", __func__, offset, size);
+    }
+    return 0;
+}
+
+static void fsl_imx6_anatop_write(void *opaque, hwaddr offset, uint64_t value,
+                                  unsigned size)
+{
+    FslIMX6State *s = opaque;
+
+    if (offset == FSL_IMX6_ANATOP_PLL2_CTRL && size == 4) {
+        fsl_imx6_anatop_pll_write(&s->anatop_pll2_ctrl, value);
+        return;
+    }
+    if (offset == FSL_IMX6_ANATOP_PLL1_CTRL && size == 4) {
+        fsl_imx6_anatop_pll_write(&s->anatop_pll1_ctrl, value);
+        return;
+    }
+    if (fsl_imx6_anatop_first_unimp_access(s, offset, true)) {
+        qemu_log_mask(LOG_UNIMP,
+                      "%s: unimplemented write at offset 0x%" HWADDR_PRIx
+                      " size %u value 0x%" PRIx64 "\n", __func__, offset,
+                      size, value);
+    }
+}
+
+static const MemoryRegionOps fsl_imx6_anatop_ops = {
+    .read = fsl_imx6_anatop_read,
+    .write = fsl_imx6_anatop_write,
+    .endianness = DEVICE_NATIVE_ENDIAN,
+    .valid = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+    },
+    .impl = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+    },
+};
+
 static void fsl_imx6_init(Object *obj)
 {
     FslIMX6State *s = FSL_IMX6(obj);
     char name[NAME_SIZE];
     int i;
 
+    /* Direct Linux boot starts with the bootloader-configured PLLs locked. */
+    s->anatop_pll1_ctrl = FSL_IMX6_ANATOP_PLL1_DIV_SELECT;
+    s->anatop_pll2_ctrl = FSL_IMX6_ANATOP_PLL2_DIV_SELECT;
+
     object_initialize_child(obj, "a9mpcore", &s->a9mpcore, TYPE_A9MPCORE_PRIV);
 
     object_initialize_child(obj, "ccm", &s->ccm, TYPE_IMX6_CCM);
 
     object_initialize_child(obj, "src", &s->src, TYPE_IMX6_SRC);
+
+    s->ssi1 = IMX6_SSI(qdev_new(TYPE_IMX6_SSI));
+    object_property_add_child(obj, "ssi1", OBJECT(s->ssi1));
+    object_unref(OBJECT(s->ssi1));
+
+    s->audmux = IMX6_AUDMUX(qdev_new(TYPE_IMX6_AUDMUX));
+    object_property_add_child(obj, "audmux", OBJECT(s->audmux));
+    object_unref(OBJECT(s->audmux));
+
+    s->asrc = IMX6_ASRC(qdev_new(TYPE_IMX6_ASRC));
+    object_property_add_child(obj, "asrc", OBJECT(s->asrc));
+    object_unref(OBJECT(s->asrc));
+
+    s->sdma = IMX6_SDMA(qdev_new(TYPE_IMX6_SDMA));
+    object_property_add_child(obj, "sdma", OBJECT(s->sdma));
+    object_unref(OBJECT(s->sdma));
+
+    s->gpc = IMX6_GPC(qdev_new(TYPE_IMX6_GPC));
+    object_property_add_child(obj, "gpc", OBJECT(s->gpc));
+    object_unref(OBJECT(s->gpc));
+
+    s->mmdc = IMX6_MMDC(qdev_new(TYPE_IMX6_MMDC));
+    object_property_add_child(obj, "mmdc", OBJECT(s->mmdc));
+    object_unref(OBJECT(s->mmdc));
 
     object_initialize_child(obj, "snvs", &s->snvs, TYPE_IMX7_SNVS);
 
@@ -179,6 +295,42 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->src), 0, FSL_IMX6_SRC_ADDR);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->ssi1), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->ssi1), 0, FSL_IMX6_SSI1_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->ssi1), 0,
+                       qdev_get_gpio_in(gic, FSL_IMX6_SSI1_IRQ));
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->audmux), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->audmux), 0, FSL_IMX6_AUDMUX_ADDR);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->asrc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->asrc), 0, FSL_IMX6_ASRC_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->asrc), 0,
+                       qdev_get_gpio_in(gic, FSL_IMX6_ASRC_IRQ));
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->sdma), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->sdma), 0, FSL_IMX6_SDMA_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->sdma), 0,
+                       qdev_get_gpio_in(gic, FSL_IMX6_SDMA_IRQ));
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->gpc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->gpc), 0, FSL_IMX6_GPC_ADDR);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->mmdc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->mmdc), 0, FSL_IMX6_MMDC0_ADDR);
 
     /* Initialize all UARTs */
     for (i = 0; i < FSL_IMX6_NUM_UARTS; i++) {
@@ -475,6 +627,12 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
     create_unimplemented_device("pcie-phy", FSL_IMX6_PCIe_ADDR,
                                 FSL_IMX6_PCIe_SIZE);
 
+    /* ANATOP DIGPROG reports the SoC product and silicon revision. */
+    memory_region_init_io(&s->anatop, OBJECT(dev), &fsl_imx6_anatop_ops, s,
+                          "imx6.anatop", FSL_IMX6_ANATOP_SIZE);
+    memory_region_add_subregion(get_system_memory(), FSL_IMX6_ANATOP_ADDR,
+                                &s->anatop);
+
     /* ROM memory */
     if (!memory_region_init_rom(&s->rom, OBJECT(dev), "imx6.rom",
                                 FSL_IMX6_ROM_SIZE, errp)) {
@@ -507,6 +665,7 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
 }
 
 static const Property fsl_imx6_properties[] = {
+    DEFINE_PROP_UINT32("anatop-digprog", FslIMX6State, anatop_digprog, 0),
     DEFINE_PROP_UINT32("fec-phy-num", FslIMX6State, phy_num, 0),
     DEFINE_PROP_LINK("canbus0", FslIMX6State, canbus[0], TYPE_CAN_BUS,
                      CanBusState *),

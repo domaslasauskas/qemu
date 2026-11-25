@@ -90,6 +90,9 @@ DECLARE_INSTANCE_CHECKER(SDState, SD_CARD_SPI, TYPE_SD_CARD_SPI)
 #define TYPE_EMMC "emmc"
 DECLARE_INSTANCE_CHECKER(SDState, EMMC, TYPE_EMMC)
 
+/* CSR UniFi SDIO WLAN function used by the Came XTS 7 WIFI board. */
+#define TYPE_CSR_UNIFI_SDIO "csr-unifi-sdio"
+
 struct SDCardClass {
     /*< private >*/
     DeviceClass parent_class;

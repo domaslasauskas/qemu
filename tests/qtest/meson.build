@@ -255,7 +255,7 @@ qtests_stm32l4x5 = \
 qtests_exynos4210 = \
   ['exynos4210_uart_fifo-test']
 
-qtests_arm = \
+qtests_arm = ['came-xts7-test'] + \
   (config_all_devices.has_key('CONFIG_OLIMEX_STM32_H405') ? \
    ['stm32f405-timer-test', 'stm32f405-rcc-test'] : []) + \
   (config_all_devices.has_key('CONFIG_NETDUINO2') and

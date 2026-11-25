@@ -1,0 +1,191 @@
+Came BPT XTS 7 WIFI (``came-xts7``)
+===================================
+
+Overview
+--------
+
+The ``came-xts7`` machine models the Came BPT XTS 7 WIFI board around the
+existing i.MX6 DualLite SoC model. It adds board-specific storage, RTC, Wi-Fi
+SDIO, SGTL5000 codec-control, and ST1633I touch-controller connections; it
+does not define a second i.MX6 SoC. The machine uses two Cortex-A9 CPUs and
+512 MiB of RAM at ``0x10000000``.
+
+Supported devices
+-----------------
+
+The machine reuses the devices instantiated by ``TYPE_FSL_IMX6`` in
+``hw/arm/fsl-imx6.c``. These include the Cortex-A9 CPUs, GIC, UARTs, I2C,
+USDHC, FEC, GPIO, timers, SPI, and USB controllers. The machine-specific
+connections are:
+
+* USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
+* USDHC2: partial CSR UniFi SDIO discovery and read-only identification.
+* USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
+* I2C2 address ``0x51``: partial PCF8563 clock and calendar.
+* I2C2 address ``0x52``: writable 128-byte 24C01-compatible EEPROM seeded
+  from the captured board image. Writes remain in memory across a guest reset
+  but are not persisted across QEMU process restarts.
+* I2C2 address ``0x0a``: SGTL5000 read-only chip ID and generic 16-bit control
+  register access. The captured-kernel diagnostic boot registers the codec and
+  ALSA card. Audio data flow is not modeled.
+* I2C2 address ``0x21``: ADV7280 main User-map control subset, reset and
+  power-down controls, with captured GPIO3 pin 19 power-down, GPIO4 pin 11
+  reset, GPIO1 pin 4 INTRQ and GPIO4 pin 15 VST wiring. Interrupt and VST
+  levels can be injected as raw GPIO values for qtest; their decoder-side
+  causes are not modeled. I2C is unavailable during the approximately 2 ms
+  software reset and while RESET_N is asserted. Tests honor ADI's recommended
+  5 ms wait before register access after reset; that recommendation is not
+  modeled as an additional hardware NACK interval. Selector values 00, 01,
+  and 10 are documented; 11 is unspecified and fails closed as emulator
+  policy.
+* I2C3 address ``0x55``: ST1633I probe registers, one injectable protocol-A
+  contact with the captured four-byte stride, active-low GPIO1 pin 7 interrupt
+  and active-low GPIO4 pin 14 reset.
+  The captured kernel registers the SITRONIX input device. Touch sensing and
+  scan timing are not modeled.
+* GPIO5 pins 23 and 24: red and blue LEDs using QEMU's generic ``led`` device.
+* GPIO1 pins 6 and 3: active-low floor-call and alarm key inputs, controlled
+  by the ``floorcall-pressed`` and ``alarminput-pressed`` machine properties.
+
+The shared SoC also instantiates a separate partial i.MX6 GPC v1 model at
+``0x020dc000``. It models IRQ mask registers IMR1–4 and the captured GPU/VPU
+power request and GPU PGC control/timing registers. It does not switch clocks,
+propagate resets, or change GPU/VPU power state. QEMU's existing GPCv2 model is
+for i.MX7 and i.MX6UL and is not used for this i.MX6 DualLite board.
+
+The shared SoC has a partial MMDC0 register model at ``0x021b0000``. It starts
+MDMISC and MAPSR from the captured boot DCD values and completes the Linux
+MAPSR automatic-power-saving status poll with a synchronous emulator policy.
+This does not implement DDR timing, refresh, self-refresh or physical power
+behavior. MMDC1 and MMDC0 registers outside that subset remain unimplemented.
+
+The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
+Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
+and probe-time register semantics. It records the captured I2S-slave format
+and FIFO watermarks but does not move samples or assert an SSI interrupt.
+The same SoC maps a partial ``TYPE_IMX6_ASRC`` child at ``0x02034000`` and
+connects GIC SPI 50. It retains the captured Linux initialization words for
+ASRCTR, ASRIER, ASRPM1–5, ASRTFR1, ASR76K and ASR56K; ASRTFR1 implements the
+task FIFO base field. Other ASRC offsets are visible placeholders, and reset
+zero is emulator policy. The model does not perform sample-rate conversion,
+move FIFO samples, issue DMA requests or assert ASRC interrupts.
+The shared SoC also maps AUDMUX v2 at ``0x021d8000``. Its partial
+``TYPE_IMX6_AUDMUX`` child stores the captured PTCR1, PDCR1, PTCR4 and PDCR4
+setup words; unsupported offsets are zero-read/discard-write placeholders.
+Zero reset is deterministic QEMU policy because the available evidence does
+not establish these ports' silicon reset values. The registers do not route
+signals. The shared SoC also maps the SDMA window at ``0x020ec000`` and
+connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
+host initialization words, the 32 channel priority registers and 48 event
+enable registers, with source-defined masks and explicit reset-zero policy.
+The start/status boundary does not execute an SDMA channel. Firmware scripts,
+channel contexts, descriptors, guest-memory DMA, peripheral requests,
+completion and IRQ generation remain unimplemented, along with SSI FIFO/status
+behavior, clocks and the codec audio path.
+
+The SDIO model supports card discovery, CIS and chip-version reads. The
+clock/calendar model supports BCD time and date registers. Neither model
+provides the full functionality of the corresponding physical device.
+
+Boot options
+------------
+
+The machine supports direct kernel loading through QEMU's ARM Linux loader.
+Supply the board device tree separately. The captured Linux command line uses
+UART4 as ``ttymxc3``; the fourth ``-serial`` option routes it to the terminal.
+The example attaches an eMMC image at USDHC3:
+
+::
+
+   qemu-system-arm -M came-xts7 -m 512M -smp 2 \
+       -kernel /path/to/zImage -dtb /path/to/came-xts7.dtb \
+       -append "console=ttymxc3,115200 root=/dev/mmcblk2p2 rootwait" \
+       -drive file=/path/to/emmc.img,if=sd,index=2,format=raw \
+       -display none -monitor none \
+       -serial null -serial null -serial null -serial stdio
+
+With the supplied DTB, the captured kernel reaches eMMC partition enumeration
+but does not reach a root mount or exercise the SGTL5000. With a diagnostic
+DTB that disables the graphics/display path, it reads eMMC p2, mounts ext4
+read-only, probes SGTL5000 revision ``0x11``, maps it to SSI1, registers ALSA
+card ``imx6q-icore-sgtl5000``, and emits the configured userspace marker.
+That diagnostic boot does not model the disabled graphics/display path or
+prove audio streaming. Firmware or ROM boot is not modeled.
+
+Machine properties
+------------------
+
+The default is two CPUs and 512 MiB of RAM. The machine accepts at most two
+CPUs and rejects RAM sizes above 512 MiB. RAM begins at ``0x10000000``. The
+``floorcall-pressed`` and ``alarminput-pressed`` properties default to
+``off`` (released); setting either to ``on`` asserts its active-low GPIO input.
+They can also be changed at runtime with QMP ``qom-set`` on ``/machine``.
+For example, start with the floor-call key held using
+``-machine came-xts7,floorcall-pressed=on``.
+The ST1633I child exposes QOM properties ``touch-active``, ``touch-x`` and
+``touch-y`` for one host-injected contact; coordinates are clamped to the
+captured 1024 by 600 panel.
+
+The shared SoC maps its ROM window, but this machine does not provide a
+firmware image or board flash contents for a ROM boot flow. The ARM Linux
+loader uses the kernel image's entry information; no board-specific kernel
+load address is imposed.
+
+Known limitations
+-----------------
+
+* The shared i.MX6 model has active peripheral windows that are still
+  unimplemented; the machine maps these ranges to unimplemented-device
+  handlers.
+* The CSR UniFi model does not run firmware or implement Wi-Fi networking,
+  data transfer, or interrupt behavior.
+* The PCF8563 alarm, timer, clock output, low-voltage detection, and interrupt
+  behavior are not modeled.
+* The AT24C01 starts with the captured 128-byte image, but its contents are not
+  backed by a persistent drive. Guest writes are lost when QEMU exits. The
+  generic model does not claim the physical device's write-cycle timing or
+  page-boundary behavior.
+* The ADV7280 control interface and captured GPIO pins are partial. STATUS1
+  has no documented reset value and starts at zero by emulator policy. The
+  data sheet power-up delay after supplies and control pins stabilize is not
+  modeled because board rail sequencing is unavailable. Analog
+  decoding, lock/status evolution, interrupt causes, BT.656 output and IPU
+  capture are not modeled, and the captured kernel export has no successful
+  ADV probe line. The board display path is also unmodeled. The ST1633I reports
+  one host-injected contact but does not model capacitive sensing, scan timing,
+  gestures or multi-contact behavior; reset pulse timing is immediate. The
+  SGTL5000 I2C control interface and SSI1 probe-time register subset are
+  partial, as is the ASRC Linux initialization register subset; analog audio,
+  ASRC conversion, SDMA script execution and descriptor transfers, I2S
+  streaming and the SSI/ASRC FIFO/DMA paths are not modeled.
+  GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
+* eMMC boot partitions and RPMB are not modeled. The supplied-DTB baseline has
+  not reached the root filesystem; a diagnostic graphics-disabled-DTB run
+  mounted the root filesystem read-only and emitted its marker, but does not
+  validate the supplied board boot path.
+
+Running tests
+-------------
+
+The board qtest checks machine topology, the captured AT24C01 image and
+write/reset behavior, ADV7280 I2C defaults/map/reset/power
+and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
+control transfers, SSI1/AUDMUX/ASRC/SDMA register behavior, GPC and MMDC
+register behavior, including the DCD-derived MMDC startup values and MAPSR
+status transition,
+active-low GPIO key transitions, GPIO LED output traces, SDIO identification
+and rejected transfers, and RTC reset and calendar behavior.
+Run it from the QEMU source root:
+
+::
+
+   meson test -C builds/build-arm-came-xts7 -v qtest-arm/came-xts7-test
+
+The named build directory contains the ARM system emulator and qtest binaries.
+
+References
+----------
+
+* Machine wiring: ``hw/arm/came-xts7.c``.
+* Shared SoC: ``hw/arm/fsl-imx6.c`` and ``include/hw/arm/fsl-imx6.h``.
+* Board verification: ``tests/qtest/came-xts7-test.c``.
