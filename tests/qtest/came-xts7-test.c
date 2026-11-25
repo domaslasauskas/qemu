@@ -111,6 +111,31 @@
 #define SDMA_CHNPRI_0 0x100
 #define SDMA_CHNENBL0 0x200
 #define SDMA_H_CONFIG_MASK 0x00001813
+#define SDMA_TEST_CCB (RAM_BASE + 0x1000)
+#define SDMA_TEST_BD (RAM_BASE + 0x1100)
+#define SDMA_TEST_SOURCE (RAM_BASE + 0x1200)
+#define SDMA_TEST_DEST (RAM_BASE + 0x1300)
+#define SDMA_TEST_READONLY_DEST 0x00000100
+
+static void came_xts7_sdma_channel0_prepare(QTestState *qts,
+                                             uint8_t command,
+                                             uint8_t status,
+                                             uint16_t count,
+                                             uint32_t buffer_addr,
+                                             uint32_t pm_addr)
+{
+    qtest_writel(qts, SDMA_TEST_CCB, SDMA_TEST_BD);
+    qtest_writel(qts, SDMA_TEST_CCB + 4, SDMA_TEST_BD);
+    qtest_writel(qts, SDMA_TEST_BD,
+                 ((uint32_t)command << 24) | ((uint32_t)status << 16) |
+                 count);
+    qtest_writel(qts, SDMA_TEST_BD + 4, buffer_addr);
+    qtest_writel(qts, SDMA_TEST_BD + 8, pm_addr);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_C0PTR, SDMA_TEST_CCB);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_EVTOVR, 1);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_DSPOVR, 1);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, 7);
+}
 #define SSI1_BASE 0x02028000
 #define SSI_SCR 0x10
 #define SSI_STCR 0x1c
@@ -1844,8 +1869,10 @@ static void test_came_xts7_sdma(void)
                       "-trace enable=imx6_sdma_register_write "
                       "-trace enable=imx6_sdma_unimplemented "
                       "-trace enable=imx6_sdma_invalid_access "
-                      "-trace enable=imx6_sdma_reset -trace file=%s",
+                      "-trace enable=imx6_sdma_reset "
+                      "-trace enable=imx6_sdma_channel0 -trace file=%s",
                       trace_path);
+    qtest_irq_intercept_out_named(qts, "/machine/soc/sdma", "sysbus-irq");
 
     /* SDMA_RESET uses explicit QEMU zeros; silicon reset values are unknown. */
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_C0PTR), ==, 0);
@@ -1919,6 +1946,215 @@ static void test_came_xts7_sdma(void)
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + 0x03c), ==, 0);
     qtest_writel(qts, SDMA_BASE + 0x03c, 0x12345678);
+
+    /* The bounded channel-0 helper copies PM shorts and completes its BD. */
+    {
+        const uint8_t source[] = { 0x12, 0x34, 0x56, 0x78,
+                                   0x9a, 0xbc, 0xde, 0xf0 };
+        uint8_t destination[sizeof(source)] = { 0 };
+        const uint32_t done_iwe = 0x8b;
+        const uint32_t done_we = 0x83;
+
+        qtest_memwrite(qts, SDMA_TEST_SOURCE, source, sizeof(source));
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_iwe, 4,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048a0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 1);
+        g_assert_true(qtest_get_irq(qts, 0));
+
+        qtest_writel(qts, SDMA_BASE + SDMA_H_INTR, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        came_xts7_sdma_channel0_prepare(qts, 0x06, done_iwe, 4,
+                                         SDMA_TEST_DEST, 0x1000);
+        qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        qtest_memread(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        g_assert_cmpmem(destination, sizeof(destination),
+                        source, sizeof(source));
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x068a0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 1);
+        g_assert_true(qtest_get_irq(qts, 0));
+        qtest_writel(qts, SDMA_BASE + SDMA_H_INTR, 1);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* A completed BD without I copies data but leaves HI[0] clear. */
+        memset(destination, 0, sizeof(destination));
+        qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        came_xts7_sdma_channel0_prepare(qts, 0x06, done_we, 4,
+                                         SDMA_TEST_DEST, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        qtest_memread(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        g_assert_cmpmem(destination, sizeof(destination),
+                        source, sizeof(source));
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x06820004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* The final PM short is valid; a two-short overrun is rejected. */
+        came_xts7_sdma_channel0_prepare(qts, 0x06, done_iwe, 1,
+                                         SDMA_TEST_DEST, 0x1fff);
+        memset(destination, 0xa5, sizeof(destination));
+        qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        qtest_memread(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        g_assert_cmphex(destination[0], ==, 0);
+        g_assert_cmphex(destination[1], ==, 0);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x068a0001);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 1);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_INTR, 1);
+
+        came_xts7_sdma_channel0_prepare(qts, 0x06, done_iwe, 2,
+                                         SDMA_TEST_DEST, 0x1fff);
+        memset(destination, 0xa5, sizeof(destination));
+        qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        qtest_memread(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        g_assert_cmphex(destination[0], ==, 0xa5);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x068b0002);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* Unknown commands and disabled channel 0 cannot fake completion. */
+        came_xts7_sdma_channel0_prepare(qts, 0x55, done_iwe, 4,
+                                         SDMA_TEST_DEST, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x558b0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, 0);
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_iwe, 4,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, 0);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048b0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* Reset-zero PM RAM is visible through the documented GET_PM command. */
+        qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+        memset(destination, 0xa5, sizeof(destination));
+        qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        came_xts7_sdma_channel0_prepare(qts, 0x06, done_we, 4,
+                                         SDMA_TEST_DEST, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        qtest_memread(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        g_assert_cmphex(ldl_le_p(destination), ==, 0);
+        g_assert_cmphex(ldl_le_p(destination + 4), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x06820004);
+
+        /* An inaccessible CCB cannot consume or complete the pending BD. */
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_iwe, 4,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_C0PTR, 0x40000000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048b0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* An inaccessible current BD pointer has the same fail-closed result. */
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_iwe, 4,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_TEST_CCB, 0x40000000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048b0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* Missing ownership and a zero count are malformed, not completions. */
+        came_xts7_sdma_channel0_prepare(qts, 0x04, 0x8a, 4,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048a0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_iwe, 0,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048b0000);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* A failed SET_PM source read leaves the existing PM bytes intact. */
+        qtest_memwrite(qts, SDMA_TEST_SOURCE, source, sizeof(source));
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_we, 4,
+                                         SDMA_TEST_SOURCE, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        came_xts7_sdma_channel0_prepare(qts, 0x04, done_iwe, 4,
+                                         0x40000000, 0x1000);
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                        0x048b0004);
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        came_xts7_sdma_channel0_prepare(qts, 0x06, done_we, 4,
+                                         SDMA_TEST_DEST, 0x1000);
+        memset(destination, 0, sizeof(destination));
+        qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+        qtest_memread(qts, SDMA_TEST_DEST, destination, sizeof(destination));
+        g_assert_cmpmem(destination, sizeof(destination),
+                        source, sizeof(source));
+        g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 0));
+
+        /* GET_PM validates the complete destination before writing any byte. */
+        {
+            const uint8_t sentinel[] = { 0xa5, 0x5a };
+            uint8_t readback[sizeof(sentinel)];
+            uint32_t last_ram = RAM_BASE + RAM_SIZE - sizeof(sentinel);
+
+            qtest_memwrite(qts, last_ram, sentinel, sizeof(sentinel));
+            came_xts7_sdma_channel0_prepare(qts, 0x06, done_iwe, 2,
+                                             last_ram, 0x1000);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            qtest_memread(qts, last_ram, readback, sizeof(readback));
+            g_assert_cmpmem(readback, sizeof(readback),
+                            sentinel, sizeof(sentinel));
+            g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                            0x068b0002);
+            g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+            g_assert_false(qtest_get_irq(qts, 0));
+        }
+
+        /* A mapped read-only ROM destination is rejected without any write. */
+        {
+            uint8_t rom_before[4];
+            uint8_t rom_after[sizeof(rom_before)];
+
+            qtest_memread(qts, SDMA_TEST_READONLY_DEST,
+                          rom_before, sizeof(rom_before));
+            came_xts7_sdma_channel0_prepare(qts, 0x06, done_iwe, 2,
+                                             SDMA_TEST_READONLY_DEST, 0x1000);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            qtest_memread(qts, SDMA_TEST_READONLY_DEST,
+                          rom_after, sizeof(rom_after));
+            g_assert_cmpmem(rom_after, sizeof(rom_after),
+                            rom_before, sizeof(rom_before));
+            g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                            0x068b0002);
+            g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+            g_assert_false(qtest_get_irq(qts, 0));
+        }
+    }
+
     qtest_qmp_assert_success(qts, "{ 'execute': 'quit' }");
     qtest_quit(qts);
 
@@ -1928,10 +2164,29 @@ static void test_came_xts7_sdma(void)
     g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_invalid_access"),
                      ==, 5);
     g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_reset"), >=, 2);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_channel0"), >=, 17);
     g_assert_nonnull(strstr(trace, "offset 0x00000000 value 0x22000000"));
     g_assert_nonnull(strstr(trace, "offset 0x00000010 value 0x00000001"));
     g_assert_nonnull(strstr(trace, "offset 0x0000005c value 0x00004050"));
     g_assert_nonnull(strstr(trace, "offset 0x0000000c value 0x00000001"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x00 count 0 buffer 0x00000000 "
+                            "pm 0x0000 result 4"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x04 count 4 buffer 0x40000000 "
+                            "pm 0x1000 result 4"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x04 count 4 buffer 0x10001200 "
+                            "pm 0x1000 result 2"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x04 count 0 buffer 0x10001200 "
+                            "pm 0x1000 result 2"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x06 count 2 buffer 0x2ffffffe "
+                            "pm 0x1000 result 4"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x06 count 2 buffer 0x00000100 "
+                            "pm 0x1000 result 4"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);

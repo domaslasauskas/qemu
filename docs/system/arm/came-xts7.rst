@@ -76,12 +76,20 @@ Zero reset is deterministic QEMU policy because the available evidence does
 not establish these ports' silicon reset values. The registers do not route
 signals. The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
-host initialization words, the 32 channel priority registers and 48 event
-enable registers, with source-defined masks and explicit reset-zero policy.
-The start/status boundary does not execute an SDMA channel. Firmware scripts,
-channel contexts, descriptors, guest-memory DMA, peripheral requests,
-completion and IRQ generation remain unimplemented, along with SSI FIFO/status
-behavior, clocks and the codec audio path.
+host initialization words, 32 channel priority registers and 48 event-enable
+registers, with source-defined masks and explicit reset-zero policy. A bounded
+synchronous channel-0 helper reads one CCB and buffer descriptor from guest
+memory and implements the ``C0_SET_PM`` program-memory copy and the TRM-defined
+``C0_GET_PM`` inverse used for qtest readback. A successful descriptor clears
+Done; descriptors with their interrupt flag set raise ``H_INTR[0]`` and GIC
+SPI 2, which the guest clears with W1C. This does not execute SDMA scripts,
+load channel contexts, schedule other channels, route peripheral requests or
+provide a general DMA engine. The exact expected firmware file was absent from
+the inspected p2 root partition; the diagnostic boot nevertheless presented
+runtime bytes to the loader. The payload source was not independently
+extracted or hashed. Qtests use synthetic bytes and do not claim a captured
+script payload. SSI FIFO/status behavior, clocks and codec audio remain
+unmodeled.
 
 The SDIO model supports card discovery, CIS and chip-version reads. The
 clock/calendar model supports BCD time and date registers. Neither model
@@ -156,8 +164,9 @@ Known limitations
   gestures or multi-contact behavior; reset pulse timing is immediate. The
   SGTL5000 I2C control interface and SSI1 probe-time register subset are
   partial, as is the ASRC Linux initialization register subset; analog audio,
-  ASRC conversion, SDMA script execution and descriptor transfers, I2S
-  streaming and the SSI/ASRC FIFO/DMA paths are not modeled.
+  ASRC conversion, SDMA script execution beyond the bounded channel-0 PM copy,
+  general descriptor scheduling, I2S streaming and the SSI/ASRC FIFO/DMA paths
+  are not modeled.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
 * eMMC boot partitions and RPMB are not modeled. The supplied-DTB baseline has
   not reached the root filesystem; a diagnostic graphics-disabled-DTB run
@@ -170,7 +179,8 @@ Running tests
 The board qtest checks machine topology, the captured AT24C01 image and
 write/reset behavior, ADV7280 I2C defaults/map/reset/power
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
-control transfers, SSI1/AUDMUX/ASRC/SDMA register behavior, GPC and MMDC
+control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior,
+GPC and MMDC
 register behavior, including the DCD-derived MMDC startup values and MAPSR
 status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification
