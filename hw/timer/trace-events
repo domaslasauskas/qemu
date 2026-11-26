@@ -129,6 +129,14 @@ imx_epit_read(const char *name, uint32_t value) "(%s) = 0x%08x"
 imx_epit_write(const char *name, uint64_t value) "(%s, value = 0x%08" PRIx64 ")"
 imx_epit_cmp(uint32_t sr) "sr was %d"
 
+# imx6_pwm.c
+imx6_pwm_read(const char *id, uint64_t offset, uint64_t value) "%s read offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_pwm_write(const char *id, uint64_t offset, uint64_t value) "%s write offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_pwm_fifo(const char *id, const char *action, uint32_t sample, unsigned count) "%s FIFO %s sample 0x%04" PRIx32 " count %u"
+imx6_pwm_irq(const char *id, bool level, uint32_t sr, uint32_t ir) "%s IRQ level %d SR 0x%08" PRIx32 " IR 0x%08" PRIx32
+imx6_pwm_unimplemented(const char *id, uint64_t offset, bool is_write) "%s unimplemented offset 0x%" PRIx64 " write %d"
+imx6_pwm_reset(const char *id) "%s reset"
+
 # qct-qtimer.c
 qtimer_interrupt(void) "qtimer interrupt line updated"
 qtimer_read(uint64_t offset) "offset 0x%" PRIx64

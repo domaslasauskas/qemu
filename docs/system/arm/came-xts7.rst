@@ -98,7 +98,16 @@ The shared SoC also maps AUDMUX v2 at ``0x021d8000``. Its partial
 setup words; unsupported offsets are zero-read/discard-write placeholders.
 Zero reset is deterministic QEMU policy because the available evidence does
 not establish these ports' silicon reset values. The registers do not route
-signals. The shared SoC also maps the SDMA window at ``0x020ec000`` and
+signals. The shared SoC also maps four PWMv2 channels at ``0x02080000`` through
+``0x0208c000`` and connects their GIC SPIs 83–86. The subset stores PWMCR,
+PWMIR and PWMPR, implements PWMSR FIFO status/W1C behavior and a four-sample
+PWMSAR FIFO. The captured active backlight is connected to PWM3 at
+``0x02088000`` with a 40,000 ns period. The model does not clock the counter,
+consume samples on a period boundary, generate FIFO water-mark or
+compare/rollover events, drive a pin waveform, or render the display/backlight.
+The physical target reports brightness 2 of 7 through its backlight sysfs
+interface; QEMU does not reproduce that visible output.
+The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
 registers, with source-defined masks and explicit reset-zero policy. A bounded
@@ -203,9 +212,11 @@ load address is imposed.
 Known limitations
 -----------------
 
-* The shared i.MX6 model has active peripheral windows that are still
-  unimplemented; the machine maps these ranges to unimplemented-device
-  handlers.
+* PWM1–4 have a partial control/status/FIFO model. Counter timing, FIFO sample
+  consumption, FIFO water-mark transitions, compare/rollover events, pin
+  waveform, pad mux and visible backlight/display output are not modeled.
+  Other active windows without SoC models remain visible through
+  ``unimplemented-device`` handlers.
 * The CSR UniFi model does not run firmware, implement HIP/shared buffers,
   generate firmware-specific interrupt causes, move WLAN packets, or provide
   Wi-Fi networking. Generic SDIO pending-function, DAT1, SDHCI ``CARD_INT``
@@ -253,9 +264,9 @@ SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification,
 rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
-policy and migration, and the SDIO pending-function/DAT1/CARD_INT/GIC path,
-including migration, RTC reset and calendar behavior, and PCF8563 alarm,
-countdown, reset-during-pulse and migration behavior.
+policy and migration, the SDIO pending-function/DAT1/CARD_INT/GIC path,
+migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
+and the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration.
 Run it from the QEMU source root:
 
 ::

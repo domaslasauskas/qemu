@@ -178,6 +178,11 @@ static void fsl_imx6_init(Object *obj)
         object_initialize_child(obj, name, &s->epit[i], TYPE_IMX_EPIT);
     }
 
+    for (i = 0; i < FSL_IMX6_NUM_PWMS; i++) {
+        snprintf(name, NAME_SIZE, "pwm%d", i + 1);
+        object_initialize_child(obj, name, &s->pwm[i], TYPE_IMX6_PWM);
+    }
+
     for (i = 0; i < FSL_IMX6_NUM_I2CS; i++) {
         snprintf(name, NAME_SIZE, "i2c%d", i + 1);
         object_initialize_child(obj, name, &s->i2c[i], TYPE_IMX_I2C);
@@ -387,6 +392,26 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
         sysbus_mmio_map(SYS_BUS_DEVICE(&s->epit[i]), 0, epit_table[i].addr);
         sysbus_connect_irq(SYS_BUS_DEVICE(&s->epit[i]), 0,
                            qdev_get_gpio_in(gic, epit_table[i].irq));
+    }
+
+    /* All four i.MX6 PWMv2 blocks share the same register layout. */
+    for (i = 0; i < FSL_IMX6_NUM_PWMS; i++) {
+        static const struct {
+            hwaddr addr;
+            unsigned int irq;
+        } pwm_table[FSL_IMX6_NUM_PWMS] = {
+            { FSL_IMX6_PWM1_ADDR, FSL_IMX6_PWM1_IRQ },
+            { FSL_IMX6_PWM2_ADDR, FSL_IMX6_PWM2_IRQ },
+            { FSL_IMX6_PWM3_ADDR, FSL_IMX6_PWM3_IRQ },
+            { FSL_IMX6_PWM4_ADDR, FSL_IMX6_PWM4_IRQ },
+        };
+
+        if (!sysbus_realize(SYS_BUS_DEVICE(&s->pwm[i]), errp)) {
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(&s->pwm[i]), 0, pwm_table[i].addr);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->pwm[i]), 0,
+                           qdev_get_gpio_in(gic, pwm_table[i].irq));
     }
 
     /* Initialize all I2C */

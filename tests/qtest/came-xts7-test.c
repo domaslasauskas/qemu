@@ -198,6 +198,26 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SDIO_R5_ERROR (1U << 11)
 #define SDIO_R5_FUNCTION_NUMBER (1U << 9)
 #define SDIO_R5_OUT_OF_RANGE (1U << 8)
+#define PWM1_BASE 0x02080000
+#define PWM2_BASE 0x02084000
+#define PWM3_BASE 0x02088000
+#define PWM4_BASE 0x0208c000
+#define PWMCR 0x00
+#define PWMSR 0x04
+#define PWMIR 0x08
+#define PWMSAR 0x0c
+#define PWMPR 0x10
+#define PWMCR_EN (1U << 0)
+#define PWMCR_SWR (1U << 3)
+#define PWMCR_DOZEN (1U << 24)
+#define PWMCR_WAITEN (1U << 23)
+#define PWMCR_DBGEN (1U << 22)
+#define PWMCR_STOPEN (1U << 25)
+#define PWMSR_FWE (1U << 6)
+#define PWMSR_FE (1U << 3)
+#define PWMIR_FIE (1U << 0)
+#define PWM3_GIC_SPI 85
+#define IMX6_GIC_QOM_PATH "/machine/soc/a9mpcore/gic"
 
 static gchar *create_test_image(void)
 {
@@ -3517,6 +3537,208 @@ static void test_came_xts7_sdma(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_pwm(void)
+{
+    static const hwaddr pwm_bases[] = {
+        PWM1_BASE, PWM2_BASE, PWM3_BASE, PWM4_BASE,
+    };
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    size_t i;
+
+    trace_fd = g_file_open_tmp("came-xts7-pwm-XXXXXX", &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    qts = qtest_initf("-machine came-xts7 -m 16M -d guest_errors "
+                      "-trace enable=imx6_pwm_unimplemented "
+                      "-trace file=%s", trace_path);
+
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+
+    /* Each shared SoC PWM instance has the documented reset state. */
+    for (i = 0; i < ARRAY_SIZE(pwm_bases); i++) {
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMCR), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMSR), ==, PWMSR_FE);
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMIR), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMPR), ==, 0xfffe);
+    }
+
+    /* Defined-bit masks discard reserved fields across control registers. */
+    qtest_writeb(qts, PWM2_BASE + PWMCR, PWMCR_EN);
+    qtest_writel(qts, PWM2_BASE + PWMCR + 1, PWMCR_EN);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMCR), ==, 0);
+    qtest_writel(qts, PWM2_BASE + PWMCR, 0xf0000005);
+    qtest_writel(qts, PWM2_BASE + PWMIR, 0xffffffff);
+    qtest_writel(qts, PWM2_BASE + PWMPR, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMCR), ==, 0x5);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMIR), ==, 0x7);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMPR), ==, 0xffff);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMCR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMSR), ==, PWMSR_FE);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMIR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMPR), ==, 0xfffe);
+
+    /* Channel state is independent. */
+    qtest_writel(qts, PWM1_BASE + PWMPR, 0x1234);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 0x5678);
+    g_assert_cmphex(qtest_readl(qts, PWM1_BASE + PWMPR), ==, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, PWM2_BASE + PWMPR), ==, 0xfffe);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMPR), ==, 0x5678);
+
+    /* FE is W1C and gates the routed PWM3 SPI 85 interrupt through FIE. */
+    qtest_writel(qts, PWM3_BASE + PWMIR, PWMIR_FIE);
+    g_assert_true(qtest_get_irq(qts, PWM3_GIC_SPI));
+    qtest_writel(qts, PWM3_BASE + PWMSR, PWMSR_FE);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR) & PWMSR_FE, ==, 0);
+    g_assert_false(qtest_get_irq(qts, PWM3_GIC_SPI));
+
+    /* FIFO accepts four samples, reports its occupancy, and rejects a fifth. */
+    /* The Linux driver primes PWMSAR/PWMPR while PWM3 is disabled. */
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSAR), ==, 0);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0x11);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR) & 7, ==, 1);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 0x4000);
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0x22);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0x33);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0x44);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0x55);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR) & 0x7f,
+                    ==, PWMSR_FWE | 4);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSAR), ==, 0x11);
+    qtest_writel(qts, PWM3_BASE + PWMSR, PWMSR_FWE);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR) & 0x7f, ==, 4);
+
+    /* HCTR selects the upper halfword of the sample data register. */
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN | (1U << 20));
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSAR), ==, 0x00110000);
+    /* BCTR reverses the sample's byte order on the bus. */
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN | (1U << 21));
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSAR), ==, 0x1100);
+
+    /*
+     * SWR leaves these fields out of the reset side effect. The ordinary
+     * PWMCR word write still supplies their values for this transaction.
+     */
+    qtest_writel(qts, PWM3_BASE + PWMPR, 0x4321);
+    qtest_writel(qts, PWM3_BASE + PWMIR, PWMIR_FIE);
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 PWMCR_SWR | PWMCR_STOPEN | PWMCR_DOZEN |
+                 PWMCR_WAITEN | PWMCR_DBGEN);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMCR), ==,
+                    PWMCR_STOPEN | PWMCR_DOZEN | PWMCR_WAITEN | PWMCR_DBGEN);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR), ==, PWMSR_FE);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMIR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMPR), ==, 0xfffe);
+    g_assert_false(qtest_get_irq(qts, PWM3_GIC_SPI));
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN | (1U << 20));
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0xbeef1234);
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSAR), ==, 0xbeef);
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_SWR);
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN | (1U << 21));
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0x1234);
+    qtest_writel(qts, PWM3_BASE + PWMCR, PWMCR_EN);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSAR), ==, 0x3412);
+
+    /* The hardware counter register remains a documented partial area. */
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + 0x14), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + 0x14), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + 0x18), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + 0x18), ==, 0);
+    qtest_writel(qts, PWM3_BASE + 0x14, 0x12345678);
+    qtest_writel(qts, PWM3_BASE + 0x14, 0x12345678);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    for (i = 0; i < ARRAY_SIZE(pwm_bases); i++) {
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMCR), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMSR), ==, PWMSR_FE);
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMIR), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, pwm_bases[i] + PWMPR), ==, 0xfffe);
+    }
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + 0x14), ==, 0);
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "PWMSAR read while disabled"));
+    g_assert_cmpuint(count_trace_events(trace, "imx6_pwm_unimplemented"),
+                     ==, 4);
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_pwm_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-pwm-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, PWM3_BASE + PWMCR, PWMCR_EN);
+    qtest_writel(src, PWM3_BASE + PWMSAR, 0x4242);
+    qtest_writel(src, PWM3_BASE + PWMSAR, 0x4343);
+    g_assert_cmphex(qtest_readl(src, PWM3_BASE + PWMSR) & 7, ==, 2);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, PWM3_BASE + PWMCR), ==, PWMCR_EN);
+    g_assert_cmphex(qtest_readl(dst, PWM3_BASE + PWMSR) & 7, ==, 2);
+    g_assert_cmphex(qtest_readl(dst, PWM3_BASE + PWMSAR), ==, 0x4242);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
+static void test_came_xts7_pwm_irq_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-pwm-irq-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, IMX6_GIC_QOM_PATH);
+    qtest_irq_intercept_in(dst, IMX6_GIC_QOM_PATH);
+    qtest_writel(src, PWM3_BASE + PWMIR, PWMIR_FIE);
+    g_assert_true(qtest_get_irq(src, PWM3_GIC_SPI));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, PWM3_BASE + PWMSR), ==, PWMSR_FE);
+    g_assert_cmphex(qtest_readl(dst, PWM3_BASE + PWMIR), ==, PWMIR_FIE);
+    g_assert_true(qtest_get_irq(dst, PWM3_GIC_SPI));
+    qtest_writel(dst, PWM3_BASE + PWMSR, PWMSR_FE);
+    g_assert_false(qtest_get_irq(dst, PWM3_GIC_SPI));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -3550,5 +3772,10 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/audmux", test_came_xts7_audmux);
     qtest_add_func("came-xts7/asrc", test_came_xts7_asrc);
     qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);
+    qtest_add_func("came-xts7/pwm", test_came_xts7_pwm);
+    qtest_add_func("came-xts7/pwm-migration",
+                   test_came_xts7_pwm_migration);
+    qtest_add_func("came-xts7/pwm-irq-migration",
+                   test_came_xts7_pwm_irq_migration);
     return g_test_run();
 }

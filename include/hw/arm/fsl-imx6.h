@@ -29,6 +29,7 @@
 #include "hw/char/imx_serial.h"
 #include "hw/timer/imx_gpt.h"
 #include "hw/timer/imx_epit.h"
+#include "hw/timer/imx6_pwm.h"
 #include "hw/i2c/imx_i2c.h"
 #include "hw/gpio/imx_gpio.h"
 #include "hw/sd/sdhci.h"
@@ -61,6 +62,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FslIMX6State, FSL_IMX6)
 #define FSL_IMX6_NUM_USB_PHYS 2
 #define FSL_IMX6_NUM_USBS 4
 #define FSL_IMX6_NUM_CANS 2
+#define FSL_IMX6_NUM_PWMS 4
 
 struct FslIMX6State {
     SysBusDevice parent_obj;
@@ -79,6 +81,7 @@ struct FslIMX6State {
     IMXSerialState     uart[FSL_IMX6_NUM_UARTS];
     IMXGPTState        gpt;
     IMXEPITState       epit[FSL_IMX6_NUM_EPITS];
+    IMX6PWMState       pwm[FSL_IMX6_NUM_PWMS];
     IMXI2CState        i2c[FSL_IMX6_NUM_I2CS];
     IMXGPIOState       gpio[FSL_IMX6_NUM_GPIOS];
     SDHCIState         usdhc[FSL_IMX6_NUM_USDHCS];

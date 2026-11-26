@@ -535,6 +535,7 @@ config FSL_IMX6
     select IMX6_GPC
     select GPIO_IMX
     select IMX_EPIT
+    select IMX6_PWM
     select IMX_FEC
     select IMX_GPT
     select IMX_I2C
