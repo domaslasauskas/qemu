@@ -574,6 +574,10 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
      */
     sysbus_realize(SYS_BUS_DEVICE(&s->snvs), &error_abort);
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->snvs), 0, FSL_IMX6_SNVSHP_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->snvs), 0,
+                       qdev_get_gpio_in(gic, FSL_IMX6_SNVS_CONS_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->snvs), 1,
+                       qdev_get_gpio_in(gic, FSL_IMX6_SNVS_SEC_IRQ));
 
     /*
      * Watchdog

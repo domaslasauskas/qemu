@@ -12,30 +12,24 @@
 #ifndef IMX7_SNVS_H
 #define IMX7_SNVS_H
 
-#include "qemu/bitops.h"
 #include "hw/core/sysbus.h"
 #include "qom/object.h"
 
-
-enum IMX7SNVSRegisters {
-    SNVS_LPCR = 0x38,
-    SNVS_LPCR_TOP   = BIT(6),
-    SNVS_LPCR_DP_EN = BIT(5),
-    SNVS_LPSRTCMR = 0x050, /* Secure Real Time Counter MSB Register */
-    SNVS_LPSRTCLR = 0x054, /* Secure Real Time Counter LSB Register */
-};
-
 #define TYPE_IMX7_SNVS "imx7.snvs"
 OBJECT_DECLARE_SIMPLE_TYPE(IMX7SNVSState, IMX7_SNVS)
+
+typedef struct IMX7SNVSStatePrivate IMX7SNVSStatePrivate;
 
 struct IMX7SNVSState {
     /* <private> */
     SysBusDevice parent_obj;
 
-    MemoryRegion mmio;
-
+    IMX7SNVSStatePrivate *impl;
+    /* Kept for version 1 migration streams. */
     uint64_t tick_offset;
     uint64_t lpcr;
+    bool start_at_zero;
+    uint32_t initial_lpcr;
 };
 
 #endif /* IMX7_SNVS_H */

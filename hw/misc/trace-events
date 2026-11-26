@@ -137,6 +137,13 @@ imx6_mmdc_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is
 imx6_mmdc_reset(uint32_t mdmisc, uint32_t mapsr) "boot MDMISC 0x%08x MAPSR 0x%08x"
 imx7_snvs_read(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS read: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"
 imx7_snvs_write(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS write: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"
+imx7_snvs_reset(void) "i.MX SNVS reset"
+imx7_snvs_counter_read(uint64_t offset, uint64_t count) "i.MX SNVS counter read: offset 0x%08" PRIx64 " count 0x%012" PRIx64
+imx7_snvs_counter_enable(bool enabled, uint64_t count) "i.MX SNVS counter enabled=%d count=0x%012" PRIx64
+imx7_snvs_counter_update(uint64_t count) "i.MX SNVS counter update: 0x%012" PRIx64
+imx7_snvs_alarm_enable(uint32_t target, uint64_t delay_ns) "i.MX SNVS alarm target=%u delay_ns=%" PRIu64
+imx7_snvs_alarm_expiry(uint32_t target, uint64_t count) "i.MX SNVS alarm target=%u count=0x%012" PRIx64
+imx7_snvs_alarm_irq(bool level) "i.MX SNVS alarm irq level=%d"
 
 # mos6522.c
 mos6522_set_counter(int index, unsigned int val) "T%d.counter=%d"

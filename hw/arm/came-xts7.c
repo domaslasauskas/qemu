@@ -183,6 +183,10 @@ static void came_xts7_init(MachineState *machine)
 
     /* Reuse the existing i.MX6 SoC; this machine adds only Came board wiring. */
     object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_FSL_IMX6);
+    object_property_set_bool(OBJECT(&s->soc.snvs), "start-at-zero", true,
+                             &error_fatal);
+    object_property_set_uint(OBJECT(&s->soc.snvs), "initial-lpcr", 0x20,
+                             &error_fatal);
     object_property_set_uint(OBJECT(&s->soc), "anatop-digprog",
                              FSL_IMX6_DIGPROG_IMX6DL_REV1_3, &error_fatal);
     object_property_set_uint(OBJECT(&s->soc), "fec-phy-num", 0,

@@ -23,6 +23,12 @@ connections are:
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
 * USDHC2: partial CSR UniFi SDIO discovery and read-only identification.
 * USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
+* SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
+  Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
+  set; Linux enables ``SRTC_ENV`` during probe. The modeled subset includes
+  the counter, driver initialization word, alarm status, one-shot alarm timer
+  and consumer IRQ (GIC SPI 19 / Linux IRQ 51). The live target reports this
+  as rtc1 and the separate PCF8563 as rtc0. Silicon reset values are unknown.
 * I2C2 address ``0x51``: partial PCF8563 clock and calendar.
 * I2C2 address ``0x52``: writable 128-byte 24C01-compatible EEPROM seeded
   from the captured board image. Writes remain in memory across a guest reset
@@ -155,6 +161,9 @@ Known limitations
   data transfer, or interrupt behavior.
 * The PCF8563 alarm, timer, clock output, low-voltage detection, and interrupt
   behavior are not modeled.
+* SNVS secure IRQ SPI 20, LPWUI wake/power effects, periodic alarm,
+  glitch-detection behavior, unexplained LPSR bit 30, silicon reset values and
+  other SNVS control/status functions are not modeled.
 * The AT24C01 starts with the captured 128-byte image, but its contents are not
   backed by a persistent drive. Guest writes are lost when QEMU exits. The
   generic model does not claim the physical device's write-cycle timing or
@@ -186,9 +195,8 @@ The board qtest checks machine topology, the captured AT24C01 image and
 write/reset behavior, ADV7280 I2C defaults/map/reset/power
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
 control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior,
-GPC and MMDC
-register behavior, including the DCD-derived MMDC startup values and MAPSR
-status transition,
+SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
+including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification
 and rejected transfers, and RTC reset and calendar behavior.
 Run it from the QEMU source root:

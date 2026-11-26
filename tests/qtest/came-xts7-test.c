@@ -98,6 +98,21 @@
 #define ASRC_ASR76K 0x98
 #define ASRC_ASR56K 0x9c
 #define ASRC_TF_BASE_MASK 0x00001fc0
+#define SNVS_BASE 0x020cc000
+#define IMX7_SNVS_BASE 0x30370000
+#define SNVS_LPCR 0x038
+#define SNVS_LPSR 0x04c
+#define SNVS_LPSRTCMR 0x050
+#define SNVS_LPSRTCLR 0x054
+#define SNVS_LPTAR 0x058
+#define SNVS_LPPGDR 0x064
+#define SNVS_LPCR_SRTC_ENV (1U << 0)
+#define SNVS_LPCR_LPTA_EN (1U << 1)
+#define SNVS_LPCR_LPWUI_EN (1U << 3)
+#define SNVS_LPCR_DP_EN (1U << 5)
+#define SNVS_LPSR_LPTA (1U << 0)
+#define SNVS_RTC_FREQ 32768ULL
+#define SNVS_ALARM_IRQ 19
 #define SDMA_BASE 0x020ec000
 #define SDMA_H_C0PTR 0x000
 #define SDMA_H_INTR 0x004
@@ -643,6 +658,124 @@ static void test_came_xts7_rtc(void)
         g_assert_cmphex(values[6], ==, 0x26);
         i2c.parent.send(&i2c.parent, PCF8563_ADDR, resume, sizeof(resume));
     }
+
+    qtest_quit(qts);
+}
+
+static uint64_t imx7_snvs_read_counter(QTestState *qts, hwaddr base)
+{
+    uint64_t high = qtest_readl(qts, base + SNVS_LPSRTCMR) & 0x7fff;
+    uint64_t low = qtest_readl(qts, base + SNVS_LPSRTCLR);
+
+    return (high << 32) | low;
+}
+
+static void test_came_xts7_snvs_rtc(void)
+{
+    QTestState *qts = qtest_initf("-M came-xts7 -rtc clock=vm "
+                                  "-d guest_errors");
+    uint64_t count;
+
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+
+    /* The Came instance follows the target's uptime-like SNVS rtc1. */
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPCR), ==,
+                    SNVS_LPCR_DP_EN);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSR), ==, 0);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, SNVS_BASE), ==, 0);
+    g_assert_false(qtest_get_irq(qts, SNVS_ALARM_IRQ));
+
+    qtest_writel(qts, SNVS_BASE + SNVS_LPPGDR, 0x41736166);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPPGDR), ==,
+                    0x41736166);
+
+    /* SRTC_ENV advances at 32768 Hz; clearing it freezes both halves. */
+    qtest_writel(qts, SNVS_BASE + SNVS_LPCR,
+                 SNVS_LPCR_SRTC_ENV | SNVS_LPCR_DP_EN);
+    qtest_clock_step(qts, 1000000000LL);
+    count = imx7_snvs_read_counter(qts, SNVS_BASE);
+    g_assert_cmphex(count, ==, SNVS_RTC_FREQ);
+
+    qtest_writel(qts, SNVS_BASE + SNVS_LPCR, SNVS_LPCR_DP_EN);
+    qtest_clock_step(qts, 2000000000LL);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, SNVS_BASE), ==, count);
+
+    /* Linux set_time writes the low half, then the upper 15 counter bits. */
+    qtest_writel(qts, SNVS_BASE + SNVS_LPSRTCLR, 10U << 15);
+    qtest_writel(qts, SNVS_BASE + SNVS_LPSRTCMR, 0);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, SNVS_BASE), ==, 10U << 15);
+    qtest_writel(qts, SNVS_BASE + SNVS_LPCR,
+                 SNVS_LPCR_SRTC_ENV | SNVS_LPCR_DP_EN);
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, SNVS_BASE), ==, 11U << 15);
+
+    /* A programmed alarm remains idle until the driver enables LPTA_EN. */
+    qtest_writel(qts, SNVS_BASE + SNVS_LPTAR, 12);
+    qtest_writel(qts, SNVS_BASE + SNVS_LPSR, SNVS_LPSR_LPTA);
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSR), ==, 0);
+    g_assert_false(qtest_get_irq(qts, SNVS_ALARM_IRQ));
+
+    /* Driver flow: disable, program, W1C, enable, then take the alarm IRQ. */
+    qtest_writel(qts, SNVS_BASE + SNVS_LPTAR, 14);
+    qtest_writel(qts, SNVS_BASE + SNVS_LPSR, SNVS_LPSR_LPTA);
+    qtest_writel(qts, SNVS_BASE + SNVS_LPCR,
+                 SNVS_LPCR_SRTC_ENV | SNVS_LPCR_LPTA_EN |
+                 SNVS_LPCR_LPWUI_EN | SNVS_LPCR_DP_EN);
+    qtest_clock_step(qts, 2000000000LL);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, SNVS_BASE) >> 15, ==, 14);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSR), ==,
+                    SNVS_LPSR_LPTA);
+    g_assert_true(qtest_get_irq(qts, SNVS_ALARM_IRQ));
+
+    qtest_writel(qts, SNVS_BASE + SNVS_LPCR,
+                 SNVS_LPCR_SRTC_ENV | SNVS_LPCR_DP_EN);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSR), ==,
+                    SNVS_LPSR_LPTA);
+    g_assert_false(qtest_get_irq(qts, SNVS_ALARM_IRQ));
+    qtest_writel(qts, SNVS_BASE + SNVS_LPSR, SNVS_LPSR_LPTA);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSR), ==, 0);
+    g_assert_false(qtest_get_irq(qts, SNVS_ALARM_IRQ));
+
+    /* Upper bits outside the documented 15-bit high half are ignored. */
+    qtest_writel(qts, SNVS_BASE + SNVS_LPCR, 0);
+    qtest_writel(qts, SNVS_BASE + SNVS_LPSRTCMR, 0x8001);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSRTCMR), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + 0x06c), ==, 0);
+
+    count = imx7_snvs_read_counter(qts, SNVS_BASE);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPCR), ==,
+                    SNVS_LPCR_DP_EN);
+    g_assert_cmphex(qtest_readl(qts, SNVS_BASE + SNVS_LPSR), ==, 0);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, SNVS_BASE), ==, count);
+    g_assert_false(qtest_get_irq(qts, SNVS_ALARM_IRQ));
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_snvs_generic_defaults(void)
+{
+    QTestState *qts = qtest_initf("-M mcimx7d-sabre -rtc clock=vm");
+    uint64_t count = imx7_snvs_read_counter(qts, IMX7_SNVS_BASE);
+    int64_t seconds_delta = (int64_t)(count >> 15) - time(NULL);
+
+    /* Generic instances keep the host-time origin and LPCR zero policy. */
+    g_assert_cmphex(qtest_readl(qts, IMX7_SNVS_BASE + SNVS_LPCR), ==, 0);
+    if (seconds_delta < 0) {
+        seconds_delta = -seconds_delta;
+    }
+    g_assert_cmpint(seconds_delta, <=, 5);
+
+    qtest_writel(qts, IMX7_SNVS_BASE + SNVS_LPCR, SNVS_LPCR_SRTC_ENV);
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, IMX7_SNVS_BASE), ==,
+                    count + SNVS_RTC_FREQ);
+
+    qtest_writel(qts, IMX7_SNVS_BASE + SNVS_LPCR, 0);
+    count = imx7_snvs_read_counter(qts, IMX7_SNVS_BASE);
+    qtest_clock_step(qts, 2000000000LL);
+    g_assert_cmphex(imx7_snvs_read_counter(qts, IMX7_SNVS_BASE), ==, count);
 
     qtest_quit(qts);
 }
@@ -2198,6 +2331,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
     qtest_add_func("came-xts7/rtc", test_came_xts7_rtc);
+    qtest_add_func("came-xts7/snvs-rtc", test_came_xts7_snvs_rtc);
+    qtest_add_func("came-xts7/snvs-generic-defaults",
+                   test_came_xts7_snvs_generic_defaults);
     qtest_add_func("came-xts7/eeprom", test_came_xts7_eeprom);
     qtest_add_func("came-xts7/st1633i", test_came_xts7_st1633i);
     qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);
