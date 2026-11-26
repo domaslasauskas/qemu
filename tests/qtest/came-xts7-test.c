@@ -49,6 +49,7 @@
 #define GPIO_ADV7280_INTRQ (1U << 4)
 #define GPIO_ADV7280_VST (1U << 15)
 #define GPIO1_LOW_IRQ 66
+#define PCF8563_QOM_PATH "/machine/soc/i2c2/i2c-bus.1/child[1]"
 #define ST1633I_QOM_PATH "/machine/soc/i2c3/i2c-bus.2/child[0]"
 #define ADV7280_QOM_PATH "/machine/soc/i2c2/i2c-bus.1/child[3]"
 #define ST1633I_STATUS 0x01
@@ -660,6 +661,183 @@ static void test_came_xts7_rtc(void)
     }
 
     qtest_quit(qts);
+}
+
+static void pcf8563_i2c_write(IMXI2C *i2c, uint8_t reg,
+                              const uint8_t *data, size_t len)
+{
+    uint8_t buf[16];
+
+    g_assert_cmpuint(len, <=, sizeof(buf) - 1);
+    buf[0] = reg;
+    memcpy(&buf[1], data, len);
+    i2c->parent.send(&i2c->parent, PCF8563_ADDR, buf, len + 1);
+}
+
+static void pcf8563_i2c_read(IMXI2C *i2c, uint8_t reg,
+                             uint8_t *data, size_t len)
+{
+    i2c->parent.send(&i2c->parent, PCF8563_ADDR, &reg, 1);
+    i2c->parent.recv(&i2c->parent, PCF8563_ADDR, data, len);
+}
+
+static uint8_t pcf8563_read_status(IMXI2C *i2c)
+{
+    uint8_t status;
+
+    pcf8563_i2c_read(i2c, 0x01, &status, 1);
+    return status;
+}
+
+static void test_came_xts7_rtc_alarm(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    uint8_t alarm[4];
+    uint8_t alarm_masks[] = { 0xff, 0xff, 0xff };
+    uint8_t set_time[] = { 0x58, 0x34, 0x12, 0x03, 0x03, 0x04, 0x26 };
+    uint8_t alarm_time[] = { 0x35, 0x13, 0x03, 0x03 };
+    uint8_t value;
+    uint8_t control;
+    int trace_fd;
+    QTestState *qts;
+    IMXI2C i2c;
+
+    trace_fd = g_file_open_tmp("came-xts7-pcf8563-alarm-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+
+    qts = qtest_initf("-machine came-xts7 -rtc clock=vm "
+                      "-trace enable=pcf8563_send "
+                      "-trace enable=pcf8563_recv "
+                      "-trace enable=pcf8563_alarm_state "
+                      "-trace file=%s", trace_path);
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+    qtest_irq_intercept_out_named(qts, PCF8563_QOM_PATH, "int_n");
+
+    pcf8563_i2c_read(&i2c, 0x09, alarm, sizeof(alarm));
+    g_assert_cmphex(alarm[0], ==, 0x80);
+    g_assert_cmphex(alarm[1], ==, 0x80);
+    g_assert_cmphex(alarm[2], ==, 0x80);
+    g_assert_cmphex(alarm[3], ==, 0x80);
+
+    pcf8563_i2c_write(&i2c, 0x0a, alarm_masks, sizeof(alarm_masks));
+    pcf8563_i2c_read(&i2c, 0x0a, alarm, 3);
+    g_assert_cmphex(alarm[0], ==, 0xbf);
+    g_assert_cmphex(alarm[1], ==, 0xbf);
+    g_assert_cmphex(alarm[2], ==, 0x87);
+
+    /* Drive the line once so qtest observes its inactive high level. */
+    value = 0x02;
+    pcf8563_i2c_write(&i2c, 0x01, &value, 1);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* Freeze the RTC while configuring a minute alarm and calendar. */
+    control = 0x20;
+    pcf8563_i2c_write(&i2c, 0x00, &control, 1);
+    pcf8563_i2c_write(&i2c, 0x02, set_time, sizeof(set_time));
+    pcf8563_i2c_write(&i2c, 0x09, alarm_time, sizeof(alarm_time));
+    control = 0;
+    pcf8563_i2c_write(&i2c, 0x00, &control, 1);
+
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+
+    /* Correct the enabled hour field; the next matching sample sets AF. */
+    value = 0x12;
+    pcf8563_i2c_write(&i2c, 0x0a, &value, 1);
+    qtest_clock_step(qts, 1000000000LL);
+    /* PCF_ALARM_MATCH: 12:35 with matching day and weekday sets sticky AF. */
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0x08);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* AIE gates the output without clearing the pending alarm flag. */
+    value = 0x08;
+    pcf8563_i2c_write(&i2c, 0x01, &value, 1);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0x08);
+    g_assert_true(qtest_get_irq(qts, 0));
+    value = 0x0a;
+    pcf8563_i2c_write(&i2c, 0x01, &value, 1);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* PCF_ALARM_W0C: AF clears, but a continuing match does not relatch. */
+    value = 0x02;
+    pcf8563_i2c_write(&i2c, 0x01, &value, 1);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+
+    /* Leave the current match, then enter the next minute's match. */
+    value = 0x36;
+    pcf8563_i2c_write(&i2c, 0x09, &value, 1);
+    qtest_clock_step(qts, 1000000000LL);
+    qtest_clock_step(qts, 56000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0x08);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* STOP cancels sampling; resume continues against the frozen calendar. */
+    value = 0x02;
+    pcf8563_i2c_write(&i2c, 0x01, &value, 1);
+    value = 0x37;
+    pcf8563_i2c_write(&i2c, 0x09, &value, 1);
+    control = 0x20;
+    pcf8563_i2c_write(&i2c, 0x00, &control, 1);
+    qtest_clock_step(qts, 2000000000LL);
+    pcf8563_i2c_read(&i2c, 0x02, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+    control = 0;
+    pcf8563_i2c_write(&i2c, 0x00, &control, 1);
+    qtest_clock_step(qts, 1000000000LL);
+    qtest_clock_step(qts, 58000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0);
+    qtest_clock_step(qts, 1000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0x08);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(pcf8563_read_status(&i2c), ==, 0);
+    pcf8563_i2c_read(&i2c, 0x09, alarm, sizeof(alarm));
+    g_assert_cmphex(alarm[0] & 0x80, ==, 0x80);
+    g_assert_cmphex(alarm[1] & 0x80, ==, 0x80);
+    g_assert_cmphex(alarm[2] & 0x80, ==, 0x80);
+    g_assert_cmphex(alarm[3] & 0x80, ==, 0x80);
+    g_assert_cmphex(alarm[0] & 0x7f, ==, 0x37);
+    g_assert_cmphex(alarm[1] & 0x3f, ==, 0x12);
+    g_assert_cmphex(alarm[2] & 0x3f, ==, 0x03);
+    g_assert_cmphex(alarm[3] & 0x07, ==, 0x03);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* A timer match also asserts INT when AIE was enabled before the match. */
+    control = 0x20;
+    pcf8563_i2c_write(&i2c, 0x00, &control, 1);
+    pcf8563_i2c_write(&i2c, 0x02, set_time, sizeof(set_time));
+    value = 0x35;
+    pcf8563_i2c_write(&i2c, 0x09, &value, 1);
+    value = 0x02;
+    pcf8563_i2c_write(&i2c, 0x01, &value, 1);
+    control = 0;
+    pcf8563_i2c_write(&i2c, 0x00, &control, 1);
+    qtest_clock_step(qts, 2000000000LL);
+    g_assert_cmphex(pcf8563_read_status(&i2c) & 0x08, ==, 0x08);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace, "pcf8563_send"), >, 0);
+    g_assert_cmpuint(count_trace_events(trace, "pcf8563_recv"), >, 0);
+    g_assert_cmpuint(count_trace_events(trace, "pcf8563_alarm_state"), >=, 4);
+    g_assert_nonnull(strstr(trace, "matched 1"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
 }
 
 static uint64_t imx7_snvs_read_counter(QTestState *qts, hwaddr base)
@@ -2331,6 +2509,7 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
     qtest_add_func("came-xts7/rtc", test_came_xts7_rtc);
+    qtest_add_func("came-xts7/rtc-alarm", test_came_xts7_rtc_alarm);
     qtest_add_func("came-xts7/snvs-rtc", test_came_xts7_snvs_rtc);
     qtest_add_func("came-xts7/snvs-generic-defaults",
                    test_came_xts7_snvs_generic_defaults);

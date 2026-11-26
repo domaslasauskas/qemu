@@ -6,13 +6,17 @@
 
 #include "qemu/osdep.h"
 #include "hw/core/resettable.h"
+#include "hw/core/irq.h"
 #include "hw/i2c/i2c.h"
 #include "hw/rtc/pcf8563.h"
 #include "migration/vmstate.h"
 #include "qemu/bcd.h"
 #include "qemu/log.h"
+#include "qemu/timer.h"
 #include "qom/object.h"
 #include "system/rtc.h"
+#include "system/system.h"
+#include "trace.h"
 
 #define PCF8563_NUM_REGS  0x10
 
@@ -25,6 +29,10 @@
 #define PCF8563_DW        0x06
 #define PCF8563_MO        0x07
 #define PCF8563_YR        0x08
+#define PCF8563_AMN       0x09
+#define PCF8563_AHR       0x0a
+#define PCF8563_ADM       0x0b
+#define PCF8563_ADW       0x0c
 
 #define PCF8563_ST1_STOP  (1 << 5)
 #define PCF8563_SC_LV     (1 << 7)
@@ -46,6 +54,9 @@ struct PCF8563State {
     uint8_t regs[PCF8563_NUM_REGS];
     uint8_t ptr;
     bool addr_byte;
+    QEMUTimer *alarm_timer;
+    qemu_irq int_n;
+    bool alarm_match;
 };
 
 static void pcf8563_capture_time(PCF8563State *s)
@@ -68,6 +79,14 @@ static void pcf8563_capture_time(PCF8563State *s)
     s->regs[PCF8563_YR] = to_bcd(now.tm_year % 100);
 }
 
+static time_t pcf8563_offset_from_rtc(struct tm *tm)
+{
+    struct tm rtc_now;
+
+    qemu_get_timedate(&rtc_now, 0);
+    return qemu_timedate_diff(tm) - qemu_timedate_diff(&rtc_now);
+}
+
 static void pcf8563_set_time_from_regs(PCF8563State *s)
 {
     struct tm now;
@@ -82,9 +101,110 @@ static void pcf8563_set_time_from_regs(PCF8563State *s)
     now.tm_mday = from_bcd(s->regs[PCF8563_DM] & 0x3f);
     now.tm_mon = from_bcd(s->regs[PCF8563_MO] & 0x1f) - 1;
     now.tm_year = year + from_bcd(s->regs[PCF8563_YR]) - 1900;
-    s->offset = qemu_timedate_diff(&now);
+    s->offset = pcf8563_offset_from_rtc(&now);
     qemu_get_timedate(&now, s->offset);
     s->weekday_offset = (weekday + 7 - now.tm_wday) % 7;
+}
+
+static bool pcf8563_alarm_enabled(PCF8563State *s)
+{
+    int reg;
+
+    for (reg = PCF8563_AMN; reg <= PCF8563_ADW; reg++) {
+        if (!(s->regs[reg] & 0x80)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool pcf8563_alarm_matches(PCF8563State *s)
+{
+    bool enabled = false;
+
+    pcf8563_capture_time(s);
+
+    if (!(s->regs[PCF8563_AMN] & 0x80)) {
+        enabled = true;
+        if ((s->regs[PCF8563_AMN] & 0x7f) != s->regs[PCF8563_MN]) {
+            return false;
+        }
+    }
+    if (!(s->regs[PCF8563_AHR] & 0x80)) {
+        enabled = true;
+        if ((s->regs[PCF8563_AHR] & 0x3f) != s->regs[PCF8563_HR]) {
+            return false;
+        }
+    }
+    if (!(s->regs[PCF8563_ADM] & 0x80)) {
+        enabled = true;
+        if ((s->regs[PCF8563_ADM] & 0x3f) != s->regs[PCF8563_DM]) {
+            return false;
+        }
+    }
+    if (!(s->regs[PCF8563_ADW] & 0x80)) {
+        enabled = true;
+        if ((s->regs[PCF8563_ADW] & 0x07) != s->regs[PCF8563_DW]) {
+            return false;
+        }
+    }
+
+    return enabled;
+}
+
+static int pcf8563_int_n_level(PCF8563State *s)
+{
+    return (s->regs[PCF8563_ST2] & PCF8563_ST2_AIE) &&
+           (s->regs[PCF8563_ST2] & PCF8563_ST2_AF) ? 0 : 1;
+}
+
+static void pcf8563_update_irq(PCF8563State *s)
+{
+    int level = pcf8563_int_n_level(s);
+
+    qemu_set_irq(s->int_n, level);
+    trace_pcf8563_alarm_state(s->alarm_match, s->regs[PCF8563_ST2], level);
+}
+
+static void pcf8563_alarm_timer(void *opaque)
+{
+    PCF8563State *s = opaque;
+    bool match = pcf8563_alarm_matches(s);
+
+    /* AF is raised on a sampled transition into a matching calendar value. */
+    if (match && !s->alarm_match) {
+        s->regs[PCF8563_ST2] |= PCF8563_ST2_AF;
+    }
+    s->alarm_match = match;
+    pcf8563_update_irq(s);
+
+    if (pcf8563_alarm_enabled(s) &&
+        !(s->regs[PCF8563_ST1] & PCF8563_ST1_STOP)) {
+        int64_t now = qemu_clock_get_ns(rtc_clock);
+        int64_t next = (now / NANOSECONDS_PER_SECOND + 1) *
+                       NANOSECONDS_PER_SECOND;
+
+        timer_mod(s->alarm_timer, next);
+    }
+}
+
+static void pcf8563_alarm_reschedule(PCF8563State *s)
+{
+    if (!pcf8563_alarm_enabled(s)) {
+        timer_del(s->alarm_timer);
+        s->alarm_match = false;
+        return;
+    }
+    if (s->regs[PCF8563_ST1] & PCF8563_ST1_STOP) {
+        timer_del(s->alarm_timer);
+        return;
+    }
+
+    int64_t now = qemu_clock_get_ns(rtc_clock);
+    int64_t next = (now / NANOSECONDS_PER_SECOND + 1) *
+                   NANOSECONDS_PER_SECOND;
+
+    timer_mod(s->alarm_timer, next);
 }
 
 static int pcf8563_event(I2CSlave *i2c, enum i2c_event event)
@@ -110,15 +230,20 @@ static uint8_t pcf8563_recv(I2CSlave *i2c)
     PCF8563State *s = PCF8563(i2c);
     uint8_t value;
 
-    if (s->ptr <= PCF8563_YR) {
+    switch (s->ptr) {
+    case PCF8563_ST1 ... PCF8563_YR:
+    case PCF8563_AMN ... PCF8563_ADW:
         value = s->regs[s->ptr];
-    } else {
+        break;
+    default:
         qemu_log_mask(LOG_UNIMP,
-                      "PCF8563: alarm/timer/clock-output read at register "
+                      "PCF8563: timer/clock-output read at register "
                       "0x%02x is not implemented\n", s->ptr);
         value = s->regs[s->ptr];
+        break;
     }
 
+    trace_pcf8563_recv(s->ptr, value);
     s->ptr = (s->ptr + 1) & (PCF8563_NUM_REGS - 1);
     return value;
 }
@@ -188,13 +313,14 @@ static void pcf8563_write_time(PCF8563State *s, uint8_t data)
                       from_bcd(data) - 1900;
         break;
     }
-    s->offset = qemu_timedate_diff(&now);
+    s->offset = pcf8563_offset_from_rtc(&now);
     if (s->ptr == PCF8563_DM || s->ptr == PCF8563_MO ||
         s->ptr == PCF8563_YR) {
         qemu_get_timedate(&now, s->offset);
         s->weekday_offset = (weekday + 7 - now.tm_wday) % 7;
     }
     pcf8563_capture_time(s);
+    pcf8563_alarm_reschedule(s);
 }
 
 static int pcf8563_send(I2CSlave *i2c, uint8_t data)
@@ -220,6 +346,7 @@ static int pcf8563_send(I2CSlave *i2c, uint8_t data)
             pcf8563_set_time_from_regs(s);
             pcf8563_capture_time(s);
         }
+        pcf8563_alarm_reschedule(s);
         break;
     }
     case PCF8563_ST2: {
@@ -229,19 +356,36 @@ static int pcf8563_send(I2CSlave *i2c, uint8_t data)
         s->regs[PCF8563_ST2] = data &
             (PCF8563_ST2_TIE | PCF8563_ST2_AIE | PCF8563_ST2_TITP);
         s->regs[PCF8563_ST2] |= old & data & PCF8563_ST2_FLAGS;
+        pcf8563_update_irq(s);
         break;
     }
     case PCF8563_SC ... PCF8563_YR:
         pcf8563_write_time(s, data);
         break;
+    case PCF8563_AMN ... PCF8563_ADW:
+        switch (s->ptr) {
+        case PCF8563_AHR:
+        case PCF8563_ADM:
+            data &= 0xbf;
+            break;
+        case PCF8563_ADW:
+            data &= 0x87;
+            break;
+        default:
+            break;
+        }
+        s->regs[s->ptr] = data;
+        pcf8563_alarm_reschedule(s);
+        break;
     default:
         qemu_log_mask(LOG_UNIMP,
-                      "PCF8563: alarm/timer/clock-output write at register "
+                      "PCF8563: timer/clock-output write at register "
                       "0x%02x value 0x%02x is not implemented\n",
                       s->ptr, data);
         break;
     }
 
+    trace_pcf8563_send(s->ptr, data);
     s->ptr = (s->ptr + 1) & (PCF8563_NUM_REGS - 1);
     return 0;
 }
@@ -258,20 +402,51 @@ static void pcf8563_reset_hold(Object *obj, ResetType type)
     s->regs[PCF8563_ST1] = 0x08;
     s->regs[PCF8563_ST2] = 0;
     s->regs[PCF8563_SC] |= PCF8563_SC_LV;
-    s->regs[0x09] |= 0x80;
-    s->regs[0x0a] |= 0x80;
-    s->regs[0x0b] |= 0x80;
-    s->regs[0x0c] |= 0x80;
+    s->regs[PCF8563_AMN] |= 0x80;
+    s->regs[PCF8563_AHR] |= 0x80;
+    s->regs[PCF8563_ADM] |= 0x80;
+    s->regs[PCF8563_ADW] |= 0x80;
     s->regs[0x0d] = (s->regs[0x0d] & 0x7c) | 0x80;
     s->regs[0x0e] = (s->regs[0x0e] & 0x7c) | 0x03;
     s->ptr = 0;
     s->addr_byte = false;
+    s->alarm_match = false;
+    timer_del(s->alarm_timer);
+    pcf8563_update_irq(s);
+}
+
+static int pcf8563_post_load(void *opaque, int version_id)
+{
+    PCF8563State *s = opaque;
+
+    if (version_id < 2) {
+        s->alarm_match = false;
+    }
+    pcf8563_update_irq(s);
+    pcf8563_alarm_reschedule(s);
+    return 0;
+}
+
+static void pcf8563_init(Object *obj)
+{
+    PCF8563State *s = PCF8563(obj);
+
+    s->alarm_timer = timer_new_ns(rtc_clock, pcf8563_alarm_timer, s);
+    qdev_init_gpio_out_named(DEVICE(s), &s->int_n, "int_n", 1);
+}
+
+static void pcf8563_finalize(Object *obj)
+{
+    PCF8563State *s = PCF8563(obj);
+
+    timer_free(s->alarm_timer);
 }
 
 static const VMStateDescription vmstate_pcf8563 = {
     .name = TYPE_PCF8563,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
+    .post_load = pcf8563_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_I2C_SLAVE(parent_obj, PCF8563State),
         VMSTATE_INT64(offset, PCF8563State),
@@ -279,6 +454,7 @@ static const VMStateDescription vmstate_pcf8563 = {
         VMSTATE_UINT8_ARRAY(regs, PCF8563State, PCF8563_NUM_REGS),
         VMSTATE_UINT8(ptr, PCF8563State),
         VMSTATE_BOOL(addr_byte, PCF8563State),
+        VMSTATE_BOOL_V(alarm_match, PCF8563State, 2),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -301,6 +477,8 @@ static const TypeInfo pcf8563_type_info = {
     .name = TYPE_PCF8563,
     .parent = TYPE_I2C_SLAVE,
     .instance_size = sizeof(PCF8563State),
+    .instance_init = pcf8563_init,
+    .instance_finalize = pcf8563_finalize,
     .class_init = pcf8563_class_init,
 };
 
