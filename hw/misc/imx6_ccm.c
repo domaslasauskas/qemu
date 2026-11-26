@@ -12,6 +12,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/misc/imx6_ccm.h"
+#include "hw/core/qdev-clock.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
@@ -231,13 +232,17 @@ static const char *imx6_analog_reg_name(uint32_t reg)
 
 #define CKIH_FREQ 24000000 /* 24MHz crystal input */
 
+static int imx6_ccm_post_load(void *opaque, int version_id);
+
 static const VMStateDescription vmstate_imx6_ccm = {
     .name = TYPE_IMX6_CCM,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
+    .post_load = imx6_ccm_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(ccm, IMX6CCMState, CCM_MAX),
         VMSTATE_UINT32_ARRAY(analog, IMX6CCMState, CCM_ANALOG_MAX),
+        VMSTATE_CLOCK_V(ipu1_di0_clk, IMX6CCMState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -365,6 +370,93 @@ static uint64_t imx6_ccm_get_can_clk(IMX6CCMState *dev)
     return freq;
 }
 
+static void imx6_ccm_log_unimplemented_clock(IMX6CCMState *s,
+                                              unsigned int ldb_sel,
+                                              unsigned int ipu_sel)
+{
+    unsigned int route = (ldb_sel << 3) | ipu_sel;
+    uint64_t route_bit = 1ULL << route;
+
+    if (s->unimplemented_clock_routes & route_bit) {
+        return;
+    }
+    s->unimplemented_clock_routes |= route_bit;
+
+    qemu_log_mask(LOG_UNIMP,
+                  "%s: unsupported IPU1 DI0 clock route LDB=%u IPU=%u\n",
+                  TYPE_IMX6_CCM, ldb_sel, ipu_sel);
+}
+
+static bool imx6_ccm_clock_gate_enabled(uint32_t ccgr, unsigned int shift)
+{
+    unsigned int mode = extract32(ccgr, shift, 2);
+
+    /* QEMU runs this path in normal mode; CCGR mode 2 is reserved. */
+    return mode == 1 || mode == 3;
+}
+
+static void imx6_ccm_update_ipu1_di0(IMX6CCMState *s,
+                                     bool log_unimplemented)
+{
+    uint32_t cscmr2 = s->ccm[CCM_CSCMR2];
+    uint32_t cs2cdr = s->ccm[CCM_CS2CDR];
+    uint32_t chsccdr = s->ccm[CCM_CHSCCDR];
+    uint32_t ccgr3 = s->ccm[CCM_CCGR3];
+    uint32_t pfd528 = s->analog[CCM_ANALOG_PFD_528];
+    unsigned int ldb_sel = extract32(cs2cdr, 9, 3);
+    unsigned int ipu_sel = extract32(chsccdr, 0, 3);
+    uint64_t freq = 0;
+    unsigned int frac;
+
+    if (imx6_ccm_clock_gate_enabled(ccgr3, 2) &&
+        imx6_ccm_clock_gate_enabled(ccgr3, 12)) {
+        if (ipu_sel != 3) {
+            if (log_unimplemented) {
+                imx6_ccm_log_unimplemented_clock(s, ldb_sel, ipu_sel);
+            }
+        } else {
+            switch (ldb_sel) {
+            case 1:
+                frac = EXTRACT(pfd528, PFD0_FRAC);
+                if (!(pfd528 & (1U << 7)) && frac >= 12 && frac <= 35) {
+                    freq = imx6_analog_get_pll2_pfd0_clk(s);
+                }
+                break;
+            case 2:
+                frac = EXTRACT(pfd528, PFD2_FRAC);
+                if (!(pfd528 & (1U << 23)) && frac >= 12 && frac <= 35) {
+                    freq = imx6_analog_get_pll2_pfd2_clk(s);
+                }
+                break;
+            case 4:
+                freq = imx6_analog_get_pll3_clk(s);
+                break;
+            default:
+                if (log_unimplemented) {
+                    imx6_ccm_log_unimplemented_clock(s, ldb_sel, ipu_sel);
+                }
+                break;
+            }
+
+            if (freq) {
+                freq = (freq * (extract32(cscmr2, 10, 1) ? 1 : 2)) / 7;
+            }
+        }
+    }
+
+    clock_update(s->ipu1_di0_clk, CLOCK_PERIOD_FROM_HZ(freq));
+    trace_imx6_ccm_ipu1_di0_clock(freq);
+}
+
+static int imx6_ccm_post_load(void *opaque, int version_id)
+{
+    IMX6CCMState *s = opaque;
+
+    (void)version_id;
+    imx6_ccm_update_ipu1_di0(s, false);
+    return 0;
+}
+
 static uint32_t imx6_ccm_get_clock_frequency(IMXCCMState *dev, IMXClk clock)
 {
     uint32_t freq = 0;
@@ -407,6 +499,7 @@ static void imx6_ccm_reset(DeviceState *dev)
     IMX6CCMState *s = IMX6_CCM(dev);
 
     trace_imx6_ccm_reset();
+    s->unimplemented_clock_routes = 0;
 
     s->ccm[CCM_CCR] = 0x040116FF;
     s->ccm[CCM_CCDR] = 0x00000000;
@@ -485,6 +578,8 @@ static void imx6_ccm_reset(DeviceState *dev)
     s->analog[CCM_ANALOG_PLL_VIDEO] |= CCM_ANALOG_PLL_LOCK;
     s->analog[CCM_ANALOG_PLL_MLB]   |= CCM_ANALOG_PLL_LOCK;
     s->analog[CCM_ANALOG_PLL_ENET]  |= CCM_ANALOG_PLL_LOCK;
+
+    imx6_ccm_update_ipu1_di0(s, false);
 }
 
 static uint64_t imx6_ccm_read(void *opaque, hwaddr offset, unsigned size)
@@ -513,6 +608,17 @@ static void imx6_ccm_write(void *opaque, hwaddr offset, uint64_t value,
      * cannot be written to.
      */
     s->ccm[index] = (uint32_t)value;
+
+    switch (index) {
+    case CCM_CSCMR2:
+    case CCM_CS2CDR:
+    case CCM_CHSCCDR:
+    case CCM_CCGR3:
+        imx6_ccm_update_ipu1_di0(s, true);
+        break;
+    default:
+        break;
+    }
 }
 
 static uint64_t imx6_analog_read(void *opaque, hwaddr offset, unsigned size)
@@ -702,6 +808,13 @@ static void imx6_analog_write(void *opaque, hwaddr offset, uint64_t value,
         s->analog[index] = value;
         break;
     }
+
+    if ((index >= CCM_ANALOG_PLL_SYS &&
+         index <= CCM_ANALOG_PLL_SYS_TOG) ||
+        (index >= CCM_ANALOG_PFD_528 &&
+         index <= CCM_ANALOG_PFD_528_TOG)) {
+        imx6_ccm_update_ipu1_di0(s, true);
+    }
 }
 
 static const struct MemoryRegionOps imx6_ccm_ops = {
@@ -761,6 +874,8 @@ static void imx6_ccm_init(Object *obj)
 
     /* Add the ANALOG as a subregion at offset 0x4000 */
     memory_region_add_subregion(&s->container, 0x4000, &s->ioanalog);
+
+    s->ipu1_di0_clk = qdev_init_clock_out(dev, "ipu1-di0");
 
     sysbus_init_mmio(sd, &s->container);
 }

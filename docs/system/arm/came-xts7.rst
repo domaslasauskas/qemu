@@ -118,11 +118,14 @@ The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
 its captured sync/error interrupt inputs to GIC SPIs 6 and 5. The Common
 Module ``IPU_CONF`` register at ``0x02600000`` stores the Solo/DualLite
 reference-manual-defined writable fields and reads reserved bits as zero;
-other IPU offsets are logged as unimplemented. These register enables do not
-switch clocks or configure a display pipeline. IPU DMA, IDMAC, DMFC, DC/DI,
-framebuffer fetch, interrupt causes, LDB/panel timing and rendered output
-remain unsupported, so this does not emulate the target's active 1024x600
-display.
+other IPU offsets are logged as unimplemented. The shared CCM derives the
+target-used IPU1 DI0 clock from the PLL2 PFD, LDB DI0 divider and source
+selectors, and CCGR3 gates; the output is connected to the partial IPU. The
+captured target route produces 50,285,714 Hz. This clock model does not
+configure or execute a display pipeline. IPU DMA, IDMAC, DMFC, DC/DI,
+framebuffer fetch, interrupt causes, LDB serializer/link operation, panel
+timing and rendered output remain unsupported, so this does not emulate the
+target's active 1024x600 display.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
@@ -228,13 +231,16 @@ load address is imposed.
 Known limitations
 -----------------
 
-* IPUv3H has only a stored ``IPU_CONF`` register subset. Other IPU registers,
-  clocks, DMA, IDMAC, DMFC, DC/DI, interrupt causes and display output are not
-  modeled. The register enable bits do not implement their hardware effects.
+* IPUv3H has only a stored ``IPU_CONF`` register subset and accepts a modeled
+  IPU1 DI0 input clock. IPU registers beyond ``IPU_CONF``, DMA, IDMAC, DMFC,
+  DC/DI, interrupt causes and display output are not modeled. The register
+  enable bits do not implement their hardware effects.
 * IOMUXC GPR support is limited to GPR2 LDB-control and GPR3 LVDS-source
-  selectors. Other GPRs, pad mux/pad control, LDB clocks and serializer/link
-  behavior are not modeled. The stored route does not drive pixels or produce
-  display output.
+  selectors. The CCM models the selected PLL2 PFD to LDB DI0 to IPU1 DI0 clock
+  route and its selected divider and gates. Other GPRs, pad mux/pad control,
+  other LDB input routes, serializer/link behavior and IPU pixel processing
+  are not modeled. The stored route and input clock do not drive pixels or
+  produce display output.
 * PWM1–4 have a partial control/status/FIFO model. Counter timing, FIFO sample
   consumption, FIFO water-mark transitions, compare/rollover events, pin
   waveform, pad mux and visible backlight/display output are not modeled.
@@ -290,8 +296,9 @@ rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
 policy and migration, the SDIO pending-function/DAT1/CARD_INT/GIC path,
 migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
 the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
-IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, and IOMUXC
-GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
+IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
+CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
+IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
 migration behavior.
 Run it from the QEMU source root:
 
@@ -309,6 +316,9 @@ References
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §38.5.1 (IPU_CONF); Linux IPUv3 Common Module driver.
+* CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
+  ``arch/arm/mach-imx/clk-imx6q.c``.
 * IOMUXC GPR subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.3–§37.4.4 and §40.6; NXP Linux 3.14.28 ``drivers/video/mxc/ldb.c``.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.

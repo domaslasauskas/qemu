@@ -25,7 +25,9 @@
 #include "hw/misc/unimp.h"
 #include "hw/usb/imx-usb-phy.h"
 #include "hw/core/boards.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
+#include "migration/vmstate.h"
 #include "system/system.h"
 #include "chardev/char.h"
 #include "qemu/error-report.h"
@@ -70,6 +72,7 @@ static uint64_t fsl_imx6_anatop_read(void *opaque, hwaddr offset,
                                     unsigned size)
 {
     FslIMX6State *s = opaque;
+    uint64_t value;
 
     if (offset == FSL_IMX6_ANATOP_DIGPROG && size == 4) {
         return s->anatop_digprog;
@@ -79,6 +82,13 @@ static uint64_t fsl_imx6_anatop_read(void *opaque, hwaddr offset,
     }
     if (offset == FSL_IMX6_ANATOP_PLL2_CTRL && size == 4) {
         return fsl_imx6_anatop_pll_read(s->anatop_pll2_ctrl);
+    }
+    if (size == 4 && offset >= CCM_ANALOG_PFD_528 * 4 &&
+        offset <= CCM_ANALOG_PFD_528_TOG * 4 &&
+        memory_region_dispatch_read(&s->ccm.ioanalog, offset, &value,
+                                    size_memop(size) | MO_LE,
+                                    MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
+        return value;
     }
 
     if (fsl_imx6_anatop_first_unimp_access(s, offset, false)) {
@@ -96,10 +106,21 @@ static void fsl_imx6_anatop_write(void *opaque, hwaddr offset, uint64_t value,
 
     if (offset == FSL_IMX6_ANATOP_PLL2_CTRL && size == 4) {
         fsl_imx6_anatop_pll_write(&s->anatop_pll2_ctrl, value);
+        memory_region_dispatch_write(&s->ccm.ioanalog, offset,
+                                     value & ~FSL_IMX6_ANATOP_PLL_LOCK,
+                                     size_memop(size) | MO_LE,
+                                     MEMTXATTRS_UNSPECIFIED);
         return;
     }
     if (offset == FSL_IMX6_ANATOP_PLL1_CTRL && size == 4) {
         fsl_imx6_anatop_pll_write(&s->anatop_pll1_ctrl, value);
+        return;
+    }
+    if (size == 4 && offset >= CCM_ANALOG_PFD_528 * 4 &&
+        offset <= CCM_ANALOG_PFD_528_TOG * 4) {
+        memory_region_dispatch_write(&s->ccm.ioanalog, offset, value,
+                                     size_memop(size) | MO_LE,
+                                     MEMTXATTRS_UNSPECIFIED);
         return;
     }
     if (fsl_imx6_anatop_first_unimp_access(s, offset, true)) {
@@ -235,6 +256,26 @@ static void fsl_imx6_init(Object *obj)
                             TYPE_OR_IRQ);
 }
 
+static void fsl_imx6_reset(DeviceState *dev)
+{
+    FslIMX6State *s = FSL_IMX6(dev);
+
+    /* Direct Linux boot starts with the bootloader-configured PLLs locked. */
+    s->anatop_pll1_ctrl = FSL_IMX6_ANATOP_PLL1_DIV_SELECT;
+    s->anatop_pll2_ctrl = FSL_IMX6_ANATOP_PLL2_DIV_SELECT;
+}
+
+static const VMStateDescription vmstate_fsl_imx6 = {
+    .name = TYPE_FSL_IMX6,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(anatop_pll1_ctrl, FslIMX6State),
+        VMSTATE_UINT32(anatop_pll2_ctrl, FslIMX6State),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static void fsl_imx6_realize(DeviceState *dev, Error **errp)
 {
     MachineState *ms = MACHINE(qdev_get_machine());
@@ -302,6 +343,7 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->ccm), 0, FSL_IMX6_CCM_ADDR);
+    qdev_connect_clock_in(DEVICE(s->ipu1), "di0", s->ccm.ipu1_di0_clk);
 
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->src), errp)) {
         return;
@@ -730,6 +772,8 @@ static void fsl_imx6_class_init(ObjectClass *oc, const void *data)
 
     device_class_set_props(dc, fsl_imx6_properties);
     dc->realize = fsl_imx6_realize;
+    device_class_set_legacy_reset(dc, fsl_imx6_reset);
+    dc->vmsd = &vmstate_fsl_imx6;
     dc->desc = "i.MX6 SOC";
 }
 

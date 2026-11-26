@@ -12,6 +12,7 @@
 #define IMX6_CCM_H
 
 #include "hw/misc/imx_ccm.h"
+#include "hw/core/clock.h"
 #include "qemu/bitops.h"
 #include "qom/object.h"
 
@@ -196,6 +197,8 @@ struct IMX6CCMState {
 
     uint32_t ccm[CCM_MAX];
     uint32_t analog[CCM_ANALOG_MAX];
+    Clock *ipu1_di0_clk;
+    uint64_t unimplemented_clock_routes;
 
 };
 

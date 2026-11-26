@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "hw/display/imx6_ipu.h"
 #include "hw/arm/fsl-imx6.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/register.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
@@ -25,6 +26,7 @@ struct IMX6IPUState {
     uint64_t *unimp_writes;
     qemu_irq sync_irq;
     qemu_irq error_irq;
+    Clock *di0_clk;
 };
 
 static const MemoryRegionOps imx6_ipu_register_ops = {
@@ -134,6 +136,7 @@ static void imx6_ipu_init(Object *obj)
 
     s->unimp_reads = g_new0(uint64_t, IPU_UNIMP_WORDS);
     s->unimp_writes = g_new0(uint64_t, IPU_UNIMP_WORDS);
+    s->di0_clk = qdev_init_clock_in(DEVICE(obj), "di0", NULL, NULL, 0);
 
     memory_region_init(&s->container, obj, TYPE_IMX6_IPU,
                        FSL_IMX6_IPU_1_SIZE);
@@ -166,10 +169,11 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(conf, IMX6IPUState),
+        VMSTATE_CLOCK_V(di0_clk, IMX6IPUState, 2),
         VMSTATE_END_OF_LIST()
     },
 };

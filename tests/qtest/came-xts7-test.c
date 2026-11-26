@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "hw/core/clock.h"
 #include "libqtest.h"
 #include "libqos/i2c.h"
 #include "hw/i2c/imx_i2c.h"
@@ -61,6 +62,18 @@
 #define ST1633I_SENSING_MODE 0xf0
 #define ST1633I_CHIP_ID 0xf4
 #define ANATOP_BASE 0x020c8000
+#define CCM_BASE 0x020c4000
+#define CCM_CSCMR2 (CCM_BASE + 0x20)
+#define CCM_CS2CDR (CCM_BASE + 0x2c)
+#define CCM_CHSCCDR (CCM_BASE + 0x34)
+#define CCM_CCGR3 (CCM_BASE + 0x74)
+#define ANATOP_PLL2_CTRL_ADDR (ANATOP_BASE + 0x30)
+#define ANATOP_PFD_528 (ANATOP_BASE + 0x100)
+#define ANATOP_PFD_528_SET (ANATOP_BASE + 0x104)
+#define ANATOP_PFD_528_CLR (ANATOP_BASE + 0x108)
+#define ANATOP_PFD_528_TOG (ANATOP_BASE + 0x10c)
+#define IPU1_DI0_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ipu1-di0"
+#define IPU1_DI0_IPU_CLOCK_QOM_PATH "/machine/soc/ipu1/di0"
 #define IPU1_BASE 0x02400000
 #define IPU1_CONF (IPU1_BASE + 0x00200000)
 #define IPU1_CONF_MASK 0xfe401fef
@@ -1790,6 +1803,41 @@ static void qtest_qom_set_uint32(QTestState *qts, const char *path,
 
     g_assert(qdict_haskey(response, "return"));
     qobject_unref(response);
+}
+
+static uint64_t qtest_clock_period(QTestState *qts, const char *path)
+{
+    QDict *response = qtest_qmp(qts,
+        "{ 'execute': 'qom-get', 'arguments': "
+        "{ 'path': %s, 'property': 'qtest-clock-period' } }", path);
+
+    g_assert(qdict_haskey(response, "return"));
+    uint64_t period = qdict_get_int(response, "return");
+    qobject_unref(response);
+    return period;
+}
+
+static void came_xts7_set_di0_route(QTestState *qts)
+{
+    uint32_t value;
+
+    value = qtest_readl(qts, CCM_CS2CDR);
+    qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (1U << 9));
+    value = qtest_readl(qts, CCM_CHSCCDR);
+    qtest_writel(qts, CCM_CHSCCDR, (value & ~7U) | 3U);
+    value = qtest_readl(qts, CCM_CCGR3);
+    value |= (3U << 2) | (3U << 12);
+    qtest_writel(qts, CCM_CCGR3, value);
+}
+
+static void came_xts7_assert_di0_period(QTestState *qts, uint64_t hz)
+{
+    uint64_t period = CLOCK_PERIOD_FROM_HZ(hz);
+
+    g_assert_cmpuint(qtest_clock_period(qts, IPU1_DI0_CCM_CLOCK_QOM_PATH),
+                     ==, period);
+    g_assert_cmpuint(qtest_clock_period(qts, IPU1_DI0_IPU_CLOCK_QOM_PATH),
+                     ==, period);
 }
 
 static void came_xts7_sdio_set_ienx(QTestState *qts, uint8_t value)
@@ -3828,6 +3876,138 @@ static void test_came_xts7_ipu_conf_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_display_clock(void)
+{
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+    uint32_t value;
+
+    came_xts7_assert_di0_period(qts, 0);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528), ==, 0x1018101b);
+
+    came_xts7_set_di0_route(qts);
+    came_xts7_assert_di0_period(qts, 50285714);
+
+    /* The alternate LDB divider is 2/7 rather than 1/7. */
+    value = qtest_readl(qts, CCM_CSCMR2);
+    qtest_writel(qts, CCM_CSCMR2, value & ~BIT(10));
+    came_xts7_assert_di0_period(qts, 100571428);
+    qtest_writel(qts, CCM_CSCMR2, value | BIT(10));
+    came_xts7_assert_di0_period(qts, 50285714);
+
+    /* LDB DI0 can also select PFD2; reset fraction 24 gives 396 MHz. */
+    value = qtest_readl(qts, CCM_CS2CDR);
+    qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (2U << 9));
+    came_xts7_assert_di0_period(qts, 56571428);
+    qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (4U << 9));
+    came_xts7_assert_di0_period(qts, 68571428);
+    qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (1U << 9));
+
+    /* PLL2's DIV_SELECT and PFD0 fractional divider feed the output. */
+    value = qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR);
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR, value & ~BIT(0));
+    came_xts7_assert_di0_period(qts, 45714285);
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR, value);
+    came_xts7_assert_di0_period(qts, 50285714);
+
+    value = qtest_readl(qts, ANATOP_PFD_528);
+    qtest_writel(qts, ANATOP_PFD_528,
+                 (value & ~0x3fU) | 28U);
+    came_xts7_assert_di0_period(qts, 48489795);
+    qtest_writel(qts, ANATOP_PFD_528, value | BIT(7));
+    came_xts7_assert_di0_period(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_528, value);
+    came_xts7_assert_di0_period(qts, 50285714);
+
+    /* The ANATOP aliases reach the same CCM-backed PFD register. */
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528_SET), ==, value);
+    qtest_writel(qts, ANATOP_PFD_528_SET, BIT(7));
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528) & BIT(7), ==, BIT(7));
+    came_xts7_assert_di0_period(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_528_CLR, BIT(7));
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528) & BIT(7), ==, 0);
+    came_xts7_assert_di0_period(qts, 50285714);
+    qtest_writel(qts, ANATOP_PFD_528_TOG, BIT(7));
+    came_xts7_assert_di0_period(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_528_TOG, BIT(7));
+    came_xts7_assert_di0_period(qts, 50285714);
+
+    /* Each clock gate independently stops the modeled route. */
+    value = qtest_readl(qts, CCM_CCGR3);
+    qtest_writel(qts, CCM_CCGR3, value & ~(3U << 2));
+    came_xts7_assert_di0_period(qts, 0);
+    qtest_writel(qts, CCM_CCGR3, value & ~(3U << 12));
+    came_xts7_assert_di0_period(qts, 0);
+    qtest_writel(qts, CCM_CCGR3, value);
+    came_xts7_assert_di0_period(qts, 50285714);
+
+    /* Run-mode gates are active; the reserved 10 encoding is treated off. */
+    value = qtest_readl(qts, CCM_CCGR3);
+    qtest_writel(qts, CCM_CCGR3,
+                 (value & ~((3U << 2) | (3U << 12))) |
+                 (1U << 2) | (1U << 12));
+    came_xts7_assert_di0_period(qts, 50285714);
+    qtest_writel(qts, CCM_CCGR3,
+                 (value & ~((3U << 2) | (3U << 12))) |
+                 (2U << 2) | (3U << 12));
+    came_xts7_assert_di0_period(qts, 0);
+
+    /* System reset returns PLL2_CTRL and its CCM-derived rate together. */
+    value = qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR);
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR, value & ~BIT(0));
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR), ==,
+                    ANATOP_PLL_LOCK);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR), ==,
+                    ANATOP_PLL_LOCK | ANATOP_PLL2_DIV_SELECT);
+    came_xts7_assert_di0_period(qts, 0);
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_display_clock_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-display-clock-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    came_xts7_set_di0_route(src);
+    qtest_writel(src, ANATOP_PLL2_CTRL_ADDR,
+                 qtest_readl(src, ANATOP_PLL2_CTRL_ADDR) & ~BIT(0));
+    came_xts7_assert_di0_period(src, 45714285);
+    g_assert_cmphex(qtest_readl(src, ANATOP_PLL2_CTRL_ADDR), ==,
+                    ANATOP_PLL_LOCK);
+
+    pcf8563_migrate(src, dst, uri);
+    came_xts7_assert_di0_period(dst, 45714285);
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PLL2_CTRL_ADDR), ==,
+                    ANATOP_PLL_LOCK);
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PFD_528), ==, 0x1018101b);
+
+    qtest_writel(dst, CCM_CSCMR2,
+                 qtest_readl(dst, CCM_CSCMR2) & ~BIT(10));
+    came_xts7_assert_di0_period(dst, 91428571);
+    qtest_writel(dst, ANATOP_PLL2_CTRL_ADDR,
+                 qtest_readl(dst, ANATOP_PLL2_CTRL_ADDR) | BIT(0));
+    came_xts7_assert_di0_period(dst, 100571428);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_iomuxc_gpr(void)
 {
     gchar *trace_path = NULL;
@@ -4008,6 +4188,10 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
     qtest_add_func("came-xts7/ipu-conf-migration",
                    test_came_xts7_ipu_conf_migration);
+    qtest_add_func("came-xts7/display-clock",
+                   test_came_xts7_display_clock);
+    qtest_add_func("came-xts7/display-clock-migration",
+                   test_came_xts7_display_clock_migration);
     qtest_add_func("came-xts7/iomuxc-gpr",
                    test_came_xts7_iomuxc_gpr);
     qtest_add_func("came-xts7/iomuxc-gpr-migration",
