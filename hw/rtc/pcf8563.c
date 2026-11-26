@@ -33,6 +33,9 @@
 #define PCF8563_AHR       0x0a
 #define PCF8563_ADM       0x0b
 #define PCF8563_ADW       0x0c
+#define PCF8563_CLKOUT    0x0d
+#define PCF8563_TIMER_CONTROL 0x0e
+#define PCF8563_TIMER_VALUE   0x0f
 
 #define PCF8563_ST1_STOP  (1 << 5)
 #define PCF8563_SC_LV     (1 << 7)
@@ -43,6 +46,10 @@
 #define PCF8563_ST2_AF    (1 << 3)
 #define PCF8563_ST2_TITP  (1 << 4)
 #define PCF8563_ST2_FLAGS (PCF8563_ST2_TF | PCF8563_ST2_AF)
+#define PCF8563_TIMER_TE  (1 << 7)
+#define PCF8563_TIMER_TD_MASK 0x03
+#define PCF8563_TIMER_CONTROL_MASK (PCF8563_TIMER_TE | \
+                                    PCF8563_TIMER_TD_MASK)
 
 OBJECT_DECLARE_SIMPLE_TYPE(PCF8563State, PCF8563)
 
@@ -55,8 +62,14 @@ struct PCF8563State {
     uint8_t ptr;
     bool addr_byte;
     QEMUTimer *alarm_timer;
+    QEMUTimer *countdown_timer;
+    QEMUTimer *pulse_timer;
     qemu_irq int_n;
     bool alarm_match;
+    uint8_t timer_load;
+    bool timer_pulse_active;
+    int64_t countdown_remaining_ns;
+    int64_t pulse_remaining_ns;
 };
 
 static void pcf8563_capture_time(PCF8563State *s)
@@ -154,8 +167,14 @@ static bool pcf8563_alarm_matches(PCF8563State *s)
 
 static int pcf8563_int_n_level(PCF8563State *s)
 {
-    return (s->regs[PCF8563_ST2] & PCF8563_ST2_AIE) &&
-           (s->regs[PCF8563_ST2] & PCF8563_ST2_AF) ? 0 : 1;
+    bool alarm = (s->regs[PCF8563_ST2] & PCF8563_ST2_AIE) &&
+                 (s->regs[PCF8563_ST2] & PCF8563_ST2_AF);
+    bool timer = (s->regs[PCF8563_ST2] & PCF8563_ST2_TIE) &&
+                 ((s->regs[PCF8563_ST2] & PCF8563_ST2_TITP) ?
+                  s->timer_pulse_active :
+                  (s->regs[PCF8563_ST2] & PCF8563_ST2_TF));
+
+    return alarm || timer ? 0 : 1;
 }
 
 static void pcf8563_update_irq(PCF8563State *s)
@@ -164,6 +183,91 @@ static void pcf8563_update_irq(PCF8563State *s)
 
     qemu_set_irq(s->int_n, level);
     trace_pcf8563_alarm_state(s->alarm_match, s->regs[PCF8563_ST2], level);
+    trace_pcf8563_timer_state(s->regs[PCF8563_TIMER_CONTROL],
+                              s->regs[PCF8563_TIMER_VALUE],
+                              s->regs[PCF8563_ST2],
+                              s->timer_pulse_active, level);
+}
+
+static int64_t pcf8563_timer_period_ns(PCF8563State *s)
+{
+    static const uint16_t rates[] = { 4096, 64, 1, 0 };
+    uint8_t td = s->regs[PCF8563_TIMER_CONTROL] & PCF8563_TIMER_TD_MASK;
+
+    if (!rates[td]) {
+        return 60 * NANOSECONDS_PER_SECOND;
+    }
+
+    return (NANOSECONDS_PER_SECOND + rates[td] - 1) / rates[td];
+}
+
+static int64_t pcf8563_timer_pulse_ns(PCF8563State *s)
+{
+    uint8_t td = s->regs[PCF8563_TIMER_CONTROL] & PCF8563_TIMER_TD_MASK;
+
+    /* NXP PCF8563 Table 7: pulse width depends on TD and the loaded count. */
+    switch (td) {
+    case 0:
+        return s->timer_load == 1 ?
+               (NANOSECONDS_PER_SECOND + 8191) / 8192 :
+               (NANOSECONDS_PER_SECOND + 4095) / 4096;
+    case 1:
+        return s->timer_load == 1 ?
+               NANOSECONDS_PER_SECOND / 128 :
+               NANOSECONDS_PER_SECOND / 64;
+    default:
+        return NANOSECONDS_PER_SECOND / 64;
+    }
+}
+
+static void pcf8563_countdown_arm(PCF8563State *s)
+{
+    timer_del(s->countdown_timer);
+
+    if ((s->regs[PCF8563_TIMER_CONTROL] & PCF8563_TIMER_TE) &&
+        !(s->regs[PCF8563_ST1] & PCF8563_ST1_STOP) &&
+        s->regs[PCF8563_TIMER_VALUE]) {
+        timer_mod(s->countdown_timer,
+                  qemu_clock_get_ns(rtc_clock) +
+                  pcf8563_timer_period_ns(s));
+    }
+}
+
+static void pcf8563_countdown_tick(void *opaque)
+{
+    PCF8563State *s = opaque;
+    int64_t now = qemu_clock_get_ns(rtc_clock);
+
+    if (!(s->regs[PCF8563_TIMER_CONTROL] & PCF8563_TIMER_TE) ||
+        (s->regs[PCF8563_ST1] & PCF8563_ST1_STOP) ||
+        !s->regs[PCF8563_TIMER_VALUE]) {
+        pcf8563_update_irq(s);
+        return;
+    }
+
+    s->regs[PCF8563_TIMER_VALUE]--;
+    if (!s->regs[PCF8563_TIMER_VALUE]) {
+        s->regs[PCF8563_ST2] |= PCF8563_ST2_TF;
+        if ((s->regs[PCF8563_ST2] &
+             (PCF8563_ST2_TIE | PCF8563_ST2_TITP)) ==
+            (PCF8563_ST2_TIE | PCF8563_ST2_TITP)) {
+            s->timer_pulse_active = true;
+            timer_mod(s->pulse_timer, now + pcf8563_timer_pulse_ns(s));
+        }
+    } else {
+        timer_mod(s->countdown_timer,
+                  now + pcf8563_timer_period_ns(s));
+    }
+
+    pcf8563_update_irq(s);
+}
+
+static void pcf8563_pulse_expire(void *opaque)
+{
+    PCF8563State *s = opaque;
+
+    s->timer_pulse_active = false;
+    pcf8563_update_irq(s);
 }
 
 static void pcf8563_alarm_timer(void *opaque)
@@ -233,11 +337,12 @@ static uint8_t pcf8563_recv(I2CSlave *i2c)
     switch (s->ptr) {
     case PCF8563_ST1 ... PCF8563_YR:
     case PCF8563_AMN ... PCF8563_ADW:
+    case PCF8563_TIMER_CONTROL ... PCF8563_TIMER_VALUE:
         value = s->regs[s->ptr];
         break;
     default:
         qemu_log_mask(LOG_UNIMP,
-                      "PCF8563: timer/clock-output read at register "
+                      "PCF8563: clock-output read at register "
                       "0x%02x is not implemented\n", s->ptr);
         value = s->regs[s->ptr];
         break;
@@ -347,6 +452,9 @@ static int pcf8563_send(I2CSlave *i2c, uint8_t data)
             pcf8563_capture_time(s);
         }
         pcf8563_alarm_reschedule(s);
+        if (was_stopped != stop) {
+            pcf8563_countdown_arm(s);
+        }
         break;
     }
     case PCF8563_ST2: {
@@ -377,9 +485,30 @@ static int pcf8563_send(I2CSlave *i2c, uint8_t data)
         s->regs[s->ptr] = data;
         pcf8563_alarm_reschedule(s);
         break;
+    case PCF8563_TIMER_CONTROL: {
+        uint8_t old = s->regs[PCF8563_TIMER_CONTROL];
+
+        s->regs[PCF8563_TIMER_CONTROL] =
+            data & PCF8563_TIMER_CONTROL_MASK;
+        if (!(old & PCF8563_TIMER_TE) &&
+            (s->regs[PCF8563_TIMER_CONTROL] & PCF8563_TIMER_TE)) {
+            s->timer_load = s->regs[PCF8563_TIMER_VALUE];
+        }
+        if (old != s->regs[PCF8563_TIMER_CONTROL]) {
+            pcf8563_countdown_arm(s);
+        }
+        pcf8563_update_irq(s);
+        break;
+    }
+    case PCF8563_TIMER_VALUE:
+        s->regs[PCF8563_TIMER_VALUE] = data;
+        s->timer_load = data;
+        pcf8563_countdown_arm(s);
+        pcf8563_update_irq(s);
+        break;
     default:
         qemu_log_mask(LOG_UNIMP,
-                      "PCF8563: timer/clock-output write at register "
+                      "PCF8563: clock-output write at register "
                       "0x%02x value 0x%02x is not implemented\n",
                       s->ptr, data);
         break;
@@ -406,13 +535,29 @@ static void pcf8563_reset_hold(Object *obj, ResetType type)
     s->regs[PCF8563_AHR] |= 0x80;
     s->regs[PCF8563_ADM] |= 0x80;
     s->regs[PCF8563_ADW] |= 0x80;
-    s->regs[0x0d] = (s->regs[0x0d] & 0x7c) | 0x80;
-    s->regs[0x0e] = (s->regs[0x0e] & 0x7c) | 0x03;
+    s->regs[PCF8563_CLKOUT] = (s->regs[PCF8563_CLKOUT] & 0x7c) | 0x80;
+    s->regs[PCF8563_TIMER_CONTROL] =
+        (s->regs[PCF8563_TIMER_CONTROL] & 0x7c) | 0x03;
     s->ptr = 0;
     s->addr_byte = false;
     s->alarm_match = false;
     timer_del(s->alarm_timer);
+    timer_del(s->countdown_timer);
+    timer_del(s->pulse_timer);
+    s->timer_pulse_active = false;
     pcf8563_update_irq(s);
+}
+
+static int pcf8563_pre_save(void *opaque)
+{
+    PCF8563State *s = opaque;
+    int64_t now = qemu_clock_get_ns(rtc_clock);
+
+    s->countdown_remaining_ns = timer_pending(s->countdown_timer) ?
+        MAX((int64_t)timer_expire_time_ns(s->countdown_timer) - now, 0) : 0;
+    s->pulse_remaining_ns = timer_pending(s->pulse_timer) ?
+        MAX((int64_t)timer_expire_time_ns(s->pulse_timer) - now, 0) : 0;
+    return 0;
 }
 
 static int pcf8563_post_load(void *opaque, int version_id)
@@ -421,6 +566,32 @@ static int pcf8563_post_load(void *opaque, int version_id)
 
     if (version_id < 2) {
         s->alarm_match = false;
+    }
+    if (version_id < 3) {
+        s->timer_load = s->regs[PCF8563_TIMER_VALUE];
+        s->timer_pulse_active = false;
+    }
+    if (version_id >= 4) {
+        int64_t now = qemu_clock_get_ns(rtc_clock);
+
+        timer_del(s->countdown_timer);
+        if ((s->regs[PCF8563_TIMER_CONTROL] & PCF8563_TIMER_TE) &&
+            !(s->regs[PCF8563_ST1] & PCF8563_ST1_STOP) &&
+            s->regs[PCF8563_TIMER_VALUE]) {
+            timer_mod(s->countdown_timer,
+                      now + MAX(s->countdown_remaining_ns, 0));
+        }
+        timer_del(s->pulse_timer);
+        if (s->timer_pulse_active) {
+            timer_mod(s->pulse_timer, now + MAX(s->pulse_remaining_ns, 0));
+        }
+    } else {
+        if (!timer_pending(s->countdown_timer)) {
+            pcf8563_countdown_arm(s);
+        }
+        if (s->timer_pulse_active && !timer_pending(s->pulse_timer)) {
+            s->timer_pulse_active = false;
+        }
     }
     pcf8563_update_irq(s);
     pcf8563_alarm_reschedule(s);
@@ -432,6 +603,8 @@ static void pcf8563_init(Object *obj)
     PCF8563State *s = PCF8563(obj);
 
     s->alarm_timer = timer_new_ns(rtc_clock, pcf8563_alarm_timer, s);
+    s->countdown_timer = timer_new_ns(rtc_clock, pcf8563_countdown_tick, s);
+    s->pulse_timer = timer_new_ns(rtc_clock, pcf8563_pulse_expire, s);
     qdev_init_gpio_out_named(DEVICE(s), &s->int_n, "int_n", 1);
 }
 
@@ -440,12 +613,15 @@ static void pcf8563_finalize(Object *obj)
     PCF8563State *s = PCF8563(obj);
 
     timer_free(s->alarm_timer);
+    timer_free(s->countdown_timer);
+    timer_free(s->pulse_timer);
 }
 
 static const VMStateDescription vmstate_pcf8563 = {
     .name = TYPE_PCF8563,
-    .version_id = 2,
+    .version_id = 4,
     .minimum_version_id = 1,
+    .pre_save = pcf8563_pre_save,
     .post_load = pcf8563_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_I2C_SLAVE(parent_obj, PCF8563State),
@@ -455,6 +631,12 @@ static const VMStateDescription vmstate_pcf8563 = {
         VMSTATE_UINT8(ptr, PCF8563State),
         VMSTATE_BOOL(addr_byte, PCF8563State),
         VMSTATE_BOOL_V(alarm_match, PCF8563State, 2),
+        VMSTATE_UINT8_V(timer_load, PCF8563State, 3),
+        VMSTATE_BOOL_V(timer_pulse_active, PCF8563State, 3),
+        VMSTATE_TIMER_PTR_V(countdown_timer, PCF8563State, 3),
+        VMSTATE_TIMER_PTR_V(pulse_timer, PCF8563State, 3),
+        VMSTATE_INT64_V(countdown_remaining_ns, PCF8563State, 4),
+        VMSTATE_INT64_V(pulse_remaining_ns, PCF8563State, 4),
         VMSTATE_END_OF_LIST()
     }
 };

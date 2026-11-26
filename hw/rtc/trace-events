@@ -30,6 +30,7 @@ ds1338_send(uint32_t addr, uint8_t value) "[0x%" PRIx32 "] <- 0x%02" PRIx8
 pcf8563_recv(uint8_t addr, uint8_t value) "[0x%02x] -> 0x%02x"
 pcf8563_send(uint8_t addr, uint8_t value) "[0x%02x] <- 0x%02x"
 pcf8563_alarm_state(bool matched, uint8_t status, int int_level) "matched %d status 0x%02x INT level %d"
+pcf8563_timer_state(uint8_t control, uint8_t value, uint8_t status, bool pulse, int int_level) "control 0x%02x value 0x%02x status 0x%02x pulse %d INT level %d"
 
 # m48t59.c
 m48txx_nvram_io_read(uint64_t addr, uint64_t value) "io read addr:0x%04" PRIx64 " value:0x%02" PRIx64

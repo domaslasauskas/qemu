@@ -30,8 +30,11 @@ connections are:
   and consumer IRQ (GIC SPI 19 / Linux IRQ 51). The live target reports this
   as rtc1 and the separate PCF8563 as rtc0. Silicon reset values are unknown.
 * I2C2 address ``0x51``: PCF8563 clock/calendar and the documented alarm
-  comparator, AF flag and active-low INT output. The board does not connect INT
-  because the captured device tree contains no PCF8563 interrupt route.
+  comparator, AF flag, countdown timer, timer-expiry flag and active-low INT
+  output. The generic countdown supports the four documented source rates and
+  level or pulse timer interrupts; remaining countdown and pulse deadlines
+  survive migration. The board does not connect INT because the captured
+  device tree contains no PCF8563 interrupt route.
 * I2C2 address ``0x52``: writable 128-byte 24C01-compatible EEPROM seeded
   from the captured board image. Writes remain in memory across a guest reset
   but are not persisted across QEMU process restarts.
@@ -161,10 +164,10 @@ Known limitations
   handlers.
 * The CSR UniFi model does not run firmware or implement Wi-Fi networking,
   data transfer, or interrupt behavior.
-* The PCF8563 countdown timer, clock output, low-voltage detection and INT
-  open-drain/high-impedance behavior are not modeled. Alarm behavior is
-  datasheet-based generic support; the captured Linux driver does not use it,
-  and the board interrupt destination is unknown.
+* The PCF8563 clock output, low-voltage detection and INT
+  open-drain/high-impedance behavior are not modeled. Alarm and countdown
+  behavior are datasheet-based generic support; the captured Linux driver does
+  not use them, and the board interrupt destination is unknown.
 * SNVS secure IRQ SPI 20, LPWUI wake/power effects, periodic alarm,
   glitch-detection behavior, unexplained LPSR bit 30, silicon reset values and
   other SNVS control/status functions are not modeled.
@@ -202,7 +205,8 @@ control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification
-and rejected transfers, and RTC reset and calendar behavior.
+and rejected transfers, RTC reset and calendar behavior, and PCF8563 alarm,
+countdown, reset-during-pulse and migration behavior.
 Run it from the QEMU source root:
 
 ::
