@@ -110,6 +110,9 @@ config FSL_IMX6_CCM
 config FSL_IMX6_MMDC
     bool
 
+config FSL_IMX6_GPR
+    bool
+
 config FSL_IMX6_SRC
     bool
 

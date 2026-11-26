@@ -1077,6 +1077,7 @@ F: hw/usb/imx-usb-phy.c
 F: include/hw/usb/imx-usb-phy.h
 F: include/hw/arm/fsl-imx6.h
 F: include/hw/display/imx6_ipu.h
+F: include/hw/misc/imx6_gpr.h
 F: include/hw/timer/imx6_pwm.h
 F: include/hw/intc/imx6_gpc.h
 F: include/hw/misc/imx6_*.h

@@ -526,6 +526,7 @@ config FSL_IMX6
     select A9MPCORE
     select FSL_IMX6_CCM
     select FSL_IMX6_MMDC
+    select FSL_IMX6_GPR
     select FSL_IMX6_SRC
     select IMX6_IPU
     select IMX6_SSI

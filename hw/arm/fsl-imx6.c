@@ -167,6 +167,10 @@ static void fsl_imx6_init(Object *obj)
     object_property_add_child(obj, "mmdc", OBJECT(s->mmdc));
     object_unref(OBJECT(s->mmdc));
 
+    s->iomuxc_gpr = IMX6_GPR(qdev_new(TYPE_IMX6_GPR));
+    object_property_add_child(obj, "iomuxc-gpr", OBJECT(s->iomuxc_gpr));
+    object_unref(OBJECT(s->iomuxc_gpr));
+
     object_initialize_child(obj, "snvs", &s->snvs, TYPE_IMX7_SNVS);
 
     for (i = 0; i < FSL_IMX6_NUM_UARTS; i++) {
@@ -339,6 +343,12 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(s->mmdc), 0, FSL_IMX6_MMDC0_ADDR);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->iomuxc_gpr), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->iomuxc_gpr), 0,
+                    FSL_IMX6_IOMUXC_ADDR);
 
     if (!sysbus_realize(SYS_BUS_DEVICE(s->ipu1), errp)) {
         return;

@@ -83,6 +83,13 @@ MAPSR automatic-power-saving status poll with a synchronous emulator policy.
 This does not implement DDR timing, refresh, self-refresh or physical power
 behavior. MMDC1 and MMDC0 registers outside that subset remain unimplemented.
 
+The shared SoC also maps a partial i.MX6 IOMUXC GPR child at ``0x020e0000``.
+It stores the documented GPR2 LDB control fields and GPR3 LVDS source selectors.
+The live target reads GPR2 as ``0x00000221`` and GPR3 as ``0x01e00000``; the
+captured device tree selects enabled 24-bit SPWG channel 0 from IPU1 DI0. This
+models register state only. Pad muxing, LDB clocks, serializer/link operation,
+pixel transfer and visible output remain unsupported.
+
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
 and probe-time register semantics. It records the captured I2S-slave format
@@ -224,6 +231,10 @@ Known limitations
 * IPUv3H has only a stored ``IPU_CONF`` register subset. Other IPU registers,
   clocks, DMA, IDMAC, DMFC, DC/DI, interrupt causes and display output are not
   modeled. The register enable bits do not implement their hardware effects.
+* IOMUXC GPR support is limited to GPR2 LDB-control and GPR3 LVDS-source
+  selectors. Other GPRs, pad mux/pad control, LDB clocks and serializer/link
+  behavior are not modeled. The stored route does not drive pixels or produce
+  display output.
 * PWM1–4 have a partial control/status/FIFO model. Counter timing, FIFO sample
   consumption, FIFO water-mark transitions, compare/rollover events, pin
   waveform, pad mux and visible backlight/display output are not modeled.
@@ -278,8 +289,10 @@ active-low GPIO key transitions, GPIO LED output traces, SDIO identification,
 rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
 policy and migration, the SDIO pending-function/DAT1/CARD_INT/GIC path,
 migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
-the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration, and
-IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior.
+the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
+IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, and IOMUXC
+GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
+migration behavior.
 Run it from the QEMU source root:
 
 ::
@@ -296,4 +309,6 @@ References
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §38.5.1 (IPU_CONF); Linux IPUv3 Common Module driver.
+* IOMUXC GPR subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §37.4.3–§37.4.4 and §40.6; NXP Linux 3.14.28 ``drivers/video/mxc/ldb.c``.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.

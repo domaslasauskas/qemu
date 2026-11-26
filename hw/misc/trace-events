@@ -135,6 +135,14 @@ imx6_mmdc_register_write(uint64_t offset, uint64_t value) "offset 0x%" PRIx64 " 
 imx6_mmdc_mapsr_transition(bool enabled, uint32_t value) "automatic power saving enabled %d MAPSR 0x%08x"
 imx6_mmdc_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
 imx6_mmdc_reset(uint32_t mdmisc, uint32_t mapsr) "boot MDMISC 0x%08x MAPSR 0x%08x"
+
+# imx6_gpr.c
+imx6_gpr_register_read(uint32_t offset, uint32_t value) "offset=0x%08x value=0x%08x"
+imx6_gpr_register_write(uint32_t offset, uint32_t value) "offset=0x%08x value=0x%08x"
+imx6_gpr_unimplemented(uint64_t offset, bool is_write, uint64_t value) "offset=0x%" PRIx64 " is_write=%d value=0x%" PRIx64
+imx6_gpr_invalid_mux(uint32_t lvds0, uint32_t lvds1) "LVDS0=%u LVDS1=%u"
+imx6_gpr_reset(void) ""
+
 imx7_snvs_read(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS read: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"
 imx7_snvs_write(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS write: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"
 imx7_snvs_reset(void) "i.MX SNVS reset"

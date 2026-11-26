@@ -64,7 +64,6 @@ static const struct {
     { "imx6-vpu",          0x02040000, 0x0003c000 },
     { "imx6-aipstz-1",     0x0207c000, 0x00004000 },
     { "imx6-kpp",          0x020b8000, 0x00004000 },
-    { "imx6-iomuxc-ldb",   0x020e0000, 0x00004000 },
     { "imx6-epdc",         0x020f4000, 0x00004000 },
     { "imx6-lcdif",        0x020f8000, 0x00004000 },
     { "imx6-dma-apbh",     0x00110000, 0x00002000 },

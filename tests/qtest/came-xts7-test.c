@@ -64,6 +64,12 @@
 #define IPU1_BASE 0x02400000
 #define IPU1_CONF (IPU1_BASE + 0x00200000)
 #define IPU1_CONF_MASK 0xfe401fef
+#define IOMUXC_GPR_BASE 0x020e0000
+#define IOMUXC_GPR2 (IOMUXC_GPR_BASE + 0x08)
+#define IOMUXC_GPR3 (IOMUXC_GPR_BASE + 0x0c)
+#define IOMUXC_GPR2_RW_MASK 0x003707ff
+#define IOMUXC_GPR3_RESET 0x01e00000
+#define IOMUXC_GPR3_LVDS_MASK 0x000003c0
 #define ANATOP_PLL1_CTRL 0x00
 #define ANATOP_PLL2_CTRL 0x30
 #define ANATOP_DIGPROG 0x260
@@ -3822,6 +3828,145 @@ static void test_came_xts7_ipu_conf_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_iomuxc_gpr(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-gpr-XXXXXX", &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M -d unimp,guest_errors "
+                      "-trace enable=imx6_gpr_register_read "
+                      "-trace enable=imx6_gpr_register_write "
+                      "-trace enable=imx6_gpr_unimplemented "
+                      "-trace enable=imx6_gpr_invalid_mux "
+                      "-trace enable=imx6_gpr_reset -trace file=%s",
+                      trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET);
+
+    /* GPR3 reserved fields preserve their prior value. */
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (1U << 15));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET);
+
+    /*
+     * GPR2 stores the exact target LDB control profile, including reserved
+     * bits.
+     */
+    qtest_writel(qts, IOMUXC_GPR2, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==,
+                    IOMUXC_GPR2_RW_MASK);
+    qtest_writel(qts, IOMUXC_GPR2, 0x221);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==, 0x221);
+
+    /* The GPR bank accepts only aligned 32-bit transactions. */
+    qtest_writew(qts, IOMUXC_GPR2, 0xffff);
+    qtest_writeb(qts, IOMUXC_GPR2, 0xff);
+    qtest_writel(qts, IOMUXC_GPR2 + 1, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==, 0x221);
+
+    /* LVDS mux fields accept the three manual-defined source choices. */
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (1U << 6));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (1U << 6));
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (2U << 6));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (2U << 6));
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (1U << 8));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (1U << 8));
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (2U << 8));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (2U << 8));
+
+    /* Encoding 11 is reserved by the RM; reject and preserve current state. */
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (3U << 6));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (2U << 8));
+    qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (3U << 8));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (2U << 8));
+
+    /* GPR3's target LVDS fields preserve the exact reset-only non-LVDS bits. */
+    qtest_writel(qts, IOMUXC_GPR3,
+                 IOMUXC_GPR3_RESET | IOMUXC_GPR3_LVDS_MASK);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (2U << 8));
+
+    /* Other GPR and IOMUXC pad-control offsets remain visible placeholders. */
+    qtest_readl(qts, IOMUXC_GPR_BASE);
+    qtest_readl(qts, IOMUXC_GPR_BASE);
+    qtest_writel(qts, IOMUXC_GPR_BASE + 0x14, 0x12345678);
+    qtest_writel(qts, IOMUXC_GPR_BASE + 0x14, 0x87654321);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR_BASE + 0x14), ==, 0);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET);
+    qtest_readl(qts, IOMUXC_GPR_BASE);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace, "imx6_gpr_register_write"),
+                     >=, 8);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_gpr_unimplemented"),
+                     ==, 4);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_gpr_invalid_mux"),
+                     ==, 3);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_gpr_reset"), >=, 2);
+    g_assert_nonnull(strstr(trace, "unimplemented read at offset 0x0"));
+    g_assert_nonnull(strstr(trace, "unimplemented write at offset 0x14"));
+    g_assert_nonnull(strstr(trace, "change of value in reserved bitfields"));
+    g_assert_nonnull(strstr(trace, "reserved LVDS mux encoding at GPR3"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_iomuxc_gpr_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-gpr-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IOMUXC_GPR2, 0x221);
+    qtest_writel(src, IOMUXC_GPR3,
+                 IOMUXC_GPR3_RESET | (1U << 6) | (2U << 8));
+    g_assert_cmphex(qtest_readl(src, IOMUXC_GPR2), ==, 0x221);
+    g_assert_cmphex(qtest_readl(src, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (1U << 6) | (2U << 8));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR2), ==, 0x221);
+    g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR3), ==,
+                    IOMUXC_GPR3_RESET | (1U << 6) | (2U << 8));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -3863,5 +4008,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
     qtest_add_func("came-xts7/ipu-conf-migration",
                    test_came_xts7_ipu_conf_migration);
+    qtest_add_func("came-xts7/iomuxc-gpr",
+                   test_came_xts7_iomuxc_gpr);
+    qtest_add_func("came-xts7/iomuxc-gpr-migration",
+                   test_came_xts7_iomuxc_gpr_migration);
     return g_test_run();
 }
