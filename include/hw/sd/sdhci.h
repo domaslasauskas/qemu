@@ -95,6 +95,7 @@ struct SDHCIState {
 
     /* Configurable properties */
     bool pending_insert_quirk; /* Quirk for Raspberry Pi card insert int */
+    bool card_irq_active;
     uint32_t quirks;
     uint8_t sd_spec_version;
     uint8_t uhs_mode;

@@ -303,6 +303,18 @@ static void sdhci_set_readonly(DeviceState *dev, bool level)
     }
 }
 
+static void sdhci_set_sdio_irq(DeviceState *dev, bool asserted)
+{
+    SDHCIState *s = (SDHCIState *)dev;
+
+    trace_sdhci_sdio_irq(asserted);
+    s->card_irq_active = asserted;
+    if (asserted && (s->norintstsen & SDHC_NISEN_CARDINT)) {
+        s->norintsts |= SDHC_NIS_CARDINT;
+    }
+    sdhci_update_irq(s);
+}
+
 static void sdhci_reset(SDHCIState *s)
 {
     DeviceState *dev = DEVICE(s);
@@ -1389,6 +1401,9 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
         MASKED_WRITE(s->errintstsen, mask >> 16, value >> 16);
         s->norintsts &= s->norintstsen;
         s->errintsts &= s->errintstsen;
+        if ((s->norintstsen & SDHC_NISEN_CARDINT) && s->card_irq_active) {
+            s->norintsts |= SDHC_NIS_CARDINT;
+        }
         if (s->errintsts) {
             s->norintsts |= SDHC_NIS_ERR;
         } else {
@@ -1610,6 +1625,7 @@ static int sdhci_pre_load(void *opaque)
 
     s->hostctl2 = 0;
     s->sdma_boundary_paused = false;
+    s->card_irq_active = false;
     return 0;
 }
 
@@ -1620,6 +1636,10 @@ static int sdhci_post_load(void *opaque, int version_id)
     if (!s->sdma_boundary_paused) {
         s->sdma_boundary_paused = sdhci_sdma_transfer_active(s);
     }
+    if (s->card_irq_active && (s->norintstsen & SDHC_NISEN_CARDINT)) {
+        s->norintsts |= SDHC_NIS_CARDINT;
+    }
+    sdhci_update_irq(s);
     return 0;
 }
 
@@ -1647,7 +1667,7 @@ static const VMStateDescription sdhci_sdma_boundary_paused_vmstate = {
 
 const VMStateDescription sdhci_vmstate = {
     .name = "sdhci",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .pre_load = sdhci_pre_load,
     .post_load = sdhci_post_load,
@@ -1680,6 +1700,7 @@ const VMStateDescription sdhci_vmstate = {
         VMSTATE_VBUFFER_UINT32(fifo_buffer, SDHCIState, 1, NULL, buf_maxsz),
         VMSTATE_TIMER_PTR(insert_timer, SDHCIState),
         VMSTATE_TIMER_PTR(transfer_timer, SDHCIState),
+        VMSTATE_BOOL_V(card_irq_active, SDHCIState, 2),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
@@ -1779,6 +1800,7 @@ static void sdhci_bus_class_init(ObjectClass *klass, const void *data)
 
     sbc->set_inserted = sdhci_set_inserted;
     sbc->set_readonly = sdhci_set_readonly;
+    sbc->set_sdio_irq = sdhci_set_sdio_irq;
 }
 
 /* --- qdev i.MX eSDHC --- */

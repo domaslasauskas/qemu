@@ -21,8 +21,13 @@ USDHC, FEC, GPIO, timers, SPI, and USB controllers. The machine-specific
 connections are:
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
-* USDHC2: partial CSR UniFi SDIO discovery and read-only identification. Its
-  common CIS reports the target's observed vendor/product ID ``032a:0007``.
+* USDHC2: partial CSR UniFi SDIO discovery, read-only identification, and
+  generic card-interrupt delivery. Its common CIS reports the target's
+  observed vendor/product ID ``032a:0007``. CCCR ``IENx``/``INTx``, the
+  function-1 pending bit, active-low DAT1, SDHCI ``CARD_INT`` status, and the
+  existing USDHC2-to-GIC SPI 23 route are connected. The card's QOM property
+  ``pending-functions`` is an emulator-side event stimulus; it does not
+  represent a firmware-generated interrupt cause.
 * USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
@@ -105,9 +110,15 @@ extracted or hashed. Qtests use synthetic bytes and do not claim a captured
 script payload. SSI FIFO/status behavior, clocks and codec audio remain
 unmodeled.
 
-The SDIO model supports card discovery, the observed vendor/product identity
-and chip-version reads. The clock/calendar model supports BCD time and date
-registers. Both remain partial models of their corresponding physical devices.
+The SDIO model supports card discovery, the observed vendor/product identity,
+chip-version reads and generic interrupt delivery when the card reports a
+pending function and the guest enables it in CCCR ``IENx``. The interrupt
+status and signal-enable gates use the existing SDHCI model. Firmware download,
+HIP/shared-buffer behavior, firmware-generated causes, interrupt-period timing,
+WLAN packets and networking remain unmodeled. The ``pending-functions`` QOM
+property is a host-side stimulus for qtest and controlled experiments. The
+clock/calendar model supports BCD time and date registers. Both remain partial
+models of their corresponding physical devices.
 
 Boot options
 ------------
@@ -163,8 +174,11 @@ Known limitations
 * The shared i.MX6 model has active peripheral windows that are still
   unimplemented; the machine maps these ranges to unimplemented-device
   handlers.
-* The CSR UniFi model does not run firmware or implement Wi-Fi networking,
-  data transfer, or interrupt behavior.
+* The CSR UniFi model does not run firmware, implement HIP/shared buffers,
+  generate firmware-specific interrupt causes, move WLAN packets, or provide
+  Wi-Fi networking. Generic SDIO pending-function, DAT1, SDHCI ``CARD_INT``
+  and USDHC2/GIC delivery are modeled, but 4-bit interrupt-period timing and
+  other pin-level clock behavior are not.
 * The PCF8563 clock output, low-voltage detection and INT
   open-drain/high-impedance behavior are not modeled. Alarm and countdown
   behavior are datasheet-based generic support; the captured Linux driver does
@@ -205,8 +219,9 @@ and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
 control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior,
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
-active-low GPIO key transitions, GPIO LED output traces, SDIO identification
-and rejected transfers, RTC reset and calendar behavior, and PCF8563 alarm,
+active-low GPIO key transitions, GPIO LED output traces, SDIO identification,
+rejected transfers, and the SDIO pending-function/DAT1/CARD_INT/GIC interrupt
+path including migration, RTC reset and calendar behavior, and PCF8563 alarm,
 countdown, reset-during-pulse and migration behavior.
 Run it from the QEMU source root:
 
@@ -222,3 +237,4 @@ References
 * Machine wiring: ``hw/arm/came-xts7.c``.
 * Shared SoC: ``hw/arm/fsl-imx6.c`` and ``include/hw/arm/fsl-imx6.h``.
 * Board verification: ``tests/qtest/came-xts7-test.c``.
+* SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.

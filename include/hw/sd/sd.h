@@ -165,6 +165,7 @@ struct SDBusClass {
      */
     void (*set_inserted)(DeviceState *dev, bool inserted);
     void (*set_readonly)(DeviceState *dev, bool readonly);
+    void (*set_sdio_irq)(DeviceState *dev, bool asserted);
 };
 
 /* Functions to be used by qdevified callers (working via
@@ -237,5 +238,7 @@ void sdbus_reparent_card(SDBus *from, SDBus *to);
 /* Functions to be used by SD devices to report back to qdevified controllers */
 void sdbus_set_inserted(SDBus *sd, bool inserted);
 void sdbus_set_readonly(SDBus *sd, bool inserted);
+/* Notify the host controller that the SDIO card interrupt level changed. */
+void sdbus_set_sdio_irq(SDBus *sdbus, bool asserted);
 
 #endif /* HW_SD_H */

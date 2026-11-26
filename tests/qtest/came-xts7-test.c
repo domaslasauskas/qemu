@@ -164,6 +164,11 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define MMDC_BOOT_MDMISC 0x00011740
 #define MMDC_BOOT_MAPSR 0x00011006
 #define SDHC_PRESENT_STATE 0x24
+#define SDHC_NORMAL_INT_STATUS 0x30
+#define SDHC_NORMAL_INT_STATUS_ENABLE 0x34
+#define SDHC_NORMAL_INT_SIGNAL_ENABLE 0x38
+#define SDHC_INT_CARD 0x0100
+#define SDHC_PRESENT_DAT1 (1U << 21)
 #define SDHC_CARD_PRESENT (1 << 16)
 #define SDHC_ARGUMENT 0x08
 #define SDHC_CMDREG 0x0e
@@ -178,6 +183,8 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SDHC_CMD_DATA_PRESENT (1 << 5)
 #define SDHC_TRNS_READ 0x0010
 #define SDHC_TRNS_DMA 0x0001
+#define CSR_UNIFI_SDIO_QOM_PATH "/machine/soc/sdhc2/sd-bus/child[0]"
+#define USDHC2_GIC_SPI 23
 #define SDHC_TRNS_BLK_CNT_EN 0x0002
 #define SDHC_CLOCK_ENABLE 0x0007
 #define SDHC_DATA_TRANSFER_STATE (0x00000f06)
@@ -1346,6 +1353,199 @@ static void qtest_qom_set_uint32(QTestState *qts, const char *path,
 
     g_assert(qdict_haskey(response, "return"));
     qobject_unref(response);
+}
+
+static void came_xts7_sdio_set_ienx(QTestState *qts, uint8_t value)
+{
+    uint32_t argument = SDIO_CMD52_WRITE | (0x04 << 9) | value;
+
+    came_xts7_sdio_command(qts, argument, SDIO_CMD(52));
+}
+
+static uint8_t came_xts7_sdio_read_intx(QTestState *qts)
+{
+    uint32_t response = came_xts7_sdio_command(qts, 0x05 << 9,
+                                                SDIO_CMD(52));
+
+    return response & 0xff;
+}
+
+static void test_came_xts7_sdio_irq(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7");
+    uint32_t present;
+
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+    qtest_writew(qts, USDHC2_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    qtest_qom_set_uint32(qts, CSR_UNIFI_SDIO_QOM_PATH,
+                         "pending-functions", 0x02);
+
+    /* INTx reports pending state even while both IENx gates are disabled. */
+    g_assert_cmphex(came_xts7_sdio_read_intx(qts), ==, 0x02);
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS) &
+                    SDHC_INT_CARD, ==, 0);
+    present = qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE);
+    g_assert_cmphex(present & SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    /* Function enable without the master enable must not assert DAT1. */
+    came_xts7_sdio_set_ienx(qts, 0x02);
+    present = qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE);
+    g_assert_cmphex(present & SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, 0);
+
+    /* Master enable without function 1 must not assert DAT1 either. */
+    came_xts7_sdio_set_ienx(qts, 0x01);
+    present = qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE);
+    g_assert_cmphex(present & SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, 0);
+
+    /* Master enable plus function 1 pending asserts DAT1 and CARD_INT. */
+    came_xts7_sdio_set_ienx(qts, 0x03);
+    present = qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE);
+    g_assert_cmphex(present & SDHC_PRESENT_DAT1, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    /* Signal enable gates the USDHC2 output routed to GIC SPI 23. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_SIGNAL_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_true(qtest_get_irq(qts, USDHC2_GIC_SPI));
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_SIGNAL_ENABLE, 0);
+    g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_SIGNAL_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_true(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    /* CARD_INT is held while status-enable is on, even after guest W1C. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS,
+                 SDHC_INT_CARD);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    g_assert_true(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    /* Disabling status-enable clears the latch but keeps the card pending. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, ==, 0);
+
+    /* Re-enabling status-enable resamples the still-asserted card line. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    g_assert_true(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    /* INTx is read-only; only the host-side stimulus clears this event. */
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x05 << 9), SDIO_CMD(52));
+    g_assert_cmphex(came_xts7_sdio_read_intx(qts), ==, 0x02);
+    qtest_qom_set_uint32(qts, CSR_UNIFI_SDIO_QOM_PATH,
+                         "pending-functions", 0);
+    g_assert_cmphex(came_xts7_sdio_read_intx(qts), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+
+    /* A fresh host enable does not relatch after the card deasserts. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE, 0);
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    /* CMD0 resets card pending/enables but leaves the host status latched. */
+    qtest_qom_set_uint32(qts, CSR_UNIFI_SDIO_QOM_PATH,
+                         "pending-functions", 0x02);
+    came_xts7_sdio_set_ienx(qts, 0x03);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, ==, 0);
+    came_xts7_sdio_command(qts, 0, SDIO_CMD(0));
+    g_assert_cmphex(came_xts7_sdio_read_intx(qts), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_true(qtest_get_irq(qts, USDHC2_GIC_SPI));
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE, 0);
+    g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_sdio_irq_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-sdio-irq-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, "/machine/soc/a9mpcore/gic");
+    qtest_irq_intercept_in(dst, "/machine/soc/a9mpcore/gic");
+
+    qtest_writew(src, USDHC2_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    qtest_qom_set_uint32(src, CSR_UNIFI_SDIO_QOM_PATH,
+                         "pending-functions", 0x02);
+    came_xts7_sdio_set_ienx(src, 0x03);
+    qtest_writel(src, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE,
+                 SDHC_INT_CARD);
+    qtest_writel(src, USDHC2_BASE + SDHC_NORMAL_INT_SIGNAL_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_true(qtest_get_irq(src, USDHC2_GIC_SPI));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_true(qtest_get_irq(dst, USDHC2_GIC_SPI));
+    g_assert_cmphex(qtest_readl(dst, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    g_assert_cmphex(qtest_readl(dst, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, ==, 0);
+    g_assert_cmphex(came_xts7_sdio_read_intx(dst), ==, 0x02);
+
+    qtest_qom_set_uint32(dst, CSR_UNIFI_SDIO_QOM_PATH,
+                         "pending-functions", 0);
+    g_assert_cmphex(qtest_readl(dst, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_true(qtest_get_irq(dst, USDHC2_GIC_SPI));
+    g_assert_cmphex(qtest_readl(dst, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    qtest_writel(dst, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE, 0);
+    g_assert_false(qtest_get_irq(dst, USDHC2_GIC_SPI));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
 }
 
 static void st1633i_i2c_read(IMXI2C *i2c, uint8_t reg, uint8_t *bytes,
@@ -2839,6 +3039,9 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
+    qtest_add_func("came-xts7/sdio-irq", test_came_xts7_sdio_irq);
+    qtest_add_func("came-xts7/sdio-irq-migration",
+                   test_came_xts7_sdio_irq_migration);
     qtest_add_func("came-xts7/rtc", test_came_xts7_rtc);
     qtest_add_func("came-xts7/rtc-alarm", test_came_xts7_rtc_alarm);
     qtest_add_func("came-xts7/rtc-timer", test_came_xts7_rtc_timer);

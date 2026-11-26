@@ -42,6 +42,8 @@
 #include "hw/sd/sd.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
+#include "qapi/qapi-builtin-type-infos.h"
+#include "qapi/visitor.h"
 #include "qemu/bitmap.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
@@ -228,10 +230,58 @@ typedef struct CsrUniFiState {
     bool transfer_write;
     bool function_enabled;
     bool selected;
+    uint8_t irq_pending;
+    bool irq_asserted;
 } CsrUniFiState;
 
 #define CSR_UNIFI_SDIO(obj) \
     OBJECT_CHECK(CsrUniFiState, (obj), TYPE_CSR_UNIFI_SDIO)
+
+static bool csr_unifi_irq_active(CsrUniFiState *s)
+{
+    return (s->irq_pending & s->cccr[0x04] & 0x02) &&
+           (s->cccr[0x04] & 0x01);
+}
+
+static void csr_unifi_update_irq(CsrUniFiState *s)
+{
+    bool active = csr_unifi_irq_active(s);
+
+    if (s->irq_asserted != active) {
+        s->irq_asserted = active;
+        trace_csr_unifi_irq(s->irq_pending, s->cccr[0x04], active);
+        sdbus_set_sdio_irq(SD_BUS(qdev_get_parent_bus(DEVICE(s))), active);
+    }
+}
+
+static void csr_unifi_get_pending_functions(Object *obj, Visitor *v,
+                                           const char *name, void *opaque,
+                                           Error **errp)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(obj);
+    uint8_t value = s->irq_pending;
+
+    visit_type_uint8(v, name, &value, errp);
+}
+
+static void csr_unifi_set_pending_functions(Object *obj, Visitor *v,
+                                           const char *name, void *opaque,
+                                           Error **errp)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(obj);
+    uint8_t value;
+
+    if (!visit_type_uint8(v, name, &value, errp)) {
+        return;
+    }
+    if (value & ~0x02) {
+        error_setg(errp, "CSR UniFi SDIO implements only function 1");
+        return;
+    }
+
+    s->irq_pending = value;
+    csr_unifi_update_irq(s);
+}
 
 static void sd_realize(DeviceState *dev, Error **errp);
 
@@ -3350,6 +3400,9 @@ static const uint8_t csr_unifi_function1_cis[] = {
 
 static uint8_t csr_unifi_f0_read(CsrUniFiState *s, uint32_t address)
 {
+    if (address == 0x05) {              /* INTx */
+        return s->irq_pending;
+    }
     if (address < sizeof(s->cccr)) {
         return s->cccr[address];
     }
@@ -3379,6 +3432,9 @@ static void csr_unifi_f0_write(CsrUniFiState *s, uint32_t address,
         s->function_enabled = !!(s->cccr[0x02] & 0x02);
     } else if (address == 0x04) {       /* IENx */
         s->cccr[0x04] = value & 0x03;
+        csr_unifi_update_irq(s);
+    } else if (address == 0x05) {       /* INTx is read-only */
+        /* Ignore writes to the read-only pending interrupt bits. */
     } else if (address == 0x06) {       /* ABORT */
         if (value & 0x08) {
             s->function_enabled = false;
@@ -3456,6 +3512,8 @@ static void csr_unifi_reset(DeviceState *dev)
     s->transfer_write = false;
     s->function_enabled = false;
     s->selected = false;
+    s->irq_pending = 0;
+    csr_unifi_update_irq(s);
 
     /* Captured function-1 driver read returns chip version 0x3A22. */
 }
@@ -3485,7 +3543,9 @@ static void csr_unifi_set_voltage(SDState *sd, uint16_t millivolts)
 
 static uint8_t csr_unifi_get_dat_lines(SDState *sd)
 {
-    return 0x0f;
+    CsrUniFiState *s = CSR_UNIFI_SDIO(sd);
+
+    return csr_unifi_irq_active(s) ? 0x0d : 0x0f;
 }
 
 static bool csr_unifi_get_cmd_line(SDState *sd)
@@ -3670,10 +3730,29 @@ static bool csr_unifi_data_ready(SDState *sd)
     return !s->transfer_write && s->transfer_remaining;
 }
 
+static int csr_unifi_pre_load(void *opaque)
+{
+    CsrUniFiState *s = opaque;
+
+    s->irq_pending = 0;
+    s->irq_asserted = false;
+    return 0;
+}
+
+static int csr_unifi_post_load(void *opaque, int version_id)
+{
+    CsrUniFiState *s = opaque;
+
+    csr_unifi_update_irq(s);
+    return 0;
+}
+
 static const VMStateDescription csr_unifi_vmstate = {
     .name = TYPE_CSR_UNIFI_SDIO,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
+    .pre_load = csr_unifi_pre_load,
+    .post_load = csr_unifi_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT8_ARRAY(cccr, CsrUniFiState, 0x20),
         VMSTATE_UINT8_ARRAY(fbr1, CsrUniFiState, 0x20),
@@ -3685,6 +3764,7 @@ static const VMStateDescription csr_unifi_vmstate = {
         VMSTATE_BOOL(transfer_write, CsrUniFiState),
         VMSTATE_BOOL(function_enabled, CsrUniFiState),
         VMSTATE_BOOL(selected, CsrUniFiState),
+        VMSTATE_UINT8_V(irq_pending, CsrUniFiState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -3699,6 +3779,15 @@ static void csr_unifi_class_init(ObjectClass *klass, const void *data)
     dc->vmsd = &csr_unifi_vmstate;
     device_class_set_legacy_reset(dc, csr_unifi_reset);
     set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
+
+    object_class_property_add(klass, "pending-functions", "uint8",
+                              &uint8_type_info,
+                              csr_unifi_get_pending_functions,
+                              csr_unifi_set_pending_functions,
+                              NULL, NULL);
+    object_class_property_set_description(klass, "pending-functions",
+        "Host-side SDIO IRQ stimulus: bit 1 sets function 1 pending; "
+        "firmware-generated events are not emulated");
 
     sc->set_voltage = csr_unifi_set_voltage;
     sc->get_dat_lines = csr_unifi_get_dat_lines;

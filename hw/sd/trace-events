@@ -23,6 +23,7 @@ sdbus_get_cmd_line(const char *bus_name, bool cmd_line) "@%s cmd_line: %u"
 
 # sdhci.c
 sdhci_set_inserted(const char *level) "card state changed: %s"
+sdhci_sdio_irq(bool asserted) "card SDIO interrupt asserted=%u"
 sdhci_send_command(uint8_t cmd, uint32_t arg) "CMD%02u ARG[0x%08x]"
 sdhci_error(const char *msg) "%s"
 sdhci_response4(uint32_t r0) "RSPREG[31..0]=0x%08x"
@@ -37,6 +38,7 @@ sdhci_write_dataport(uint16_t data_count) "write buffer filled with %u bytes of 
 sdhci_capareg(const char *desc, uint16_t val) "%s: %u"
 
 # sd.c
+csr_unifi_irq(uint8_t pending, uint8_t enables, bool asserted) "pending 0x%02x enables 0x%02x asserted %u"
 sdcard_normal_command(const char *proto, const char *cmd_desc, uint8_t cmd, uint32_t arg, const char *mode, const char *state) "%s %20s/ CMD%02d arg 0x%08x (mode %s, state %s)"
 sdcard_app_command(const char *proto, const char *acmd_desc, uint8_t acmd, uint32_t arg, const char *mode, const char *state) "%s %23s/ACMD%02d arg 0x%08x (mode %s, state %s)"
 sdcard_response(const char *rspdesc, int rsplen) "%s (sz:%d)"
