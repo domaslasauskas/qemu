@@ -80,16 +80,6 @@ static const struct {
     { "imx6-ipu",          0x02400000, 0x00400000 },
 };
 
-static void came_xts7_write_secondary(ARMCPU *cpu,
-                                      const struct arm_boot_info *info)
-{
-}
-
-static void came_xts7_reset_secondary(ARMCPU *cpu,
-                                      const struct arm_boot_info *info)
-{
-}
-
 static void came_xts7_attach_card(CameXts7MachineState *s, int slot,
                                   const char *type)
 {
@@ -254,8 +244,6 @@ static void came_xts7_init(MachineState *machine)
     s->bootinfo.board_id = -1;
     s->bootinfo.ram_size = machine->ram_size;
     s->bootinfo.secure_boot = true;
-    s->bootinfo.write_secondary_boot = came_xts7_write_secondary;
-    s->bootinfo.secondary_cpu_reset_hook = came_xts7_reset_secondary;
 
     if (!qtest_enabled()) {
         arm_load_kernel(&s->soc.cpu[0], machine, &s->bootinfo);
@@ -266,11 +254,11 @@ static void came_xts7_machine_class_init(ObjectClass *oc, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
 
-    mc->desc = "Came BPT XTS 7 WIFI (i.MX6 DualLite)";
+    mc->desc = "Came BPT XTS 7 WIFI (i.MX6Solo)";
     mc->init = came_xts7_init;
     mc->reset = came_xts7_reset;
-    mc->max_cpus = 2;
-    mc->default_cpus = 2;
+    mc->max_cpus = 1;
+    mc->default_cpus = 1;
     mc->default_ram_size = 512 * MiB;
     mc->default_ram_id = "came-xts7.ram";
     mc->ignore_memory_transaction_failures = true;

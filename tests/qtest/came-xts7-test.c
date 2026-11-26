@@ -242,7 +242,7 @@ static void test_came_xts7_topology(void)
     response = qtest_qmp(qts, "{ 'execute': 'query-cpus-fast' }");
     g_assert(qdict_haskey(response, "return"));
     cpus = qdict_get_qlist(response, "return");
-    g_assert_cmpuint(qlist_size(cpus), ==, 2);
+    g_assert_cmpuint(qlist_size(cpus), ==, 1);
     qobject_unref(response);
 
     g_assert_cmphex(qtest_readl(qts, ANATOP_BASE + ANATOP_DIGPROG), ==,

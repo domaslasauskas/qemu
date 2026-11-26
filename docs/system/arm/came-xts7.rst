@@ -5,10 +5,12 @@ Overview
 --------
 
 The ``came-xts7`` machine models the Came BPT XTS 7 WIFI board around the
-existing i.MX6 DualLite SoC model. It adds board-specific storage, RTC, Wi-Fi
+existing ``TYPE_FSL_IMX6`` model for the shared i.MX6Solo/DualLite SoC IP. It
+adds board-specific storage, RTC, Wi-Fi
 SDIO, SGTL5000 codec-control, and ST1633I touch-controller connections; it
-does not define a second i.MX6 SoC. The machine uses two Cortex-A9 CPUs and
-512 MiB of RAM at ``0x10000000``.
+does not define a second i.MX6 SoC. The physical target has one Cortex-A9 CPU
+and 512 MiB of RAM at ``0x10000000``. The shared SoC retains the captured
+Linux-visible i.MX6DL family identity with ``DIGPROG=0x00610003``.
 
 Supported devices
 -----------------
@@ -51,7 +53,7 @@ The shared SoC also instantiates a separate partial i.MX6 GPC v1 model at
 ``0x020dc000``. It models IRQ mask registers IMR1–4 and the captured GPU/VPU
 power request and GPU PGC control/timing registers. It does not switch clocks,
 propagate resets, or change GPU/VPU power state. QEMU's existing GPCv2 model is
-for i.MX7 and i.MX6UL and is not used for this i.MX6 DualLite board.
+for i.MX7 and i.MX6UL and is not used for this i.MX6Solo target.
 
 The shared SoC has a partial MMDC0 register model at ``0x021b0000``. It starts
 MDMISC and MAPSR from the captured boot DCD values and completes the Linux
@@ -105,7 +107,7 @@ The example attaches an eMMC image at USDHC3:
 
 ::
 
-   qemu-system-arm -M came-xts7 -m 512M -smp 2 \
+   qemu-system-arm -M came-xts7 -m 512M -smp 1 \
        -kernel /path/to/zImage -dtb /path/to/came-xts7.dtb \
        -append "console=ttymxc3,115200 root=/dev/mmcblk2p2 rootwait" \
        -drive file=/path/to/emmc.img,if=sd,index=2,format=raw \
@@ -120,11 +122,15 @@ card ``imx6q-icore-sgtl5000``, and emits the configured userspace marker.
 That diagnostic boot does not model the disabled graphics/display path or
 prove audio streaming. Firmware or ROM boot is not modeled.
 
+The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
+and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
+one-CPU machine does not infer active CPU count from DT node presence.
+
 Machine properties
 ------------------
 
-The default is two CPUs and 512 MiB of RAM. The machine accepts at most two
-CPUs and rejects RAM sizes above 512 MiB. RAM begins at ``0x10000000``. The
+The default and maximum are one CPU and 512 MiB of RAM. The machine rejects
+RAM sizes above 512 MiB. RAM begins at ``0x10000000``. The
 ``floorcall-pressed`` and ``alarminput-pressed`` properties default to
 ``off`` (released); setting either to ``on`` asserts its active-low GPIO input.
 They can also be changed at runtime with QMP ``qom-set`` on ``/machine``.
