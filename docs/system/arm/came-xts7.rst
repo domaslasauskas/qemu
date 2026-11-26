@@ -45,8 +45,10 @@ connections are:
   survive migration. The board does not connect INT because the captured
   device tree contains no PCF8563 interrupt route.
 * I2C2 address ``0x52``: writable 128-byte 24C01-compatible EEPROM seeded
-  from the captured board image. Writes remain in memory across a guest reset
-  but are not persisted across QEMU process restarts.
+  from the captured board image. With no backing drive, writes remain in
+  memory across a guest reset but are not persisted across QEMU process
+  restarts. The optional ``eeprom-drive`` machine property connects a QEMU
+  block backend; its first 128 bytes then supply and retain the EEPROM image.
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and generic 16-bit control
   register access. The captured-kernel diagnostic boot registers the codec and
   ALSA card. Audio data flow is not modeled.
@@ -165,6 +167,30 @@ RAM sizes above 512 MiB. RAM begins at ``0x10000000``. The
 They can also be changed at runtime with QMP ``qom-set`` on ``/machine``.
 For example, start with the floor-call key held using
 ``-machine came-xts7,floorcall-pressed=on``.
+Set the optional ``eeprom-drive`` property at machine startup to name a QEMU
+block backend with at least 128 bytes. When supplied, the existing AT24 model
+loads and saves its 128-byte image through that backend; the rest of a larger
+backend is unused. For this storage property, QOM changes after machine
+initialization are rejected.
+Without it, the machine keeps using the captured image embedded in the board
+source.
+
+To start from the captured image and keep later guest writes in a raw file:
+
+::
+
+   python3 -c 'from pathlib import Path; seed = bytes.fromhex( \
+       "01 00 13 ff 4c 00 61 dd 17 09 1a"); Path("xts7-eeprom.raw").write_bytes( \
+       seed + b"\xff" * (128 - len(seed)))'
+   qemu-system-arm \
+       -drive if=none,id=xts7-eeprom,file=xts7-eeprom.raw,format=raw \
+       -machine came-xts7,eeprom-drive=xts7-eeprom \
+       -kernel /path/to/zImage -dtb /path/to/came-xts7.dtb -m 512M -smp 1 \
+       -append "console=ttymxc3,115200 root=/dev/mmcblk2p2 rootwait" \
+       -drive file=/path/to/emmc.img,if=sd,index=2,format=raw \
+       -display none -monitor none \
+       -serial null -serial null -serial null -serial stdio
+
 The ST1633I child exposes QOM properties ``touch-active``, ``touch-x`` and
 ``touch-y`` for one host-injected contact; coordinates are clamped to the
 captured 1024 by 600 panel.
@@ -192,10 +218,10 @@ Known limitations
 * SNVS secure IRQ SPI 20, LPWUI wake/power effects, periodic alarm,
   glitch-detection behavior, unexplained LPSR bit 30, silicon reset values and
   other SNVS control/status functions are not modeled.
-* The AT24C01 starts with the captured 128-byte image, but its contents are not
-  backed by a persistent drive. Guest writes are lost when QEMU exits. The
-  generic model does not claim the physical device's write-cycle timing or
-  page-boundary behavior.
+* By default the AT24C01 starts with the captured 128-byte image and guest
+  writes are lost when QEMU exits. Supplying ``eeprom-drive`` makes the first
+  128 bytes persistent through the block backend. The generic model does not
+  claim the physical device's write-cycle timing or page-boundary behavior.
 * The ADV7280 control interface and captured GPIO pins are partial. STATUS1
   has no documented reset value and starts at zero by emulator policy. The
   data sheet power-up delay after supplies and control pins stabilize is not

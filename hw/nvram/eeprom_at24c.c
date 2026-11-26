@@ -146,17 +146,31 @@ I2CSlave *at24c_eeprom_init(I2CBus *bus, uint8_t address, uint32_t rom_size)
 I2CSlave *at24c_eeprom_init_rom(I2CBus *bus, uint8_t address, uint32_t rom_size,
                                 const uint8_t *init_rom, uint32_t init_rom_size)
 {
+    return at24c_eeprom_init_rom_drive(bus, address, rom_size, init_rom,
+                                      init_rom_size, NULL);
+}
+
+I2CSlave *at24c_eeprom_init_rom_drive(I2CBus *bus, uint8_t address,
+                                      uint32_t rom_size,
+                                      const uint8_t *init_rom,
+                                      uint32_t init_rom_size,
+                                      BlockBackend *blk)
+{
     EEPROMState *s;
+    Error **realize_errp = blk ? &error_fatal : &error_abort;
 
     s = AT24C_EE(i2c_slave_new(TYPE_AT24C_EE, address));
 
     qdev_prop_set_uint32(DEVICE(s), "rom-size", rom_size);
+    if (blk) {
+        qdev_prop_set_drive_err(DEVICE(s), "drive", blk, realize_errp);
+    }
 
     /* TODO: Model init_rom with QOM properties. */
     s->init_rom = init_rom;
     s->init_rom_size = init_rom_size;
 
-    i2c_slave_realize_and_unref(I2C_SLAVE(s), bus, &error_abort);
+    i2c_slave_realize_and_unref(I2C_SLAVE(s), bus, realize_errp);
 
     return I2C_SLAVE(s);
 }
@@ -174,8 +188,9 @@ static void at24c_eeprom_realize(DeviceState *dev, Error **errp)
     if (ee->blk) {
         int64_t len = blk_getlength(ee->blk);
 
-        if (len != ee->rsize) {
-            error_setg(errp, "%s: Backing file size %" PRId64 " != %u",
+        if (len < ee->rsize) {
+            error_setg(errp, "%s: Backing file size %" PRId64
+                       " is smaller than EEPROM size %u",
                        TYPE_AT24C_EE, len, ee->rsize);
             return;
         }

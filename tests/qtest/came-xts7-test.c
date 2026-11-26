@@ -1613,12 +1613,27 @@ static void test_came_xts7_snvs_generic_defaults(void)
     qtest_quit(qts);
 }
 
-static void test_came_xts7_eeprom(void)
+static void came_xts7_eeprom_seed(uint8_t image[128])
 {
     static const uint8_t captured_prefix[] = {
         0x01, 0x00, 0x13, 0xff, 0x4c, 0x00, 0x61, 0xdd,
         0x17, 0x09, 0x1a,
     };
+
+    memset(image, 0xff, 128);
+    memcpy(image, captured_prefix, sizeof(captured_prefix));
+}
+
+static void came_xts7_eeprom_read(IMXI2C *i2c, uint8_t image[128])
+{
+    uint8_t pointer = 0;
+
+    i2c->parent.send(&i2c->parent, AT24C01_ADDR, &pointer, 1);
+    i2c->parent.recv(&i2c->parent, AT24C01_ADDR, image, 128);
+}
+
+static void test_came_xts7_eeprom(void)
+{
     QTestState *qts = qtest_init("-machine came-xts7");
     IMXI2C i2c;
     uint8_t expected[128];
@@ -1627,14 +1642,11 @@ static void test_came_xts7_eeprom(void)
     uint8_t write[] = { 0x10, 0xa5 };
     uint8_t value;
 
-    memset(expected, 0xff, sizeof(expected));
-    memcpy(expected, captured_prefix, sizeof(captured_prefix));
+    came_xts7_eeprom_seed(expected);
     imx_i2c_init(&i2c, qts, I2C2_BASE);
 
     /* Read the entire captured 24C01 image through the i.MX6 I2C2 MMIO path. */
-    pointer = 0;
-    i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
-    i2c.parent.recv(&i2c.parent, AT24C01_ADDR, actual, sizeof(actual));
+    came_xts7_eeprom_read(&i2c, actual);
     g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
 
     /* The generic AT24 model remains writable. */
@@ -1658,6 +1670,85 @@ static void test_came_xts7_eeprom(void)
     g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
 
     qtest_quit(qts);
+}
+
+static void test_came_xts7_eeprom_persistence(void)
+{
+    uint8_t write[] = { 0x20, 0x5a };
+    gchar *path = NULL;
+    gchar *backing = NULL;
+    gsize backing_size;
+    GError *error = NULL;
+    uint8_t expected[128];
+    uint8_t actual[128];
+    uint8_t backing_image[512];
+    QTestState *qts;
+    IMXI2C i2c;
+    int fd;
+
+    fd = g_file_open_tmp("came-xts7-eeprom-persistent-XXXXXX", &path,
+                         &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+
+    came_xts7_eeprom_seed(expected);
+
+    /* A 128-byte raw file may report a 512-byte block-layer view. */
+    g_assert_true(g_file_set_contents(path, (const gchar *)expected,
+                                      sizeof(expected), &error));
+    g_assert_no_error(error);
+    qts = qtest_initf("-drive if=none,id=xts7-eeprom,file=%s,format=raw "
+                      "-machine came-xts7,eeprom-drive=xts7-eeprom", path);
+    {
+        QDict *response = qtest_qmp(qts,
+            "{ 'execute': 'qom-set', 'arguments': { 'path': '/machine', "
+            "'property': 'eeprom-drive', 'value': '' } }");
+
+        g_assert_true(qdict_haskey(response, "error"));
+        qobject_unref(response);
+    }
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+    came_xts7_eeprom_read(&i2c, actual);
+    g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+    qtest_quit(qts);
+
+    /* A larger backend is accepted, but bytes beyond the chip stay opaque. */
+    memset(backing_image, 0xa5, sizeof(backing_image));
+    memcpy(backing_image, expected, sizeof(expected));
+    g_assert_true(g_file_set_contents(path, (const gchar *)backing_image,
+                                      sizeof(backing_image), &error));
+    g_assert_no_error(error);
+
+    qts = qtest_initf("-drive if=none,id=xts7-eeprom,file=%s,format=raw "
+                      "-machine came-xts7,eeprom-drive=xts7-eeprom", path);
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+    came_xts7_eeprom_read(&i2c, actual);
+    g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+
+    /* A completed I2C write is flushed through the selected block backend. */
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, write, sizeof(write));
+    expected[write[0]] = write[1];
+    backing_image[write[0]] = write[1];
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(path, &backing, &backing_size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpuint(backing_size, ==, sizeof(backing_image));
+    g_assert_cmpmem(backing, backing_size, backing_image,
+                    sizeof(backing_image));
+    g_clear_pointer(&backing, g_free);
+
+    /* A new machine process reads the modified image from the same backend. */
+    qts = qtest_initf("-drive if=none,id=xts7-eeprom,file=%s,format=raw "
+                      "-machine came-xts7,eeprom-drive=xts7-eeprom", path);
+    imx_i2c_init(&i2c, qts, I2C2_BASE);
+    came_xts7_eeprom_read(&i2c, actual);
+    g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+    qtest_quit(qts);
+
+    unlink(path);
+    g_free(path);
 }
 
 static void qtest_qom_set_uint32(QTestState *qts, const char *path,
@@ -3448,6 +3539,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/snvs-generic-defaults",
                    test_came_xts7_snvs_generic_defaults);
     qtest_add_func("came-xts7/eeprom", test_came_xts7_eeprom);
+    qtest_add_func("came-xts7/eeprom-persistence",
+                   test_came_xts7_eeprom_persistence);
     qtest_add_func("came-xts7/st1633i", test_came_xts7_st1633i);
     qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);
     qtest_add_func("came-xts7/sgtl5000", test_came_xts7_sgtl5000);

@@ -15,6 +15,7 @@
 #include "hw/audio/sgtl5000.h"
 #include "hw/input/st1633i.h"
 #include "hw/sd/sd.h"
+#include "system/block-backend.h"
 #include "qemu/error-report.h"
 #include "qemu/units.h"
 #include "system/reset.h"
@@ -31,6 +32,8 @@ struct CameXts7MachineState {
     bool floorcall_pressed;
     bool alarminput_pressed;
     bool gpio_inputs_ready;
+    bool eeprom_drive_locked;
+    char *eeprom_drive;
 };
 
 /* Captured from hardware/at24-1-0052.bin in the Came XTS-203 export. */
@@ -159,6 +162,28 @@ static void came_xts7_set_alarminput_pressed(Object *obj, bool pressed,
     came_xts7_update_gpio_inputs(s);
 }
 
+static char *came_xts7_get_eeprom_drive(Object *obj, Error **errp)
+{
+    CameXts7MachineState *s = CAME_XTS7_MACHINE(obj);
+
+    return g_strdup(s->eeprom_drive ?: "");
+}
+
+static void came_xts7_set_eeprom_drive(Object *obj, const char *drive,
+                                       Error **errp)
+{
+    CameXts7MachineState *s = CAME_XTS7_MACHINE(obj);
+
+    if (s->eeprom_drive_locked) {
+        error_setg(errp,
+                   "eeprom-drive must be set before machine initialization");
+        return;
+    }
+
+    g_free(s->eeprom_drive);
+    s->eeprom_drive = g_strdup(drive);
+}
+
 static void came_xts7_reset(MachineState *machine, ResetType type)
 {
     CameXts7MachineState *s = CAME_XTS7_MACHINE(machine);
@@ -172,6 +197,7 @@ static void came_xts7_init(MachineState *machine)
     CameXts7MachineState *s = CAME_XTS7_MACHINE(machine);
     I2CSlave *touch;
     I2CSlave *decoder;
+    BlockBackend *eeprom_blk = NULL;
     unsigned int i;
 
     if (machine->ram_size > 512 * MiB) {
@@ -179,6 +205,17 @@ static void came_xts7_init(MachineState *machine)
                      " exceeds the captured 512 MiB board configuration",
                      machine->ram_size);
         exit(EXIT_FAILURE);
+    }
+
+    s->eeprom_drive_locked = true;
+
+    if (s->eeprom_drive && s->eeprom_drive[0]) {
+        eeprom_blk = blk_by_name(s->eeprom_drive);
+        if (!eeprom_blk) {
+            error_report("Came XTS 7 EEPROM block backend '%s' not found",
+                         s->eeprom_drive);
+            exit(EXIT_FAILURE);
+        }
     }
 
     /* Reuse the existing i.MX6 SoC; this machine adds only Came board wiring. */
@@ -218,10 +255,10 @@ static void came_xts7_init(MachineState *machine)
     came_xts7_connect_leds(s);
     s->gpio_inputs_ready = true;
     came_xts7_update_gpio_inputs(s);
-    at24c_eeprom_init_rom(s->soc.i2c[1].bus, 0x52,
-                          sizeof(came_xts7_eeprom_image),
-                          came_xts7_eeprom_image,
-                          sizeof(came_xts7_eeprom_image));
+    at24c_eeprom_init_rom_drive(s->soc.i2c[1].bus, 0x52,
+                                sizeof(came_xts7_eeprom_image),
+                                came_xts7_eeprom_image,
+                                sizeof(came_xts7_eeprom_image), eeprom_blk);
     i2c_slave_create_simple(s->soc.i2c[1].bus, TYPE_PCF8563, 0x51);
     i2c_slave_create_simple(s->soc.i2c[1].bus, TYPE_SGTL5000, 0x0a);
     decoder = i2c_slave_create_simple(s->soc.i2c[1].bus, TYPE_ADV7280,
@@ -278,6 +315,11 @@ static void came_xts7_machine_class_init(ObjectClass *oc, const void *data)
                                    came_xts7_set_alarminput_pressed);
     object_class_property_set_description(oc, "alarminput-pressed",
         "Set the active-low alarm key input (default: released)");
+    object_class_property_add_str(oc, "eeprom-drive",
+                                  came_xts7_get_eeprom_drive,
+                                  came_xts7_set_eeprom_drive);
+    object_class_property_set_description(oc, "eeprom-drive",
+        "Optional block backend ID for a 128-byte persistent AT24C01 image");
 }
 
 static const TypeInfo came_xts7_machine_typeinfo = {

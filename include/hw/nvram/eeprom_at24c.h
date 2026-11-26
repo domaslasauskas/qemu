@@ -8,6 +8,7 @@
 #define EEPROM_AT24C_H
 
 #include "hw/i2c/i2c.h"
+#include "system/block-backend.h"
 
 /*
  * Create and realize an AT24C EEPROM device on the heap.
@@ -35,5 +36,17 @@ I2CSlave *at24c_eeprom_init(I2CBus *bus, uint8_t address, uint32_t rom_size);
  */
 I2CSlave *at24c_eeprom_init_rom(I2CBus *bus, uint8_t address, uint32_t rom_size,
                                 const uint8_t *init_rom, uint32_t init_rom_size);
+
+/*
+ * Create and realize an AT24C EEPROM with initial data and an optional
+ * persistent block backend. When @blk is non-NULL, it must contain at least
+ * @rom_size bytes and supplies the initial EEPROM contents; guest writes are
+ * written back through the backend by the generic AT24C model.
+ */
+I2CSlave *at24c_eeprom_init_rom_drive(I2CBus *bus, uint8_t address,
+                                      uint32_t rom_size,
+                                      const uint8_t *init_rom,
+                                      uint32_t init_rom_size,
+                                      BlockBackend *blk);
 
 #endif
