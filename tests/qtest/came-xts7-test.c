@@ -464,9 +464,9 @@ static void test_came_xts7_sdio(void)
     g_assert_cmphex(response >> 16, ==, 1);
     came_xts7_sdio_command(qts, 1U << 16, SDIO_CMD(7));
 
-    /* The common CIS identifies the captured CSR product as 0x032a:0x0008. */
+    /* The target reports SDIO vendor/product 0x032a:0x0007. */
     response = came_xts7_sdio_command(qts, 0x100e << 9, SDIO_CMD(52));
-    g_assert_cmphex(response & 0xff, ==, 0x08);
+    g_assert_cmphex(response & 0xff, ==, 0x07);
     response = came_xts7_sdio_command(qts, 0x100d << 9, SDIO_CMD(52));
     g_assert_cmphex(response & 0xff, ==, 0x03);
 
@@ -484,7 +484,7 @@ static void test_came_xts7_sdio(void)
         g_assert_cmphex(cis[11], ==, 0x04);
         g_assert_cmphex(cis[12], ==, 0x2a);
         g_assert_cmphex(cis[13], ==, 0x03);
-        g_assert_cmphex(cis[14], ==, 0x08);
+        g_assert_cmphex(cis[14], ==, 0x07);
         g_assert_cmphex(cis[15], ==, 0x00);
         g_assert_cmphex(cis[16], ==, 0xff);
 

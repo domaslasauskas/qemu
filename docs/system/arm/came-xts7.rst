@@ -21,7 +21,8 @@ USDHC, FEC, GPIO, timers, SPI, and USB controllers. The machine-specific
 connections are:
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
-* USDHC2: partial CSR UniFi SDIO discovery and read-only identification.
+* USDHC2: partial CSR UniFi SDIO discovery and read-only identification. Its
+  common CIS reports the target's observed vendor/product ID ``032a:0007``.
 * USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
@@ -104,9 +105,9 @@ extracted or hashed. Qtests use synthetic bytes and do not claim a captured
 script payload. SSI FIFO/status behavior, clocks and codec audio remain
 unmodeled.
 
-The SDIO model supports card discovery, CIS and chip-version reads. The
-clock/calendar model supports BCD time and date registers. Neither model
-provides the full functionality of the corresponding physical device.
+The SDIO model supports card discovery, the observed vendor/product identity
+and chip-version reads. The clock/calendar model supports BCD time and date
+registers. Both remain partial models of their corresponding physical devices.
 
 Boot options
 ------------
