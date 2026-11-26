@@ -470,6 +470,8 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
             { FSL_IMX6_PWM4_ADDR, FSL_IMX6_PWM4_IRQ },
         };
 
+        qdev_connect_clock_in(DEVICE(&s->pwm[i]), "ipg_clk_highfreq",
+                              s->ccm.pwm_highfreq_clk[i]);
         if (!sysbus_realize(SYS_BUS_DEVICE(&s->pwm[i]), errp)) {
             return;
         }

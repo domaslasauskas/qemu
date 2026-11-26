@@ -63,10 +63,14 @@
 #define ST1633I_CHIP_ID 0xf4
 #define ANATOP_BASE 0x020c8000
 #define CCM_BASE 0x020c4000
+#define CCM_CBCDR (CCM_BASE + 0x14)
+#define CCM_CBCMR (CCM_BASE + 0x18)
+#define CCM_CSCMR1 (CCM_BASE + 0x1c)
 #define CCM_CSCMR2 (CCM_BASE + 0x20)
 #define CCM_CS2CDR (CCM_BASE + 0x2c)
 #define CCM_CHSCCDR (CCM_BASE + 0x34)
 #define CCM_CCGR3 (CCM_BASE + 0x74)
+#define CCM_CCGR4 (CCM_BASE + 0x78)
 #define ANATOP_PLL2_CTRL_ADDR (ANATOP_BASE + 0x30)
 #define ANATOP_PFD_528 (ANATOP_BASE + 0x100)
 #define ANATOP_PFD_528_SET (ANATOP_BASE + 0x104)
@@ -1815,6 +1819,162 @@ static uint64_t qtest_clock_period(QTestState *qts, const char *path)
     uint64_t period = qdict_get_int(response, "return");
     qobject_unref(response);
     return period;
+}
+
+static void came_xts7_assert_pwm_highfreq(QTestState *qts, unsigned int channel,
+                                           uint64_t hz)
+{
+    g_autofree char *ccm_path = g_strdup_printf(
+        "/machine/soc/ccm/pwm%u-ipg-highfreq", channel);
+    g_autofree char *pwm_path = g_strdup_printf(
+        "/machine/soc/pwm%u/ipg_clk_highfreq", channel);
+    uint64_t period = hz ? CLOCK_PERIOD_FROM_HZ(hz) : 0;
+
+    g_assert_cmpuint(qtest_clock_period(qts, ccm_path), ==, period);
+    g_assert_cmpuint(qtest_clock_period(qts, pwm_path), ==, period);
+}
+
+static void came_xts7_set_pwm_clock_profile(QTestState *qts)
+{
+    qtest_writel(qts, CCM_CBCMR, 0x00a61224);
+    qtest_writel(qts, CCM_CBCDR, 0x000189c0);
+    qtest_writel(qts, CCM_CSCMR1, 0x00900000);
+    qtest_writel(qts, CCM_CCGR4, 0x0030c30c);
+}
+
+static void test_came_xts7_pwm_clock(void)
+{
+    unsigned int i;
+    uint32_t value;
+    uint32_t ccgr4;
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+
+    came_xts7_set_pwm_clock_profile(qts);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, i == 3 ? 66000000 : 0);
+    }
+
+    /* All channels share the selected PLL2 PFD2 parent gate. */
+    ccgr4 = qtest_readl(qts, CCM_CCGR4);
+    qtest_writel(qts, CCM_CCGR4, 0x00ff0000);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 66000000);
+    }
+    value = qtest_readl(qts, ANATOP_PFD_528);
+    g_assert_cmphex(value & (1U << 23), ==, 0);
+    qtest_writel(qts, ANATOP_PFD_528_SET, 1U << 23);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 0);
+    }
+    qtest_writel(qts, ANATOP_PFD_528_CLR, 1U << 23);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 66000000);
+    }
+
+    /* Only the documented PFD fraction range produces a parent clock. */
+    qtest_writel(qts, ANATOP_PFD_528_CLR, 0x3fU << 16);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 0);
+    }
+    qtest_writel(qts, ANATOP_PFD_528_SET, 11U << 16);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 0);
+    }
+    qtest_writel(qts, ANATOP_PFD_528_CLR, 0x3fU << 16);
+    qtest_writel(qts, ANATOP_PFD_528_SET, 36U << 16);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 0);
+    }
+    qtest_writel(qts, ANATOP_PFD_528_CLR, 0x3fU << 16);
+    qtest_writel(qts, ANATOP_PFD_528_SET, 24U << 16);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 66000000);
+    }
+    qtest_writel(qts, CCM_CCGR4, ccgr4);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, i == 3 ? 66000000 : 0);
+    }
+
+    /* Each CCGR4 PWM field gates only its own high-frequency input. */
+    for (i = 0; i < 4; i++) {
+        unsigned int shift = 16 + 2 * i;
+        unsigned int channel = i + 1;
+        uint32_t gate = 3U << shift;
+
+        qtest_writel(qts, CCM_CCGR4, gate);
+        for (unsigned int j = 1; j <= 4; j++) {
+            came_xts7_assert_pwm_highfreq(qts, j,
+                                           j == channel ? 66000000 : 0);
+        }
+        qtest_writel(qts, CCM_CCGR4, 0);
+        came_xts7_assert_pwm_highfreq(qts, channel, 0);
+        qtest_writel(qts, CCM_CCGR4, 1U << shift);
+        came_xts7_assert_pwm_highfreq(qts, channel, 66000000);
+        qtest_writel(qts, CCM_CCGR4, 2U << shift);
+        came_xts7_assert_pwm_highfreq(qts, channel, 0);
+    }
+
+    /* Restore the target profile and verify IPG_PER and IPG divider changes. */
+    came_xts7_set_pwm_clock_profile(qts);
+    value = qtest_readl(qts, CCM_CSCMR1);
+    qtest_writel(qts, CCM_CSCMR1, value | 1U);
+    came_xts7_assert_pwm_highfreq(qts, 3, 33000000);
+    qtest_writel(qts, CCM_CSCMR1, value);
+    came_xts7_assert_pwm_highfreq(qts, 3, 66000000);
+
+    value = qtest_readl(qts, CCM_CBCDR);
+    qtest_writel(qts, CCM_CBCDR, value & ~(3U << 8));
+    came_xts7_assert_pwm_highfreq(qts, 3, 132000000);
+    qtest_writel(qts, CCM_CBCDR, value);
+    came_xts7_assert_pwm_highfreq(qts, 3, 66000000);
+
+    qtest_system_reset(qts);
+    for (i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(qts, i, 66000000);
+    }
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_pwm_clock_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-pwm-clock-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    came_xts7_set_pwm_clock_profile(src);
+    qtest_writel(src, CCM_CSCMR1,
+                 qtest_readl(src, CCM_CSCMR1) | 1U);
+    for (unsigned int i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(src, i, i == 3 ? 33000000 : 0);
+    }
+
+    pcf8563_migrate(src, dst, uri);
+    for (unsigned int i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(dst, i, i == 3 ? 33000000 : 0);
+    }
+
+    qtest_writel(dst, CCM_CSCMR1,
+                 qtest_readl(dst, CCM_CSCMR1) & ~1U);
+    for (unsigned int i = 1; i <= 4; i++) {
+        came_xts7_assert_pwm_highfreq(dst, i, i == 3 ? 66000000 : 0);
+    }
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
 }
 
 static void came_xts7_set_di0_route(QTestState *qts)
@@ -4181,6 +4341,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/asrc", test_came_xts7_asrc);
     qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);
     qtest_add_func("came-xts7/pwm", test_came_xts7_pwm);
+    qtest_add_func("came-xts7/pwm-clock", test_came_xts7_pwm_clock);
+    qtest_add_func("came-xts7/pwm-clock-migration",
+                   test_came_xts7_pwm_clock_migration);
     qtest_add_func("came-xts7/pwm-migration",
                    test_came_xts7_pwm_migration);
     qtest_add_func("came-xts7/pwm-irq-migration",

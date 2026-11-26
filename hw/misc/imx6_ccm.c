@@ -274,9 +274,13 @@ static uint64_t imx6_analog_get_pll3_clk(IMX6CCMState *dev)
 static uint64_t imx6_analog_get_pll2_pfd0_clk(IMX6CCMState *dev)
 {
     uint64_t freq = 0;
+    uint32_t pfd528 = dev->analog[CCM_ANALOG_PFD_528];
+    uint32_t frac = EXTRACT(pfd528, PFD0_FRAC);
 
-    freq = imx6_analog_get_pll2_clk(dev) * 18
-           / EXTRACT(dev->analog[CCM_ANALOG_PFD_528], PFD0_FRAC);
+    if (!(pfd528 & (1U << 7)) && frac >= 12 && frac <= 35) {
+        freq = imx6_analog_get_pll2_clk(dev) * 18
+               / frac;
+    }
 
     trace_imx6_analog_get_pll2_pfd0_clk(freq);
 
@@ -286,9 +290,13 @@ static uint64_t imx6_analog_get_pll2_pfd0_clk(IMX6CCMState *dev)
 static uint64_t imx6_analog_get_pll2_pfd2_clk(IMX6CCMState *dev)
 {
     uint64_t freq = 0;
+    uint32_t pfd528 = dev->analog[CCM_ANALOG_PFD_528];
+    uint32_t frac = EXTRACT(pfd528, PFD2_FRAC);
 
-    freq = imx6_analog_get_pll2_clk(dev) * 18
-           / EXTRACT(dev->analog[CCM_ANALOG_PFD_528], PFD2_FRAC);
+    if (!(pfd528 & (1U << 23)) && frac >= 12 && frac <= 35) {
+        freq = imx6_analog_get_pll2_clk(dev) * 18
+               / frac;
+    }
 
     trace_imx6_analog_get_pll2_pfd2_clk(freq);
 
@@ -448,12 +456,38 @@ static void imx6_ccm_update_ipu1_di0(IMX6CCMState *s,
     trace_imx6_ccm_ipu1_di0_clock(freq);
 }
 
+static void imx6_ccm_update_pwm_highfreq(IMX6CCMState *s, bool propagate)
+{
+    unsigned int i;
+    uint64_t freq = imx6_ccm_get_per_clk(s);
+
+    for (i = 0; i < ARRAY_SIZE(s->pwm_highfreq_clk); i++) {
+        unsigned int shift = 16 + 2 * i;
+        uint64_t gated_freq = imx6_ccm_clock_gate_enabled(
+            s->ccm[CCM_CCGR4], shift) ? freq : 0;
+
+        uint64_t period = gated_freq ? CLOCK_PERIOD_FROM_HZ(gated_freq) : 0;
+
+        if (propagate) {
+            clock_update(s->pwm_highfreq_clk[i], period);
+        } else {
+            /*
+             * PWM input clocks are migrated separately; do not propagate
+             * clock changes from a device post_load callback.
+             */
+            clock_set(s->pwm_highfreq_clk[i], period);
+        }
+        trace_imx6_ccm_pwm_highfreq_clock(i + 1, gated_freq);
+    }
+}
+
 static int imx6_ccm_post_load(void *opaque, int version_id)
 {
     IMX6CCMState *s = opaque;
 
     (void)version_id;
     imx6_ccm_update_ipu1_di0(s, false);
+    imx6_ccm_update_pwm_highfreq(s, false);
     return 0;
 }
 
@@ -580,6 +614,7 @@ static void imx6_ccm_reset(DeviceState *dev)
     s->analog[CCM_ANALOG_PLL_ENET]  |= CCM_ANALOG_PLL_LOCK;
 
     imx6_ccm_update_ipu1_di0(s, false);
+    imx6_ccm_update_pwm_highfreq(s, true);
 }
 
 static uint64_t imx6_ccm_read(void *opaque, hwaddr offset, unsigned size)
@@ -615,6 +650,12 @@ static void imx6_ccm_write(void *opaque, hwaddr offset, uint64_t value,
     case CCM_CHSCCDR:
     case CCM_CCGR3:
         imx6_ccm_update_ipu1_di0(s, true);
+        break;
+    case CCM_CBCMR:
+    case CCM_CBCDR:
+    case CCM_CSCMR1:
+    case CCM_CCGR4:
+        imx6_ccm_update_pwm_highfreq(s, true);
         break;
     default:
         break;
@@ -814,6 +855,7 @@ static void imx6_analog_write(void *opaque, hwaddr offset, uint64_t value,
         (index >= CCM_ANALOG_PFD_528 &&
          index <= CCM_ANALOG_PFD_528_TOG)) {
         imx6_ccm_update_ipu1_di0(s, true);
+        imx6_ccm_update_pwm_highfreq(s, true);
     }
 }
 
@@ -876,6 +918,14 @@ static void imx6_ccm_init(Object *obj)
     memory_region_add_subregion(&s->container, 0x4000, &s->ioanalog);
 
     s->ipu1_di0_clk = qdev_init_clock_out(dev, "ipu1-di0");
+    s->pwm_highfreq_clk[0] = qdev_init_clock_out(dev,
+                                                  "pwm1-ipg-highfreq");
+    s->pwm_highfreq_clk[1] = qdev_init_clock_out(dev,
+                                                  "pwm2-ipg-highfreq");
+    s->pwm_highfreq_clk[2] = qdev_init_clock_out(dev,
+                                                  "pwm3-ipg-highfreq");
+    s->pwm_highfreq_clk[3] = qdev_init_clock_out(dev,
+                                                  "pwm4-ipg-highfreq");
 
     sysbus_init_mmio(sd, &s->container);
 }

@@ -9,6 +9,7 @@
 
 #include "hw/core/sysbus.h"
 #include "hw/core/register.h"
+#include "hw/core/clock.h"
 #include "qom/object.h"
 
 #define TYPE_IMX6_PWM "imx6-pwm"
@@ -21,6 +22,7 @@ struct IMX6PWMState {
 
     MemoryRegion iomem;
     qemu_irq irq;
+    Clock *ipg_clk_highfreq;
     uint32_t cr;
     uint32_t sr;
     uint32_t ir;

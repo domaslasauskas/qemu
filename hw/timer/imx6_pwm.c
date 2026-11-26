@@ -9,6 +9,7 @@
 #include "hw/timer/imx6_pwm.h"
 #include "hw/core/register.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
@@ -240,6 +241,9 @@ static void imx6_pwm_init(Object *obj)
                           IMX6_PWM_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
+    s->ipg_clk_highfreq = qdev_init_clock_in(DEVICE(obj),
+                                             "ipg_clk_highfreq",
+                                             NULL, NULL, 0);
 }
 
 static int imx6_pwm_post_load(void *opaque, int version_id)
@@ -256,7 +260,7 @@ static int imx6_pwm_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_pwm = {
     .name = TYPE_IMX6_PWM,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = imx6_pwm_post_load,
     .fields = (const VMStateField[]) {
@@ -267,6 +271,7 @@ static const VMStateDescription vmstate_imx6_pwm = {
         VMSTATE_UINT16_ARRAY(fifo, IMX6PWMState, 4),
         VMSTATE_UINT8(fifo_head, IMX6PWMState),
         VMSTATE_UINT8(fifo_count, IMX6PWMState),
+        VMSTATE_CLOCK_V(ipg_clk_highfreq, IMX6PWMState, 2),
         VMSTATE_END_OF_LIST()
     }
 };

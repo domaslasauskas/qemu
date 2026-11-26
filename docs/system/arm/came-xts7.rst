@@ -241,11 +241,12 @@ Known limitations
   other LDB input routes, serializer/link behavior and IPU pixel processing
   are not modeled. The stored route and input clock do not drive pixels or
   produce display output.
-* PWM1–4 have a partial control/status/FIFO model. Counter timing, FIFO sample
-  consumption, FIFO water-mark transitions, compare/rollover events, pin
-  waveform, pad mux and visible backlight/display output are not modeled.
-  Other active windows without SoC models remain visible through
-  ``unimplemented-device`` handlers.
+* PWM1–4 have a partial control/status/FIFO model and receive the CCM-gated
+  ``ipg_clk_highfreq`` input. The captured target enables PWM3 at 66 MHz.
+  Counter timing, FIFO sample consumption, FIFO water-mark transitions,
+  compare/rollover events, the other PWM clock sources, pin waveform, pad mux
+  and visible backlight/display output are not modeled. Other active windows
+  without SoC models remain visible through ``unimplemented-device`` handlers.
 * The CSR UniFi model does not run firmware, implement HIP/shared buffers,
   generate firmware-specific interrupt causes, move WLAN packets, or provide
   Wi-Fi networking. Generic SDIO pending-function, DAT1, SDHCI ``CARD_INT``
@@ -296,6 +297,9 @@ rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
 policy and migration, the SDIO pending-function/DAT1/CARD_INT/GIC path,
 migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
 the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
+the CCM-gated PWM high-frequency inputs, target PWM3 66 MHz rate, CCGR4 gates,
+selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
+changes, reset and clock migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
 IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
@@ -319,6 +323,8 @@ References
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.
+* PWM clock route: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3, §52.3
+  and Table 52-2; NXP Linux 3.14.28 ``arch/arm/mach-imx/clk-imx6q.c``.
 * IOMUXC GPR subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.3–§37.4.4 and §40.6; NXP Linux 3.14.28 ``drivers/video/mxc/ldb.c``.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
