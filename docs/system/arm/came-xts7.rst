@@ -21,11 +21,14 @@ USDHC, FEC, GPIO, timers, SPI, and USB controllers. The machine-specific
 connections are:
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
-* USDHC2: partial CSR UniFi SDIO discovery, read-only identification, and
-  generic card-interrupt delivery. Its common CIS reports the target's
-  observed vendor/product ID ``032a:0007``. CCCR ``IENx``/``INTx``, the
-  function-1 pending bit, active-low DAT1, SDHCI ``CARD_INT`` status, and the
-  existing USDHC2-to-GIC SPI 23 route are connected. The card's QOM property
+* USDHC2: partial CSR UniFi SDIO discovery, function-1 page selectors and
+  memory-window accesses, and generic card-interrupt delivery. Its common CIS
+  reports the target's observed vendor/product ID ``032a:0007``. CCCR
+  ``IENx``/``INTx``, the function-1 pending bit, active-low DAT1, SDHCI
+  ``CARD_INT`` status, and the existing USDHC2-to-GIC SPI 23 route are
+  connected. The page-backed windows cover the first decoded 4 KiB of target
+  program-memory and shared-DMEM pages; the descriptor's upper aperture and
+  physical memory sizes remain open. The card's QOM property
   ``pending-functions`` is an emulator-side event stimulus; it does not
   represent a firmware-generated interrupt cause.
 * USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
@@ -111,14 +114,17 @@ script payload. SSI FIFO/status behavior, clocks and codec audio remain
 unmodeled.
 
 The SDIO model supports card discovery, the observed vendor/product identity,
-chip-version reads and generic interrupt delivery when the card reports a
-pending function and the guest enables it in CCCR ``IENx``. The interrupt
-status and signal-enable gates use the existing SDHCI model. Firmware download,
-HIP/shared-buffer behavior, firmware-generated causes, interrupt-period timing,
-WLAN packets and networking remain unmodeled. The ``pending-functions`` QOM
-property is a host-side stimulus for qtest and controlled experiments. The
-clock/calendar model supports BCD time and date registers. Both remain partial
-models of their corresponding physical devices.
+chip-version reads, the driver's two page selectors and sparse memory-backed
+accesses in the first decoded 4 KiB of each target host window. It also
+supports generic interrupt delivery when the card reports a pending function
+and the guest enables it in CCCR ``IENx``. The interrupt status and
+signal-enable gates use the existing SDHCI model. The larger aperture's
+remaining 12 KiB, the physical extent of each memory space, firmware download,
+loader execution, HIP/shared-buffer behavior, firmware-generated causes,
+interrupt-period timing, WLAN packets and networking remain unmodeled. The
+``pending-functions`` QOM property is a host-side stimulus for qtest and
+controlled experiments. The clock/calendar model supports BCD time and date
+registers. Both remain partial models of their corresponding physical devices.
 
 Boot options
 ------------
@@ -220,8 +226,9 @@ control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification,
-rejected transfers, and the SDIO pending-function/DAT1/CARD_INT/GIC interrupt
-path including migration, RTC reset and calendar behavior, and PCF8563 alarm,
+rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
+policy and migration, and the SDIO pending-function/DAT1/CARD_INT/GIC path,
+including migration, RTC reset and calendar behavior, and PCF8563 alarm,
 countdown, reset-during-pulse and migration behavior.
 Run it from the QEMU source root:
 

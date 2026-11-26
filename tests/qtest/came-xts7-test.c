@@ -178,6 +178,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SDHC_BLKSIZE 0x04
 #define SDHC_BLKCNT 0x06
 #define SDHC_TRNMOD 0x0c
+#define SDHC_MIX_CTRL 0x48
 #define SDHC_CLKCON 0x2c
 #define SDHC_CMD_RESPONSE (3 << 0)
 #define SDHC_CMD_DATA_PRESENT (1 << 5)
@@ -457,6 +458,125 @@ static void came_xts7_sdio_read_bytes(QTestState *qts, uint32_t argument,
     }
 }
 
+static uint32_t came_xts7_sdio_window_transfer(QTestState *qts,
+                                              uint32_t argument,
+                                              uint8_t *bytes, size_t len,
+                                              bool write)
+{
+    size_t i;
+    uint32_t response;
+    uint16_t transfer_mode = SDHC_TRNS_BLK_CNT_EN |
+        (write ? 0 : SDHC_TRNS_READ);
+
+    g_assert_cmpuint(len, >, 0);
+    g_assert_cmpuint(len, <=, 512);
+    g_assert_cmpuint(len % sizeof(uint16_t), ==, 0);
+    qtest_writeb(qts, USDHC2_BASE + SDHC_HOSTCTL, SDHC_CTRL_SDMA);
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKSIZE, len);
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKCNT, 1);
+    qtest_writel(qts, USDHC2_BASE + SDHC_MIX_CTRL, transfer_mode);
+    qtest_writel(qts, USDHC2_BASE + SDHC_ARGUMENT, argument);
+    qtest_writew(qts, USDHC2_BASE + SDHC_CMDREG,
+                 SDIO_CMD(53) | SDHC_CMD_RESPONSE | SDHC_CMD_DATA_PRESENT);
+    response = qtest_readl(qts, USDHC2_BASE + SDHC_RSPREG0);
+    if (response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                    SDIO_R5_OUT_OF_RANGE)) {
+        return response;
+    }
+
+    for (i = 0; i < len; ) {
+        uint32_t value;
+        size_t count = MIN(len - i, sizeof(value));
+        size_t j;
+
+        if (write) {
+            value = 0;
+            for (j = 0; j < count; j++) {
+                value |= (uint32_t)bytes[i + j] << (j * 8);
+            }
+            if (count == 4) {
+                qtest_writel(qts, USDHC2_BASE + SDHC_BDATA, value);
+            } else {
+                qtest_writew(qts, USDHC2_BASE + SDHC_BDATA, value);
+            }
+        } else {
+            if (count == 4) {
+                value = qtest_readl(qts, USDHC2_BASE + SDHC_BDATA);
+            } else {
+                value = qtest_readw(qts, USDHC2_BASE + SDHC_BDATA);
+            }
+            for (j = 0; j < count; j++) {
+                bytes[i + j] = value >> (j * 8);
+            }
+        }
+        i += count;
+    }
+    return response;
+}
+
+static uint32_t came_xts7_sdio_fn1_cmd52(QTestState *qts, bool write,
+                                         uint32_t address, uint8_t value)
+{
+    uint32_t argument = SDIO_FUNCTION1 | (address << 9) | value;
+
+    if (write) {
+        argument |= SDIO_CMD52_WRITE;
+    }
+    return came_xts7_sdio_command(qts, argument, SDIO_CMD(52));
+}
+
+static void came_xts7_sdio_prepare_function1(QTestState *qts)
+{
+    uint32_t response;
+
+    qtest_writew(qts, USDHC2_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    came_xts7_sdio_command(qts, SDIO_CMD5_OCR, SDIO_CMD(5));
+    response = came_xts7_sdio_command(qts, 0, SDIO_CMD(3));
+    g_assert_cmphex(response >> 16, ==, 1);
+    came_xts7_sdio_command(qts, 1U << 16, SDIO_CMD(7));
+    response = came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x02 << 9) | 0x02, SDIO_CMD(52));
+    g_assert_cmphex(response & SDIO_R5_FUNCTION_NUMBER, ==, 0);
+}
+
+static void came_xts7_sdio_set_window_page(QTestState *qts,
+                                            uint32_t address, uint16_t page)
+{
+    uint32_t response;
+
+    response = came_xts7_sdio_fn1_cmd52(qts, true, address, page & 0xff);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                                SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, address + 1,
+                                        page >> 8);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                                SDIO_R5_OUT_OF_RANGE), ==, 0);
+}
+
+static uint16_t came_xts7_sdio_read_window_page(QTestState *qts,
+                                                uint32_t address)
+{
+    uint32_t low = came_xts7_sdio_fn1_cmd52(qts, false, address, 0);
+    uint32_t high = came_xts7_sdio_fn1_cmd52(qts, false, address + 1, 0);
+
+    g_assert_cmphex((low | high) & (SDIO_R5_ERROR |
+                                    SDIO_R5_FUNCTION_NUMBER |
+                                    SDIO_R5_OUT_OF_RANGE), ==, 0);
+    return (low & 0xff) | ((high & 0xff) << 8);
+}
+
+static uint32_t came_xts7_sdio_window_argument(uint32_t address, size_t len,
+                                                bool write)
+{
+    uint32_t argument = SDIO_FUNCTION1 | (1U << 26) | (address << 9) |
+                        (len & 0x1ff);
+
+    if (write) {
+        argument |= SDIO_CMD52_WRITE;
+    }
+    return argument;
+}
+
 static void test_came_xts7_sdio(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7");
@@ -609,6 +729,203 @@ static void test_came_xts7_sdio(void)
         g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
         g_assert_cmphex(qtest_readb(qts, RAM_BASE + 0x200), ==, 0xa5);
     }
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_sdio_window(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7");
+    const uint8_t program_data[] = { 0x12, 0x34, 0x56, 0x78 };
+    const uint8_t program_other[] = { 0x9a, 0xbc, 0xde, 0xf0 };
+    const uint8_t dmem_data[] = { 0x87, 0x65, 0x43, 0x21 };
+    const uint8_t selector_bytes[] = { 0x35, 0x12 };
+    const uint8_t selector_expected[] = { 0x34, 0x12 };
+    uint8_t actual[sizeof(program_data)] = { 0 };
+    uint8_t selector_readback[sizeof(selector_bytes)] = { 0 };
+    uint32_t response;
+
+    came_xts7_sdio_prepare_function1(qts);
+
+    /* The driver writes 16-bit selectors through CMD52 byte accesses. */
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x1234);
+    came_xts7_sdio_set_window_page(qts, 0x1f15c, 0x5678);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15a), ==,
+                    0x1234);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15c), ==,
+                    0x5678);
+
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x1f15a, sizeof(selector_bytes), true),
+        (uint8_t *)selector_bytes, sizeof(selector_bytes), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15a), ==,
+                    0x1235);
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x1234);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x1f15a, sizeof(selector_readback),
+                                       false),
+        selector_readback, sizeof(selector_readback), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(selector_readback, sizeof(selector_readback),
+                    selector_expected, sizeof(selector_expected));
+
+    /* Program RAM page 0x1234 is zeroed until its first write. */
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), (uint8_t[sizeof(actual)]) { 0 },
+                    sizeof(actual));
+
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(program_data), true),
+        (uint8_t *)program_data, sizeof(program_data), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    memset(actual, 0, sizeof(actual));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), program_data, sizeof(program_data));
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x1235);
+    memset(actual, 0xff, sizeof(actual));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), (uint8_t[sizeof(actual)]) { 0 },
+                    sizeof(actual));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(program_other), true),
+        (uint8_t *)program_other, sizeof(program_other), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x1234);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15a), ==,
+                    0x1234);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), program_data, sizeof(program_data));
+
+    /* Shared DMEM uses a distinct selector and does not alias program RAM. */
+    came_xts7_sdio_set_window_page(qts, 0x1f15c, 0x1234);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x8000, sizeof(dmem_data), true),
+        (uint8_t *)dmem_data, sizeof(dmem_data), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x8000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), dmem_data, sizeof(dmem_data));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), program_data, sizeof(program_data));
+
+    /* Use the captured driver map bases for program memory and shared DMEM. */
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x3800);
+    came_xts7_sdio_set_window_page(qts, 0x1f15c, 0x0000);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(program_data), true),
+        (uint8_t *)program_data, sizeof(program_data), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x8000, sizeof(dmem_data), true),
+        (uint8_t *)dmem_data, sizeof(dmem_data), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), program_data, sizeof(program_data));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x8000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), dmem_data, sizeof(dmem_data));
+
+    /* The upper aperture and cross-page increments stay unsupported. */
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x5000, 0);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    response = came_xts7_sdio_data_command(qts,
+        came_xts7_sdio_window_argument(0x5000, 4, false), SDIO_CMD(53),
+        false, -1);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    response = came_xts7_sdio_data_command(qts,
+        came_xts7_sdio_window_argument(0x5000, 4, true), SDIO_CMD(53),
+        true, -1);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    response = came_xts7_sdio_data_command(qts,
+        came_xts7_sdio_window_argument(0x9000, 4, false), SDIO_CMD(53),
+        false, -1);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    response = came_xts7_sdio_data_command(qts,
+        came_xts7_sdio_window_argument(0x9000, 4, true), SDIO_CMD(53),
+        true, -1);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    response = came_xts7_sdio_data_command(qts,
+        came_xts7_sdio_window_argument(0x4ffe, 4, false), SDIO_CMD(53),
+        false, -1);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+    response = came_xts7_sdio_data_command(qts,
+        came_xts7_sdio_window_argument(0x4ffe, 4, true), SDIO_CMD(53),
+        true, -1);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
+
+    /* CMD0 retains the window state; a system reset clears it (policy). */
+    came_xts7_sdio_command(qts, 0, SDIO_CMD(0));
+    came_xts7_sdio_prepare_function1(qts);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15a), ==,
+                    0x3800);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15c), ==,
+                    0x0000);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), program_data, sizeof(program_data));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x8000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), dmem_data, sizeof(dmem_data));
+
+    qtest_system_reset(qts);
+    came_xts7_sdio_prepare_function1(qts);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15a), ==, 0);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(qts, 0x1f15c), ==, 0);
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x3800);
+    came_xts7_sdio_set_window_page(qts, 0x1f15c, 0x0000);
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), (uint8_t[sizeof(actual)]) { 0 },
+                    sizeof(actual));
+    response = came_xts7_sdio_window_transfer(qts,
+        came_xts7_sdio_window_argument(0x8000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), (uint8_t[sizeof(actual)]) { 0 },
+                    sizeof(actual));
 
     qtest_quit(qts);
 }
@@ -1540,6 +1857,81 @@ static void test_came_xts7_sdio_irq_migration(void)
                     ==, SDHC_INT_CARD);
     qtest_writel(dst, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE, 0);
     g_assert_false(qtest_get_irq(dst, USDHC2_GIC_SPI));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
+static void test_came_xts7_sdio_window_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    const uint8_t program_data[] = { 0xde, 0xad, 0xbe, 0xef };
+    const uint8_t dmem_data[] = { 0xca, 0xfe, 0xba, 0xbe };
+    uint8_t actual[sizeof(program_data)] = { 0 };
+    uint32_t response;
+
+    fd = g_file_open_tmp("came-xts7-sdio-window-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, "/machine/soc/a9mpcore/gic");
+    qtest_irq_intercept_in(dst, "/machine/soc/a9mpcore/gic");
+
+    came_xts7_sdio_prepare_function1(src);
+    came_xts7_sdio_set_window_page(src, 0x1f15a, 0x2345);
+    came_xts7_sdio_set_window_page(src, 0x1f15c, 0x6789);
+    response = came_xts7_sdio_window_transfer(src,
+        came_xts7_sdio_window_argument(0x4000, sizeof(program_data), true),
+        (uint8_t *)program_data, sizeof(program_data), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_window_transfer(src,
+        came_xts7_sdio_window_argument(0x8000, sizeof(dmem_data), true),
+        (uint8_t *)dmem_data, sizeof(dmem_data), true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+
+    qtest_qom_set_uint32(src, CSR_UNIFI_SDIO_QOM_PATH,
+                         "pending-functions", 0x02);
+    came_xts7_sdio_set_ienx(src, 0x03);
+    qtest_writel(src, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE,
+                 SDHC_INT_CARD);
+    qtest_writel(src, USDHC2_BASE + SDHC_NORMAL_INT_SIGNAL_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_true(qtest_get_irq(src, USDHC2_GIC_SPI));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_true(qtest_get_irq(dst, USDHC2_GIC_SPI));
+    g_assert_cmphex(came_xts7_sdio_read_window_page(dst, 0x1f15a), ==,
+                    0x2345);
+    g_assert_cmphex(came_xts7_sdio_read_window_page(dst, 0x1f15c), ==,
+                    0x6789);
+    response = came_xts7_sdio_window_transfer(dst,
+        came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), program_data, sizeof(program_data));
+    response = came_xts7_sdio_window_transfer(dst,
+        came_xts7_sdio_window_argument(0x8000, sizeof(actual), false),
+        actual, sizeof(actual), false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    g_assert_cmpmem(actual, sizeof(actual), dmem_data, sizeof(dmem_data));
+    g_assert_cmphex(qtest_readl(dst, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_PRESENT_DAT1, ==, 0);
+    g_assert_cmphex(qtest_readl(dst, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    g_assert_cmphex(came_xts7_sdio_read_intx(dst), ==, 0x02);
 
     qtest_quit(dst);
     qtest_quit(src);
@@ -3039,9 +3431,12 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
+    qtest_add_func("came-xts7/sdio-window", test_came_xts7_sdio_window);
     qtest_add_func("came-xts7/sdio-irq", test_came_xts7_sdio_irq);
     qtest_add_func("came-xts7/sdio-irq-migration",
                    test_came_xts7_sdio_irq_migration);
+    qtest_add_func("came-xts7/sdio-window-migration",
+                   test_came_xts7_sdio_window_migration);
     qtest_add_func("came-xts7/rtc", test_came_xts7_rtc);
     qtest_add_func("came-xts7/rtc-alarm", test_came_xts7_rtc_alarm);
     qtest_add_func("came-xts7/rtc-timer", test_came_xts7_rtc_timer);

@@ -212,10 +212,21 @@ struct SDState {
 
 #define CSR_UNIFI_VERSION_LO 0x1fd02
 #define CSR_UNIFI_VERSION_HI 0x1fd03
+#define CSR_UNIFI_WINDOW2_PAGE 0x1f15a
+#define CSR_UNIFI_WINDOW3_PAGE 0x1f15c
+#define CSR_UNIFI_WINDOW2_BASE 0x4000
+#define CSR_UNIFI_WINDOW3_BASE 0x8000
+#define CSR_UNIFI_PAGE_SIZE 0x1000
+#define CSR_UNIFI_MAX_MEMORY_PAGES (1U << 16)
 #define CSR_UNIFI_ADDRESS_MASK ((1U << 17) - 1)
 #define CSR_UNIFI_R5_ERROR (1U << 11)
 #define CSR_UNIFI_R5_FUNCTION_NUMBER (1U << 9)
 #define CSR_UNIFI_R5_OUT_OF_RANGE (1U << 8)
+
+typedef struct CsrUniFiMemoryPage {
+    uint16_t selector;
+    uint8_t data[CSR_UNIFI_PAGE_SIZE];
+} CsrUniFiMemoryPage;
 
 typedef struct CsrUniFiState {
     SDState parent_obj;
@@ -232,7 +243,20 @@ typedef struct CsrUniFiState {
     bool selected;
     uint8_t irq_pending;
     bool irq_asserted;
+    uint16_t window2_page;
+    uint16_t window3_page;
+    uint32_t program_page_count;
+    uint32_t program_page_capacity;
+    uint32_t *program_page_index;
+    CsrUniFiMemoryPage *program_pages;
+    uint32_t dmem_page_count;
+    uint32_t dmem_page_capacity;
+    uint32_t *dmem_page_index;
+    CsrUniFiMemoryPage *dmem_pages;
 } CsrUniFiState;
+
+static bool csr_unifi_fn1_version_access(uint32_t address, size_t length,
+                                         bool increment, bool write);
 
 #define CSR_UNIFI_SDIO(obj) \
     OBJECT_CHECK(CsrUniFiState, (obj), TYPE_CSR_UNIFI_SDIO)
@@ -281,6 +305,116 @@ static void csr_unifi_set_pending_functions(Object *obj, Visitor *v,
 
     s->irq_pending = value;
     csr_unifi_update_irq(s);
+}
+
+static void csr_unifi_free_memory_pages(CsrUniFiMemoryPage **pages,
+                                        uint32_t *page_count,
+                                        uint32_t *page_capacity,
+                                        uint32_t **page_index)
+{
+    g_clear_pointer(pages, g_free);
+    g_clear_pointer(page_index, g_free);
+    *page_count = 0;
+    *page_capacity = 0;
+}
+
+static CsrUniFiMemoryPage *csr_unifi_find_memory_page(
+    CsrUniFiMemoryPage **pages, uint32_t *page_count,
+    uint32_t *page_capacity, uint32_t **page_index, uint16_t selector,
+    bool create)
+{
+    uint32_t slot;
+    uint32_t capacity;
+
+    if ((!create || *page_count == CSR_UNIFI_MAX_MEMORY_PAGES) &&
+        !*page_index) {
+        return NULL;
+    }
+    if (create && !*page_index) {
+        *page_index = g_new0(uint32_t, CSR_UNIFI_MAX_MEMORY_PAGES);
+    }
+
+    slot = (*page_index)[selector];
+    if (slot) {
+        return &(*pages)[slot - 1];
+    }
+    if (!create || *page_count == CSR_UNIFI_MAX_MEMORY_PAGES) {
+        return NULL;
+    }
+
+    if (*page_count == *page_capacity) {
+        capacity = *page_capacity;
+        if (!capacity) {
+            capacity = 16;
+        } else if (capacity > CSR_UNIFI_MAX_MEMORY_PAGES / 2) {
+            capacity = CSR_UNIFI_MAX_MEMORY_PAGES;
+        } else {
+            capacity *= 2;
+        }
+        *pages = g_realloc_n(*pages, capacity, sizeof(**pages));
+        *page_capacity = capacity;
+    }
+    memset(&(*pages)[*page_count], 0, sizeof(**pages));
+    (*pages)[*page_count].selector = selector;
+    (*page_index)[selector] = *page_count + 1;
+    slot = *page_count;
+    (*page_count)++;
+    return &(*pages)[slot];
+}
+
+static bool csr_unifi_fn1_window_access_valid(uint32_t address, size_t length,
+                                              bool increment)
+{
+    uint32_t base;
+    size_t last = increment ? length - 1 : 0;
+
+    if (!length || last > UINT32_MAX - address) {
+        return false;
+    }
+    if (address >= CSR_UNIFI_WINDOW2_BASE &&
+        address < CSR_UNIFI_WINDOW2_BASE + CSR_UNIFI_PAGE_SIZE) {
+        base = CSR_UNIFI_WINDOW2_BASE;
+    } else if (address >= CSR_UNIFI_WINDOW3_BASE &&
+               address < CSR_UNIFI_WINDOW3_BASE + CSR_UNIFI_PAGE_SIZE) {
+        base = CSR_UNIFI_WINDOW3_BASE;
+    } else {
+        return false;
+    }
+
+    return address + last < base + CSR_UNIFI_PAGE_SIZE;
+}
+
+static bool csr_unifi_fn1_page_register_access_valid(uint32_t address,
+                                                     size_t length,
+                                                     bool increment)
+{
+    size_t last = increment ? length - 1 : 0;
+
+    return length && last <= UINT32_MAX - address &&
+           address >= CSR_UNIFI_WINDOW2_PAGE &&
+           address + last < CSR_UNIFI_WINDOW3_PAGE + 2;
+}
+
+static bool csr_unifi_fn1_cmd52_access_valid(uint32_t address, bool write)
+{
+    if (address == CSR_UNIFI_VERSION_LO ||
+        address == CSR_UNIFI_VERSION_HI) {
+        return !write;
+    }
+    return csr_unifi_fn1_page_register_access_valid(address, 1, true) ||
+           csr_unifi_fn1_window_access_valid(address, 1, true);
+}
+
+static bool csr_unifi_fn1_cmd53_access_valid(uint32_t address, size_t length,
+                                             bool increment, bool write)
+{
+    if (!write && csr_unifi_fn1_version_access(address, length, increment,
+                                                false)) {
+        return true;
+    }
+    return csr_unifi_fn1_page_register_access_valid(address, length,
+                                                     increment) ||
+           csr_unifi_fn1_window_access_valid(address, length, increment);
 }
 
 static void sd_realize(DeviceState *dev, Error **errp);
@@ -3467,13 +3601,45 @@ static bool csr_unifi_fn1_version_access(uint32_t address, size_t length,
            length == 2;
 }
 
-static uint8_t csr_unifi_fn1_read(uint32_t address)
+static uint8_t csr_unifi_fn1_read(CsrUniFiState *s, uint32_t address)
 {
+    CsrUniFiMemoryPage *page;
+
     if (address == CSR_UNIFI_VERSION_LO) {
         return 0x22;
     }
     if (address == CSR_UNIFI_VERSION_HI) {
         return 0x3a;
+    }
+    if (address == CSR_UNIFI_WINDOW2_PAGE) {
+        return s->window2_page & 0xff;
+    }
+    if (address == CSR_UNIFI_WINDOW2_PAGE + 1) {
+        return s->window2_page >> 8;
+    }
+    if (address == CSR_UNIFI_WINDOW3_PAGE) {
+        return s->window3_page & 0xff;
+    }
+    if (address == CSR_UNIFI_WINDOW3_PAGE + 1) {
+        return s->window3_page >> 8;
+    }
+    if (address >= CSR_UNIFI_WINDOW2_BASE &&
+        address < CSR_UNIFI_WINDOW2_BASE + CSR_UNIFI_PAGE_SIZE) {
+        page = csr_unifi_find_memory_page(&s->program_pages,
+                                          &s->program_page_count,
+                                          &s->program_page_capacity,
+                                          &s->program_page_index,
+                                          s->window2_page, false);
+        return page ? page->data[address - CSR_UNIFI_WINDOW2_BASE] : 0;
+    }
+    if (address >= CSR_UNIFI_WINDOW3_BASE &&
+        address < CSR_UNIFI_WINDOW3_BASE + CSR_UNIFI_PAGE_SIZE) {
+        page = csr_unifi_find_memory_page(&s->dmem_pages,
+                                          &s->dmem_page_count,
+                                          &s->dmem_page_capacity,
+                                          &s->dmem_page_index,
+                                          s->window3_page, false);
+        return page ? page->data[address - CSR_UNIFI_WINDOW3_BASE] : 0;
     }
 
     qemu_log_mask(LOG_UNIMP,
@@ -3482,17 +3648,70 @@ static uint8_t csr_unifi_fn1_read(uint32_t address)
     return 0xff;
 }
 
-static void csr_unifi_fn1_write(uint32_t address, uint8_t value)
+static void csr_unifi_fn1_write(CsrUniFiState *s, uint32_t address,
+                                uint8_t value)
 {
+    CsrUniFiMemoryPage *page;
+    uint16_t previous;
+
+    if (address == CSR_UNIFI_WINDOW2_PAGE ||
+        address == CSR_UNIFI_WINDOW2_PAGE + 1) {
+        previous = s->window2_page;
+        if (address == CSR_UNIFI_WINDOW2_PAGE) {
+            s->window2_page = (previous & 0xff00) | value;
+        } else {
+            s->window2_page = (previous & 0x00ff) | (value << 8);
+        }
+        if (previous != s->window2_page) {
+            trace_csr_unifi_window_page(2, s->window2_page);
+        }
+        return;
+    }
+    if (address == CSR_UNIFI_WINDOW3_PAGE ||
+        address == CSR_UNIFI_WINDOW3_PAGE + 1) {
+        previous = s->window3_page;
+        if (address == CSR_UNIFI_WINDOW3_PAGE) {
+            s->window3_page = (previous & 0xff00) | value;
+        } else {
+            s->window3_page = (previous & 0x00ff) | (value << 8);
+        }
+        if (previous != s->window3_page) {
+            trace_csr_unifi_window_page(3, s->window3_page);
+        }
+        return;
+    }
+    if (address >= CSR_UNIFI_WINDOW2_BASE &&
+        address < CSR_UNIFI_WINDOW2_BASE + CSR_UNIFI_PAGE_SIZE) {
+        page = csr_unifi_find_memory_page(&s->program_pages,
+                                          &s->program_page_count,
+                                          &s->program_page_capacity,
+                                          &s->program_page_index,
+                                          s->window2_page, true);
+        if (page) {
+            page->data[address - CSR_UNIFI_WINDOW2_BASE] = value;
+            return;
+        }
+    }
+    if (address >= CSR_UNIFI_WINDOW3_BASE &&
+        address < CSR_UNIFI_WINDOW3_BASE + CSR_UNIFI_PAGE_SIZE) {
+        page = csr_unifi_find_memory_page(&s->dmem_pages,
+                                          &s->dmem_page_count,
+                                          &s->dmem_page_capacity,
+                                          &s->dmem_page_index,
+                                          s->window3_page, true);
+        if (page) {
+            page->data[address - CSR_UNIFI_WINDOW3_BASE] = value;
+            return;
+        }
+    }
+
     qemu_log_mask(LOG_UNIMP,
                   "CSR UniFi SDIO: unimplemented function 1 write "
                   "at 0x%x value 0x%02x\n", address, value);
 }
 
-static void csr_unifi_reset(DeviceState *dev)
+static void csr_unifi_reset_sdio(CsrUniFiState *s)
 {
-    CsrUniFiState *s = CSR_UNIFI_SDIO(dev);
-
     memset(s->cccr, 0, sizeof(s->cccr));
     memset(s->fbr1, 0, sizeof(s->fbr1));
     s->cccr[0x00] = 0x22;               /* CCCR 1.2, SDIO 2.0 */
@@ -3514,6 +3733,20 @@ static void csr_unifi_reset(DeviceState *dev)
     s->selected = false;
     s->irq_pending = 0;
     csr_unifi_update_irq(s);
+}
+
+static void csr_unifi_reset(DeviceState *dev)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(dev);
+
+    csr_unifi_reset_sdio(s);
+    s->window2_page = 0;
+    s->window3_page = 0;
+    csr_unifi_free_memory_pages(&s->program_pages, &s->program_page_count,
+                                &s->program_page_capacity,
+                                &s->program_page_index);
+    csr_unifi_free_memory_pages(&s->dmem_pages, &s->dmem_page_count,
+                                &s->dmem_page_capacity, &s->dmem_page_index);
 
     /* Captured function-1 driver read returns chip version 0x3A22. */
 }
@@ -3571,7 +3804,7 @@ static size_t csr_unifi_do_command(SDState *sd, SDRequest *req,
 
     switch (req->cmd) {
     case 0:                             /* GO_IDLE_STATE */
-        csr_unifi_reset(DEVICE(s));
+        csr_unifi_reset_sdio(s);
         return 0;
     case 3:                             /* SEND_RELATIVE_ADDR */
         r = (uint32_t)s->rca << 16;
@@ -3605,17 +3838,18 @@ static size_t csr_unifi_do_command(SDState *sd, SDRequest *req,
             status |= CSR_UNIFI_R5_FUNCTION_NUMBER;
         } else if (function == 0) {
             value = csr_unifi_f0_read_or_write(s, write, address, value);
+        } else if (!csr_unifi_fn1_cmd52_access_valid(address, write)) {
+            qemu_log_mask(LOG_UNIMP,
+                          "CSR UniFi SDIO: unsupported CMD52 %s "
+                          "at function 1 address 0x%x\n",
+                          write ? "write" : "read", address);
+            status |= write ? CSR_UNIFI_R5_ERROR :
+                              CSR_UNIFI_R5_OUT_OF_RANGE;
         } else {
-            if (write || (address != CSR_UNIFI_VERSION_LO &&
-                          address != CSR_UNIFI_VERSION_HI)) {
-                qemu_log_mask(LOG_UNIMP,
-                              "CSR UniFi SDIO: unsupported CMD52 %s "
-                              "at function 1 address 0x%x\n",
-                              write ? "write" : "read", address);
-                status |= write ? CSR_UNIFI_R5_ERROR :
-                                  CSR_UNIFI_R5_OUT_OF_RANGE;
+            if (write) {
+                csr_unifi_fn1_write(s, address, value);
             } else {
-                value = csr_unifi_fn1_read(address);
+                value = csr_unifi_fn1_read(s, address);
             }
         }
         r = status | ((write && !raw) ? 0 : value);
@@ -3649,8 +3883,9 @@ static size_t csr_unifi_do_command(SDState *sd, SDRequest *req,
             transfer_length = s->transfer_remaining;
 
             if (function == 1 &&
-                !csr_unifi_fn1_version_access(address, transfer_length,
-                                               s->transfer_increment, write)) {
+                !csr_unifi_fn1_cmd53_access_valid(address, transfer_length,
+                                                  s->transfer_increment,
+                                                  write)) {
                 qemu_log_mask(LOG_UNIMP,
                               "CSR UniFi SDIO: unsupported CMD53 %s at "
                               "function 1 address 0x%x length %zu\n",
@@ -3683,7 +3918,7 @@ static size_t csr_unifi_read_data(SDState *sd, void *buf, size_t len)
     for (i = 0; i < count; i++) {
         out[i] = s->transfer_function == 0 ?
             csr_unifi_f0_read(s, s->transfer_addr) :
-            csr_unifi_fn1_read(s->transfer_addr);
+            csr_unifi_fn1_read(s, s->transfer_addr);
         if (s->transfer_increment) {
             s->transfer_addr = (s->transfer_addr + 1) &
                                CSR_UNIFI_ADDRESS_MASK;
@@ -3705,7 +3940,7 @@ static size_t csr_unifi_write_data(SDState *sd, const void *buf, size_t len)
         if (s->transfer_function == 0) {
             csr_unifi_f0_write(s, s->transfer_addr, in[i]);
         } else {
-            csr_unifi_fn1_write(s->transfer_addr, in[i]);
+            csr_unifi_fn1_write(s, s->transfer_addr, in[i]);
         }
         if (s->transfer_increment) {
             s->transfer_addr = (s->transfer_addr + 1) &
@@ -3730,10 +3965,104 @@ static bool csr_unifi_data_ready(SDState *sd)
     return !s->transfer_write && s->transfer_remaining;
 }
 
+static bool csr_unifi_memory_pages_rebuild_index(
+    CsrUniFiMemoryPage *pages, uint32_t page_count, uint32_t *page_capacity,
+    uint32_t **page_index)
+{
+    uint32_t i;
+
+    if (page_count > CSR_UNIFI_MAX_MEMORY_PAGES || (page_count && !pages)) {
+        return false;
+    }
+    if (!page_count) {
+        *page_capacity = 0;
+        return true;
+    }
+
+    *page_index = g_new0(uint32_t, CSR_UNIFI_MAX_MEMORY_PAGES);
+    *page_capacity = page_count;
+    for (i = 0; i < page_count; i++) {
+        uint16_t selector = pages[i].selector;
+
+        if ((*page_index)[selector]) {
+            g_clear_pointer(page_index, g_free);
+            *page_capacity = 0;
+            return false;
+        }
+        (*page_index)[selector] = i + 1;
+    }
+    return true;
+}
+
+static void csr_unifi_unrealize(DeviceState *dev)
+{
+    CsrUniFiState *s = CSR_UNIFI_SDIO(dev);
+
+    csr_unifi_free_memory_pages(&s->program_pages, &s->program_page_count,
+                                &s->program_page_capacity,
+                                &s->program_page_index);
+    csr_unifi_free_memory_pages(&s->dmem_pages, &s->dmem_page_count,
+                                &s->dmem_page_capacity, &s->dmem_page_index);
+}
+
+static const VMStateDescription vmstate_csr_unifi_memory_page = {
+    .name = "csr-unifi-memory-page",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16(selector, CsrUniFiMemoryPage),
+        VMSTATE_UINT8_ARRAY(data, CsrUniFiMemoryPage, CSR_UNIFI_PAGE_SIZE),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static bool csr_unifi_page_count_load(QEMUFile *f, void *pv, size_t size,
+                                      const VMStateField *field,
+                                      Error **errp)
+{
+    uint32_t *page_count = pv;
+
+    if (!vmstate_info_uint32.load(f, pv, size, field, errp)) {
+        return false;
+    }
+    if (*page_count > CSR_UNIFI_MAX_MEMORY_PAGES) {
+        error_setg(errp,
+                   "CSR UniFi migration page count exceeds selector range");
+        return false;
+    }
+    return true;
+}
+
+static bool csr_unifi_page_count_save(QEMUFile *f, void *pv, size_t size,
+                                      const VMStateField *field,
+                                      JSONWriter *vmdesc, Error **errp)
+{
+    const uint32_t *page_count = pv;
+
+    if (*page_count > CSR_UNIFI_MAX_MEMORY_PAGES) {
+        error_setg(errp, "CSR UniFi page count exceeds selector range");
+        return false;
+    }
+    return vmstate_info_uint32.save(f, pv, size, field, vmdesc, errp);
+}
+
+static const VMStateInfo vmstate_info_csr_unifi_page_count = {
+    .name = "csr-unifi-page-count",
+    .load = csr_unifi_page_count_load,
+    .save = csr_unifi_page_count_save,
+};
+
 static int csr_unifi_pre_load(void *opaque)
 {
     CsrUniFiState *s = opaque;
 
+    s->window2_page = 0;
+    s->window3_page = 0;
+    csr_unifi_free_memory_pages(&s->program_pages, &s->program_page_count,
+                                &s->program_page_capacity,
+                                &s->program_page_index);
+    csr_unifi_free_memory_pages(&s->dmem_pages, &s->dmem_page_count,
+                                &s->dmem_page_capacity, &s->dmem_page_index);
     s->irq_pending = 0;
     s->irq_asserted = false;
     return 0;
@@ -3743,13 +4072,25 @@ static int csr_unifi_post_load(void *opaque, int version_id)
 {
     CsrUniFiState *s = opaque;
 
+    if (!csr_unifi_memory_pages_rebuild_index(
+            s->program_pages, s->program_page_count,
+            &s->program_page_capacity, &s->program_page_index)) {
+        return -EINVAL;
+    }
+    if (!csr_unifi_memory_pages_rebuild_index(
+            s->dmem_pages, s->dmem_page_count, &s->dmem_page_capacity,
+            &s->dmem_page_index)) {
+        g_clear_pointer(&s->program_page_index, g_free);
+        s->program_page_capacity = 0;
+        return -EINVAL;
+    }
     csr_unifi_update_irq(s);
     return 0;
 }
 
 static const VMStateDescription csr_unifi_vmstate = {
     .name = TYPE_CSR_UNIFI_SDIO,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .pre_load = csr_unifi_pre_load,
     .post_load = csr_unifi_post_load,
@@ -3765,6 +4106,20 @@ static const VMStateDescription csr_unifi_vmstate = {
         VMSTATE_BOOL(function_enabled, CsrUniFiState),
         VMSTATE_BOOL(selected, CsrUniFiState),
         VMSTATE_UINT8_V(irq_pending, CsrUniFiState, 2),
+        VMSTATE_UINT16_V(window2_page, CsrUniFiState, 3),
+        VMSTATE_UINT16_V(window3_page, CsrUniFiState, 3),
+        VMSTATE_SINGLE(program_page_count, CsrUniFiState, 3,
+                       vmstate_info_csr_unifi_page_count, uint32_t),
+        VMSTATE_STRUCT_VARRAY_ALLOC(program_pages, CsrUniFiState,
+                                    program_page_count, 3,
+                                    vmstate_csr_unifi_memory_page,
+                                    CsrUniFiMemoryPage),
+        VMSTATE_SINGLE(dmem_page_count, CsrUniFiState, 3,
+                       vmstate_info_csr_unifi_page_count, uint32_t),
+        VMSTATE_STRUCT_VARRAY_ALLOC(dmem_pages, CsrUniFiState,
+                                    dmem_page_count, 3,
+                                    vmstate_csr_unifi_memory_page,
+                                    CsrUniFiMemoryPage),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -3776,6 +4131,7 @@ static void csr_unifi_class_init(ObjectClass *klass, const void *data)
 
     dc->desc = "CSR UniFi SDIO WLAN function";
     dc->realize = csr_unifi_realize;
+    dc->unrealize = csr_unifi_unrealize;
     dc->vmsd = &csr_unifi_vmstate;
     device_class_set_legacy_reset(dc, csr_unifi_reset);
     set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
