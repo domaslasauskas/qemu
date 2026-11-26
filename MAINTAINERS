@@ -1068,6 +1068,7 @@ F: docs/system/arm/came-xts7.rst
 F: hw/arm/sabrelite.c
 F: hw/arm/came-xts7.c
 F: hw/arm/fsl-imx6.c
+F: hw/display/imx6_ipu.c
 F: hw/timer/imx6_pwm.c
 F: hw/intc/imx6_gpc.c
 F: hw/misc/imx6_*.c
@@ -1075,6 +1076,7 @@ F: hw/ssi/imx_spi.c
 F: hw/usb/imx-usb-phy.c
 F: include/hw/usb/imx-usb-phy.h
 F: include/hw/arm/fsl-imx6.h
+F: include/hw/display/imx6_ipu.h
 F: include/hw/timer/imx6_pwm.h
 F: include/hw/intc/imx6_gpc.h
 F: include/hw/misc/imx6_*.h

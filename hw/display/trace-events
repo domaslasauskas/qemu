@@ -9,6 +9,11 @@ xenfb_mouse_event(void *opaque, int dx, int dy, int dz, int button_state, int ab
 xenfb_key_event(void *opaque, int scancode, int button_state) "%p scancode %d bs 0x%x"
 xenfb_input_connected(void *xendev, int abs_pointer_wanted) "%p abs %d"
 
+# imx6_ipu.c
+imx6_ipu_register_write(uint64_t offset, uint64_t value) "IPU_CONF write offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_ipu_unimplemented(uint64_t offset, bool is_write, uint64_t value) "unimplemented offset 0x%" PRIx64 " write %d value 0x%" PRIx64
+imx6_ipu_reset(void) "reset"
+
 # g364fb.c
 g364fb_read(uint64_t addr, uint32_t val) "read addr=0x%"PRIx64": 0x%x"
 g364fb_write(uint64_t addr, uint32_t new) "write addr=0x%"PRIx64": 0x%x"

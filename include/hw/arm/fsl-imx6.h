@@ -43,6 +43,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/intc/imx6_gpc.h"
 #include "hw/misc/imx6_mmdc.h"
+#include "hw/display/imx6_ipu.h"
 #include "system/memory.h"
 #include "target/arm/cpu.h"
 #include "net/can_emu.h"
@@ -77,6 +78,7 @@ struct FslIMX6State {
     IMX6SDMAState     *sdma;
     IMX6GPCState      *gpc;
     IMX6MMDCState     *mmdc;
+    IMX6IPUState      *ipu1;
     IMX7SNVSState      snvs;
     IMXSerialState     uart[FSL_IMX6_NUM_UARTS];
     IMXGPTState        gpt;

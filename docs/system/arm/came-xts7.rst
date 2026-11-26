@@ -107,6 +107,15 @@ consume samples on a period boundary, generate FIFO water-mark or
 compare/rollover events, drive a pin waveform, or render the display/backlight.
 The physical target reports brightness 2 of 7 through its backlight sysfs
 interface; QEMU does not reproduce that visible output.
+The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
+its captured sync/error interrupt inputs to GIC SPIs 6 and 5. The Common
+Module ``IPU_CONF`` register at ``0x02600000`` stores the Solo/DualLite
+reference-manual-defined writable fields and reads reserved bits as zero;
+other IPU offsets are logged as unimplemented. These register enables do not
+switch clocks or configure a display pipeline. IPU DMA, IDMAC, DMFC, DC/DI,
+framebuffer fetch, interrupt causes, LDB/panel timing and rendered output
+remain unsupported, so this does not emulate the target's active 1024x600
+display.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
@@ -212,6 +221,9 @@ load address is imposed.
 Known limitations
 -----------------
 
+* IPUv3H has only a stored ``IPU_CONF`` register subset. Other IPU registers,
+  clocks, DMA, IDMAC, DMFC, DC/DI, interrupt causes and display output are not
+  modeled. The register enable bits do not implement their hardware effects.
 * PWM1–4 have a partial control/status/FIFO model. Counter timing, FIFO sample
   consumption, FIFO water-mark transitions, compare/rollover events, pin
   waveform, pad mux and visible backlight/display output are not modeled.
@@ -266,7 +278,8 @@ active-low GPIO key transitions, GPIO LED output traces, SDIO identification,
 rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
 policy and migration, the SDIO pending-function/DAT1/CARD_INT/GIC path,
 migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
-and the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration.
+the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration, and
+IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior.
 Run it from the QEMU source root:
 
 ::
@@ -281,4 +294,6 @@ References
 * Machine wiring: ``hw/arm/came-xts7.c``.
 * Shared SoC: ``hw/arm/fsl-imx6.c`` and ``include/hw/arm/fsl-imx6.h``.
 * Board verification: ``tests/qtest/came-xts7-test.c``.
+* IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §38.5.1 (IPU_CONF); Linux IPUv3 Common Module driver.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.

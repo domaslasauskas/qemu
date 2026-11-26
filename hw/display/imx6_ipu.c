@@ -1,0 +1,200 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "hw/display/imx6_ipu.h"
+#include "hw/arm/fsl-imx6.h"
+#include "hw/core/register.h"
+#include "migration/vmstate.h"
+#include "qemu/log.h"
+#include "qemu/module.h"
+#include "trace.h"
+
+#define IPU_CM_BASE             0x00200000
+#define IPU_CONF                0x00000000
+#define IPU_CONF_RW_MASK        0xfe401fef
+#define IPU_UNIMP_WORDS         (FSL_IMX6_IPU_1_SIZE / 4 / 64)
+
+struct IMX6IPUState {
+    SysBusDevice parent_obj;
+
+    MemoryRegion container;
+    MemoryRegion unimplemented;
+    RegisterInfo conf_reg_info;
+    uint32_t conf;
+    uint64_t *unimp_reads;
+    uint64_t *unimp_writes;
+    qemu_irq sync_irq;
+    qemu_irq error_irq;
+};
+
+static const MemoryRegionOps imx6_ipu_register_ops = {
+    .read = register_read_memory,
+    .write = register_write_memory,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+        .unaligned = false,
+    },
+    .impl = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+        .unaligned = false,
+    },
+};
+
+static void imx6_ipu_conf_write_post(RegisterInfo *reg, uint64_t value)
+{
+    trace_imx6_ipu_register_write(reg->access->addr, value);
+}
+
+static const RegisterAccessInfo imx6_ipu_conf_access[] = {
+    {
+        .name = "IPU_CONF",
+        .addr = IPU_CONF,
+        .rsvd = ~((uint64_t)IPU_CONF_RW_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_conf_write_post,
+    },
+};
+
+static bool imx6_ipu_first_unimplemented(IMX6IPUState *s, hwaddr offset,
+                                         bool is_write)
+{
+    uint64_t *accesses = is_write ? s->unimp_writes : s->unimp_reads;
+    unsigned int word = offset / sizeof(uint32_t);
+    uint64_t mask = 1ULL << (word % 64);
+
+    if (accesses[word / 64] & mask) {
+        return false;
+    }
+    accesses[word / 64] |= mask;
+    return true;
+}
+
+static uint64_t imx6_ipu_unimplemented_read(void *opaque, hwaddr offset,
+                                           unsigned size)
+{
+    IMX6IPUState *s = IMX6_IPU(opaque);
+
+    if (imx6_ipu_first_unimplemented(s, offset, false)) {
+        qemu_log_mask(LOG_UNIMP,
+                      "%s: unimplemented read at offset 0x%" HWADDR_PRIx
+                      " size %u\n", TYPE_IMX6_IPU, offset, size);
+        trace_imx6_ipu_unimplemented(offset, false, 0);
+    }
+    return 0;
+}
+
+static void imx6_ipu_unimplemented_write(void *opaque, hwaddr offset,
+                                        uint64_t value, unsigned size)
+{
+    IMX6IPUState *s = IMX6_IPU(opaque);
+
+    if (imx6_ipu_first_unimplemented(s, offset, true)) {
+        qemu_log_mask(LOG_UNIMP,
+                      "%s: unimplemented write at offset 0x%" HWADDR_PRIx
+                      " size %u value 0x%" PRIx64 "\n",
+                      TYPE_IMX6_IPU, offset, size, value);
+        trace_imx6_ipu_unimplemented(offset, true, value);
+    }
+}
+
+static const MemoryRegionOps imx6_ipu_unimplemented_ops = {
+    .read = imx6_ipu_unimplemented_read,
+    .write = imx6_ipu_unimplemented_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+        .unaligned = false,
+    },
+    .impl = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+        .unaligned = false,
+    },
+};
+
+static void imx6_ipu_reset(DeviceState *dev)
+{
+    IMX6IPUState *s = IMX6_IPU(dev);
+
+    register_reset(&s->conf_reg_info);
+    memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
+    memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
+    trace_imx6_ipu_reset();
+}
+
+static void imx6_ipu_init(Object *obj)
+{
+    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+    IMX6IPUState *s = IMX6_IPU(obj);
+    RegisterInfoArray *reg_array;
+
+    s->unimp_reads = g_new0(uint64_t, IPU_UNIMP_WORDS);
+    s->unimp_writes = g_new0(uint64_t, IPU_UNIMP_WORDS);
+
+    memory_region_init(&s->container, obj, TYPE_IMX6_IPU,
+                       FSL_IMX6_IPU_1_SIZE);
+    memory_region_init_io(&s->unimplemented, obj,
+                          &imx6_ipu_unimplemented_ops, s,
+                          "imx6-ipu-unimplemented",
+                          FSL_IMX6_IPU_1_SIZE);
+    memory_region_add_subregion_overlap(&s->container, 0,
+                                        &s->unimplemented, 0);
+
+    reg_array = register_init_block32(DEVICE(obj), imx6_ipu_conf_access,
+                                      ARRAY_SIZE(imx6_ipu_conf_access),
+                                      &s->conf_reg_info, &s->conf,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container, IPU_CM_BASE,
+                                        &reg_array->mem, 1);
+    sysbus_init_mmio(sbd, &s->container);
+    sysbus_init_irq(sbd, &s->sync_irq);
+    sysbus_init_irq(sbd, &s->error_irq);
+}
+
+static void imx6_ipu_finalize(Object *obj)
+{
+    IMX6IPUState *s = IMX6_IPU(obj);
+
+    g_free(s->unimp_reads);
+    g_free(s->unimp_writes);
+}
+
+static const VMStateDescription vmstate_imx6_ipu = {
+    .name = TYPE_IMX6_IPU,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(conf, IMX6IPUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static void imx6_ipu_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    device_class_set_legacy_reset(dc, imx6_ipu_reset);
+    dc->vmsd = &vmstate_imx6_ipu;
+    dc->desc = "i.MX6 IPUv3H (partial)";
+}
+
+static const TypeInfo imx6_ipu_type_info = {
+    .name = TYPE_IMX6_IPU,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(IMX6IPUState),
+    .instance_init = imx6_ipu_init,
+    .instance_finalize = imx6_ipu_finalize,
+    .class_init = imx6_ipu_class_init,
+};
+
+static void imx6_ipu_register_types(void)
+{
+    type_register_static(&imx6_ipu_type_info);
+}
+
+type_init(imx6_ipu_register_types)

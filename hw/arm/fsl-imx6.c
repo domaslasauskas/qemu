@@ -139,6 +139,9 @@ static void fsl_imx6_init(Object *obj)
     object_initialize_child(obj, "ccm", &s->ccm, TYPE_IMX6_CCM);
 
     object_initialize_child(obj, "src", &s->src, TYPE_IMX6_SRC);
+    s->ipu1 = IMX6_IPU(qdev_new(TYPE_IMX6_IPU));
+    object_property_add_child(obj, "ipu1", OBJECT(s->ipu1));
+    object_unref(OBJECT(s->ipu1));
 
     s->ssi1 = IMX6_SSI(qdev_new(TYPE_IMX6_SSI));
     object_property_add_child(obj, "ssi1", OBJECT(s->ssi1));
@@ -336,6 +339,15 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(s->mmdc), 0, FSL_IMX6_MMDC0_ADDR);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->ipu1), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->ipu1), 0, FSL_IMX6_IPU_1_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->ipu1), 0,
+                       qdev_get_gpio_in(gic, FSL_IMX6_IPU1_SYNC_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->ipu1), 1,
+                       qdev_get_gpio_in(gic, FSL_IMX6_IPU1_ERROR_IRQ));
 
     /* Initialize all UARTs */
     for (i = 0; i < FSL_IMX6_NUM_UARTS; i++) {

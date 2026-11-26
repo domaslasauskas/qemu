@@ -79,7 +79,6 @@ static const struct {
     { "imx6-ocotp",        0x021bc000, 0x00004000 },
     { "imx6-tzasc",        0x021d0000, 0x00008000 },
     { "imx6-vdoa",         0x021e4000, 0x00004000 },
-    { "imx6-ipu",          0x02400000, 0x00400000 },
 };
 
 static void came_xts7_attach_card(CameXts7MachineState *s, int slot,

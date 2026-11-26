@@ -527,6 +527,7 @@ config FSL_IMX6
     select FSL_IMX6_CCM
     select FSL_IMX6_MMDC
     select FSL_IMX6_SRC
+    select IMX6_IPU
     select IMX6_SSI
     select IMX6_AUDMUX
     select IMX6_ASRC
