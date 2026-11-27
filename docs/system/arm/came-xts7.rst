@@ -106,14 +106,20 @@ setup words; unsupported offsets are zero-read/discard-write placeholders.
 Zero reset is deterministic QEMU policy because the available evidence does
 not establish these ports' silicon reset values. The registers do not route
 signals. The shared SoC also maps four PWMv2 channels at ``0x02080000`` through
-``0x0208c000`` and connects their GIC SPIs 83–86. The subset stores PWMCR,
-PWMIR and PWMPR, implements PWMSR FIFO status/W1C behavior and a four-sample
-PWMSAR FIFO. ``PWMCNR`` advances and wraps for the connected ``CLKSRC=IPG_HIGH``
-source using the programmed prescaler and period. The captured active backlight
-is connected to PWM3 at ``0x02088000`` with a 40,000 ns period. The model does
-not consume samples on a period boundary, generate FIFO water-mark or
-compare/rollover events, model low-power/debug counter behavior or other PWM
-clock sources, drive a pin waveform, or render the display/backlight.
+``0x0208c000`` and connects their GIC SPIs 83–86. The partial model stores the
+control and status registers, accepts a four-word sample FIFO, and exposes the
+active sample through PWMSAR while FIFOAV counts pending words. For the
+connected ``CLKSRC=IPG_HIGH`` input, the programmed prescaler and period drive
+the virtual counter, compare and rollover status, repeat-aware sample changes,
+FIFO-empty watermark status, and FE/ROV/CMP interrupt enables. Disabling PWM
+preserves pending FIFO samples until the next enable. Active sample, FIFO,
+repeat, counter and event-timer state survive migration. The captured active
+backlight is connected to PWM3 at ``0x02088000`` with a 40,000 ns period. The
+manual's register rule permits four FIFO entries, while its
+recommended pre-enable sequence warns that a fourth initial sample triggers
+FWE; the model retains the four-entry/full-write-error rule, and that conflict
+remains open. Other PWM clock sources and low-power/debug behavior, pin mux,
+output waveform, and rendered display/backlight remain unsupported.
 The physical target reports brightness 2 of 7 through its backlight sysfs
 interface; QEMU does not reproduce that visible output.
 The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
@@ -243,14 +249,16 @@ Known limitations
   other LDB input routes, serializer/link behavior and IPU pixel processing
   are not modeled. The stored route and input clock do not drive pixels or
   produce display output.
-* PWM1–4 have a partial control/status/FIFO model and receive the CCM-gated
+* PWM1–4 have a partial control/status/FIFO/event model and receive the CCM-gated
   ``ipg_clk_highfreq`` input. The captured target enables PWM3 at 66 MHz.
   ``PWMCNR`` advances and wraps for the captured IPG_HIGH source using the
-  programmed prescaler and period. FIFO sample consumption, FIFO water-mark
-  transitions, compare/rollover status and IRQ events, the other PWM clock
-  sources, low-power/debug counter behavior, pin waveform, pad mux and visible
-  backlight/display output are not modeled. Other active windows
-  without SoC models remain visible through ``unimplemented-device`` handlers.
+  programmed prescaler and period. FIFO samples advance at rollover with the
+  configured repeat count; compare, rollover and downward FIFO-watermark
+  crossings latch status and feed the independent FIE/RIE/CIE gates. The
+  fourth-preload guidance conflict remains unresolved. The other PWM clock
+  sources, low-power/debug behavior, pin waveform, pad mux and visible
+  backlight/display output are not modeled. Other active windows without SoC
+  models remain visible through ``unimplemented-device`` handlers.
 * The CSR UniFi model does not run firmware, implement HIP/shared buffers,
   generate firmware-specific interrupt causes, move WLAN packets, or provide
   Wi-Fi networking. Generic SDIO pending-function, DAT1, SDHCI ``CARD_INT``
