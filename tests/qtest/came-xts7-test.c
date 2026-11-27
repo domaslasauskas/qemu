@@ -88,6 +88,9 @@
 #define IOMUXC_GPR3_RESET 0x01e00000
 #define IOMUXC_GPR3_LVDS_MASK 0x000003c0
 #define IOMUXC_SD4_DAT1_MUX (IOMUXC_GPR_BASE + 0x344)
+#define IOMUXC_SD4_DAT1_PAD_CTL (IOMUXC_GPR_BASE + 0x72c)
+#define IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK 0x0001f8f9
+#define IOMUXC_SD4_DAT1_PAD_CTL_RESET 0x0001b0b0
 #define ANATOP_PLL1_CTRL 0x00
 #define ANATOP_PLL2_CTRL 0x30
 #define ANATOP_DIGPROG 0x260
@@ -4407,6 +4410,89 @@ static void test_came_xts7_sd4_dat1_pwm3_mux(void)
     g_free(uri);
 }
 
+static void test_came_xts7_sd4_dat1_pad_control(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    gchar *migration_path = NULL;
+    gchar *uri;
+    int migration_fd;
+    int trace_fd;
+    QTestState *qts;
+    QTestState *src;
+    QTestState *dst;
+    uint32_t source = 2U << 16;
+
+    trace_fd = g_file_open_tmp("came-xts7-padctl-XXXXXX", &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 -m 16M -d guest_errors "
+                      "-trace enable=imx6_gpr_register_write "
+                      "-trace enable=imx6_gpr_sd4_dat1_route "
+                      "-trace file=%s", trace_path);
+    qtest_irq_intercept_out_named(qts, "/machine/soc/iomuxc-gpr",
+                                  "sd4-dat1");
+
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_SD4_DAT1_PAD_CTL), ==,
+                    IOMUXC_SD4_DAT1_PAD_CTL_RESET);
+
+    /* RegisterInfo stores only documented writable fields. */
+    qtest_writel(qts, IOMUXC_SD4_DAT1_PAD_CTL, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_SD4_DAT1_PAD_CTL), ==,
+                    IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK);
+
+    /* The captured DT/live value changes SRE without changing PWM routing. */
+    qtest_writel(qts, IOMUXC_SD4_DAT1_MUX, 2);
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMCR, source | PWMCR_EN);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, 1));
+    qtest_writel(qts, IOMUXC_SD4_DAT1_PAD_CTL, 0x1b0b1);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_SD4_DAT1_PAD_CTL), ==, 0x1b0b1);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, 1));
+
+    /* Reserved writes read back as zero under the RegisterInfo policy. */
+    qtest_writel(qts, IOMUXC_SD4_DAT1_PAD_CTL,
+                 0x1b0b1 | (1U << 31) | (1U << 9) | (1U << 1));
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_SD4_DAT1_PAD_CTL), ==, 0x1b0b1);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_SD4_DAT1_PAD_CTL), ==,
+                    IOMUXC_SD4_DAT1_PAD_CTL_RESET);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_SD4_DAT1_MUX), ==, 5);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_false(qtest_get_irq(qts, 1));
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "change of value in reserved bitfields"));
+    g_assert_nonnull(strstr(trace, "imx6_gpr_sd4_dat1_route"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+
+    migration_fd = g_file_open_tmp("came-xts7-padctl-migration-XXXXXX",
+                                   &migration_path, NULL);
+    g_assert_cmpint(migration_fd, >=, 0);
+    close(migration_fd);
+    unlink(migration_path);
+    uri = g_strdup_printf("file:%s", migration_path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IOMUXC_SD4_DAT1_PAD_CTL, 0x1b0b1);
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IOMUXC_SD4_DAT1_PAD_CTL), ==, 0x1b0b1);
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(migration_path);
+    g_free(migration_path);
+    g_free(uri);
+}
+
 static void test_came_xts7_pwm_event_migration(void)
 {
     gchar *path = NULL;
@@ -4938,7 +5024,7 @@ static void test_came_xts7_iomuxc_gpr(void)
     g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
                     IOMUXC_GPR3_RESET | (2U << 8));
 
-    /* Other GPR and IOMUXC pad-control offsets remain visible placeholders. */
+    /* Other GPR and IOMUXC pad offsets remain visible placeholders. */
     qtest_readl(qts, IOMUXC_GPR_BASE);
     qtest_readl(qts, IOMUXC_GPR_BASE);
     qtest_writel(qts, IOMUXC_GPR_BASE + 0x14, 0x12345678);
@@ -5042,6 +5128,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/pwm-output", test_came_xts7_pwm_output);
     qtest_add_func("came-xts7/sd4-dat1-pwm3-mux",
                    test_came_xts7_sd4_dat1_pwm3_mux);
+    qtest_add_func("came-xts7/sd4-dat1-pad-control",
+                   test_came_xts7_sd4_dat1_pad_control);
     qtest_add_func("came-xts7/pwm-event-migration",
                    test_came_xts7_pwm_event_migration);
     qtest_add_func("came-xts7/pwm-clock", test_came_xts7_pwm_clock);

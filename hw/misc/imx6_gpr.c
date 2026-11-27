@@ -18,6 +18,10 @@
     (IMX6_IOMUXC_SD4_DAT1_MUX_MODE_MASK | IMX6_IOMUXC_SD4_DAT1_SION)
 #define IMX6_IOMUXC_SD4_DAT1_RESET 0x5
 #define IMX6_IOMUXC_SD4_DAT1_PWM3 0x2
+#define IMX6_IOMUXC_SD4_DAT1_PAD_CTL 0x72c
+#define IMX6_IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK 0x0001f8f9
+#define IMX6_IOMUXC_SD4_DAT1_PAD_CTL_RESET 0x0001b0b0
+#define IMX6_IOMUXC_SD4_DAT1_PAD_CTL_RSVD_MASK 0xfffe0706
 #define IMX6_GPR2_RW_MASK      0x003707ff
 #define IMX6_GPR3_LVDS_MASK    0x000003c0
 #define IMX6_GPR3_RO_MASK      0x7ffe7c3c
@@ -32,9 +36,11 @@ struct IMX6GPRState {
     RegisterInfo gpr2_reg_info;
     RegisterInfo gpr3_reg_info;
     RegisterInfo sd4_dat1_mux_reg_info;
+    RegisterInfo sd4_dat1_pad_ctl_reg_info;
     uint32_t gpr2;
     uint32_t gpr3;
     uint32_t sd4_dat1_mux;
+    uint32_t sd4_dat1_pad_ctl;
     bool pwm3_level;
     bool sd4_dat1_enabled;
     bool sd4_dat1_level;
@@ -128,6 +134,13 @@ static const RegisterAccessInfo imx6_gpr_access[] = {
         .reset = IMX6_IOMUXC_SD4_DAT1_RESET,
         .post_write = imx6_gpr_sd4_dat1_mux_post_write,
     },
+    {
+        .name = "SW_PAD_CTL_PAD_SD4_DATA1",
+        .addr = IMX6_IOMUXC_SD4_DAT1_PAD_CTL,
+        .rsvd = IMX6_IOMUXC_SD4_DAT1_PAD_CTL_RSVD_MASK,
+        .reset = IMX6_IOMUXC_SD4_DAT1_PAD_CTL_RESET,
+        .post_write = imx6_gpr_write_post,
+    },
 };
 
 static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
@@ -139,6 +152,8 @@ static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
         return &s->gpr3_reg_info;
     case IMX6_IOMUXC_SD4_DAT1_MUX:
         return &s->sd4_dat1_mux_reg_info;
+    case IMX6_IOMUXC_SD4_DAT1_PAD_CTL:
+        return &s->sd4_dat1_pad_ctl_reg_info;
     default:
         return NULL;
     }
@@ -222,6 +237,7 @@ static void imx6_gpr_reset(DeviceState *dev)
     register_reset(&s->gpr2_reg_info);
     register_reset(&s->gpr3_reg_info);
     register_reset(&s->sd4_dat1_mux_reg_info);
+    register_reset(&s->sd4_dat1_pad_ctl_reg_info);
     s->pwm3_level = false;
     s->sd4_dat1_enabled = false;
     s->sd4_dat1_level = false;
@@ -255,6 +271,12 @@ static void imx6_gpr_init(Object *obj)
         .access = &imx6_gpr_access[2],
         .opaque = s,
     };
+    s->sd4_dat1_pad_ctl_reg_info = (RegisterInfo) {
+        .data = &s->sd4_dat1_pad_ctl,
+        .data_size = sizeof(s->sd4_dat1_pad_ctl),
+        .access = &imx6_gpr_access[3],
+        .opaque = s,
+    };
 
     qdev_init_gpio_in_named(DEVICE(obj), imx6_gpr_pwm3_input, "pwm3", 1);
     qdev_init_gpio_out_named(DEVICE(obj), s->sd4_dat1_out, "sd4-dat1", 2);
@@ -273,6 +295,9 @@ static int imx6_gpr_post_load(void *opaque, int version_id)
         s->sd4_dat1_mux = IMX6_IOMUXC_SD4_DAT1_RESET;
         s->pwm3_level = false;
     }
+    if (version_id < 3) {
+        s->sd4_dat1_pad_ctl = IMX6_IOMUXC_SD4_DAT1_PAD_CTL_RESET;
+    }
     s->sd4_dat1_enabled = false;
     s->sd4_dat1_level = false;
     imx6_gpr_update_sd4_dat1(s);
@@ -281,7 +306,7 @@ static int imx6_gpr_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_gpr = {
     .name = TYPE_IMX6_GPR,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .post_load = imx6_gpr_post_load,
     .fields = (const VMStateField[]) {
@@ -289,6 +314,7 @@ static const VMStateDescription vmstate_imx6_gpr = {
         VMSTATE_UINT32(gpr3, IMX6GPRState),
         VMSTATE_UINT32_V(sd4_dat1_mux, IMX6GPRState, 2),
         VMSTATE_BOOL_V(pwm3_level, IMX6GPRState, 2),
+        VMSTATE_UINT32_V(sd4_dat1_pad_ctl, IMX6GPRState, 3),
         VMSTATE_END_OF_LIST()
     },
 };

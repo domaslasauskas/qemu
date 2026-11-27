@@ -88,10 +88,12 @@ It stores the documented GPR2 LDB control fields and GPR3 LVDS source selectors,
 and the SD4_DAT1 mux selector at ``0x344``. The live target reads GPR2 as
 ``0x00000221``, GPR3 as ``0x01e00000``, and selects SD4_DAT1 ALT2 for PWM3.
 The shared PWM3 output is routed to a logical SD4_DAT1 enabled/value pair only
-while ALT2 is selected. The target's pad-control value is ``0x1b0b1``, but pad
-electrical behavior, SD4_DATA1 and GPIO2_IO09 endpoints, LDB clocks,
-serializer/link operation, pixel transfer and visible backlight/display output
-remain unsupported.
+while ALT2 is selected. The same child models the SD4_DAT1 pad-control register
+at ``0x72c`` with reset ``0x1b0b0``; the captured and live value is
+``0x1b0b1``. This stores documented field state but does not model analog pad
+effects. SD4_DATA1 and GPIO2_IO09 endpoints, LDB clocks, serializer/link
+operation, pixel transfer and visible backlight/display output remain
+unsupported.
 
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
@@ -252,10 +254,11 @@ Known limitations
   DC/DI, interrupt causes and display output are not modeled. The register
   enable bits do not implement their hardware effects.
 * IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
-  plus SD4_DAT1 mux selector ``0x344``. The CCM models the selected PLL2 PFD to
-  LDB DI0 to IPU1 DI0 clock route and its selected divider and gates. PWM3 is
-  logically routed to SD4_DAT1 for ALT2; SD4_DATA1 and GPIO2_IO09 endpoints,
-  pad control/electrical effects, other muxes, other LDB input routes,
+  plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
+  the selected PLL2 PFD to LDB DI0 to IPU1 DI0 clock route and its selected
+  divider and gates. PWM3 is logically routed to SD4_DAT1 for ALT2;
+  SD4_DATA1 and GPIO2_IO09 endpoints, analog pad effects, other muxes, other
+  pad-control registers, other LDB input routes,
   serializer/link behavior and IPU pixel processing are not modeled. The
   stored route and input clock do not drive pixels or produce display output.
 * PWM1–4 have a partial control/status/FIFO/event model and receive the CCM-gated
@@ -329,7 +332,9 @@ IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
 IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
 migration behavior; the SD4_DAT1 mux reset, ALT2 PWM3 route, ALT1/ALT5
-disconnection and reset behavior.
+disconnection and reset behavior; and the SD4_DAT1 pad-control register reset,
+field/reserved masks, write/readback, logical-route independence, reset and
+migration.
 Run it from the QEMU source root:
 
 ::
@@ -356,4 +361,6 @@ References
 * SD4_DAT1 mux: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3, §37.4.205;
   NXP Linux 3.14.28 ``arch/arm/boot/dts/imx6dl-pinfunc.h`` and
   ``drivers/pinctrl/pinctrl-imx.c``.
+* SD4_DAT1 pad control: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §37.4.455; captured Linux pin function and DTS; read-only live target probe.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
