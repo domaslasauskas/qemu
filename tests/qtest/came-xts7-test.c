@@ -248,6 +248,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define PWMIR_RIE (1U << 1)
 #define PWMIR_CIE (1U << 2)
 #define PWMCR_REPEAT_SHIFT 1
+#define PWMCR_POUTC_SHIFT 18
 #define PWMCR_FWM_SHIFT 26
 #define PWM3_GIC_SPI 85
 #define IMX6_GIC_QOM_PATH "/machine/soc/a9mpcore/gic"
@@ -4130,6 +4131,177 @@ static void test_came_xts7_pwm_events(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_pwm_output(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int trace_fd;
+    int migration_fd;
+    QTestState *qts;
+    QTestState *src;
+    QTestState *dst;
+    uint32_t source = 2U << 16;
+    uint32_t ccgr4;
+    gchar *migration_path = NULL;
+    gchar *uri;
+
+    trace_fd = g_file_open_tmp("came-xts7-pwm-output-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=imx6_pwm_output -trace file=%s",
+                      trace_path);
+    qtest_irq_intercept_out_named(qts, "/machine/soc/pwm3", "pwm-out");
+    came_xts7_set_pwm_clock_profile(qts);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* POUTC=00: enable high, compare low, rollover high. */
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMCR, source | PWMCR_EN);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 16);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 16);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMCNR), ==, 2);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 32);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMCNR), ==, 0);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* POUTC=01: compare sets high and rollover clears low. */
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | (1U << PWMCR_POUTC_SHIFT) | PWMCR_EN);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 64);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMCNR), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 32);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMCNR), ==, 2);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* The RM's disconnected modes cause no binary-line transitions. */
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | (2U << PWMCR_POUTC_SHIFT) | PWMCR_EN);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 96);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | PWMCR_EN);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | (2U << PWMCR_POUTC_SHIFT) | PWMCR_EN);
+    qtest_clock_step(qts, 96);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | (3U << PWMCR_POUTC_SHIFT) | PWMCR_EN);
+    qtest_clock_step(qts, 96);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* Zero samples settle to their documented static level. */
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0);
+    qtest_writel(qts, PWM3_BASE + PWMCR, source | PWMCR_EN);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 0);
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | (1U << PWMCR_POUTC_SHIFT) | PWMCR_EN);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* A sample beyond PR+2 never compares; rollover alone sets/clears. */
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 5);
+    qtest_writel(qts, PWM3_BASE + PWMCR, source | PWMCR_EN);
+    qtest_clock_step(qts, 64);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR) & PWMSR_CMP,
+                    ==, 0);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 5);
+    qtest_writel(qts, PWM3_BASE + PWMCR,
+                 source | (1U << PWMCR_POUTC_SHIFT) | PWMCR_EN);
+    qtest_clock_step(qts, 64);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMSR) & PWMSR_CMP,
+                    ==, 0);
+
+    /* Clock gating pauses the output until the next PWM counter edge. */
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    came_xts7_set_pwm_clock_profile(qts);
+    qtest_writel(qts, PWM3_BASE + PWMPR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(qts, PWM3_BASE + PWMCR, source | PWMCR_EN);
+    qtest_clock_step(qts, 16);
+    ccgr4 = qtest_readl(qts, CCM_CCGR4);
+    qtest_writel(qts, CCM_CCGR4, ccgr4 & ~(3U << 20));
+    qtest_clock_step(qts, 128);
+    g_assert_cmphex(qtest_readl(qts, PWM3_BASE + PWMCNR), ==, 1);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, CCM_CCGR4, ccgr4);
+    qtest_clock_step(qts, 16);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 32);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "output enable level 1"));
+    g_assert_nonnull(strstr(trace, "output compare level 0"));
+    g_assert_nonnull(strstr(trace, "output rollover level 1"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+
+    /* Migration restores the current output level and pending edge timing. */
+    migration_fd = g_file_open_tmp("came-xts7-pwm-output-migration-XXXXXX",
+                                   &migration_path, NULL);
+    g_assert_cmpint(migration_fd, >=, 0);
+    close(migration_fd);
+    unlink(migration_path);
+    uri = g_strdup_printf("file:%s", migration_path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_out_named(src, "/machine/soc/pwm3", "pwm-out");
+    qtest_irq_intercept_out_named(dst, "/machine/soc/pwm3", "pwm-out");
+    came_xts7_set_pwm_clock_profile(src);
+    qtest_writel(src, PWM3_BASE + PWMPR, 2);
+    qtest_writel(src, PWM3_BASE + PWMSAR, 2);
+    qtest_writel(src, PWM3_BASE + PWMCR, source | PWMCR_EN);
+    qtest_clock_step(src, 16);
+    g_assert_true(qtest_get_irq(src, 0));
+    pcf8563_migrate(src, dst, uri);
+    g_assert_true(qtest_get_irq(dst, 0));
+    qtest_clock_step(dst, 16);
+    g_assert_false(qtest_get_irq(dst, 0));
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(migration_path);
+    g_free(migration_path);
+    g_free(uri);
+}
+
 static void test_came_xts7_pwm_event_migration(void)
 {
     gchar *path = NULL;
@@ -4762,6 +4934,7 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);
     qtest_add_func("came-xts7/pwm", test_came_xts7_pwm);
     qtest_add_func("came-xts7/pwm-events", test_came_xts7_pwm_events);
+    qtest_add_func("came-xts7/pwm-output", test_came_xts7_pwm_output);
     qtest_add_func("came-xts7/pwm-event-migration",
                    test_came_xts7_pwm_event_migration);
     qtest_add_func("came-xts7/pwm-clock", test_came_xts7_pwm_clock);

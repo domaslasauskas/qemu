@@ -135,6 +135,7 @@ imx6_pwm_write(const char *id, uint64_t offset, uint64_t value) "%s write offset
 imx6_pwm_fifo(const char *id, const char *action, uint32_t sample, unsigned count) "%s FIFO %s sample 0x%04" PRIx32 " count %u"
 imx6_pwm_irq(const char *id, bool level, uint32_t sr, uint32_t ir) "%s IRQ level %d SR 0x%08" PRIx32 " IR 0x%08" PRIx32
 imx6_pwm_event(const char *id, const char *action, uint32_t counter, uint32_t sample, unsigned fifo_count, uint32_t sr) "%s event %s CNR 0x%04" PRIx32 " SAR 0x%04" PRIx32 " FIFOAV %u SR 0x%08" PRIx32
+imx6_pwm_output(const char *id, const char *reason, bool level, unsigned poutc, uint32_t counter, uint16_t sample) "%s output %s level %d POUTC %u CNR 0x%04" PRIx32 " SAR 0x%04" PRIx16
 imx6_pwm_unimplemented(const char *id, uint64_t offset, bool is_write) "%s unimplemented offset 0x%" PRIx64 " write %d"
 imx6_pwm_invalid_access(const char *id, uint64_t offset, uint64_t value) "%s invalid write offset 0x%" PRIx64 " value 0x%" PRIx64
 imx6_pwm_reset(const char *id) "%s reset"

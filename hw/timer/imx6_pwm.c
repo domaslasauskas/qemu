@@ -43,6 +43,8 @@
 #define PWMCR_CLKSRC_SHIFT    16
 #define PWMCR_CLKSRC_MASK     (3U << PWMCR_CLKSRC_SHIFT)
 #define PWMCR_CLKSRC_IPG_HIGH (2U << PWMCR_CLKSRC_SHIFT)
+#define PWMCR_POUTC_SHIFT     18
+#define PWMCR_POUTC_MASK      (3U << PWMCR_POUTC_SHIFT)
 #define PWMSR_FWE       (1U << 6)
 #define PWMSR_CMP       (1U << 5)
 #define PWMSR_ROV       (1U << 4)
@@ -51,14 +53,45 @@
 
 static void imx6_pwm_advance_events(IMX6PWMState *s, int64_t now);
 static void imx6_pwm_schedule_event(IMX6PWMState *s);
+static void imx6_pwm_check_compare(IMX6PWMState *s);
+static void imx6_pwm_update_irq(IMX6PWMState *s);
+
+static bool imx6_pwm_output_connected(IMX6PWMState *s)
+{
+    return (s->cr & PWMCR_POUTC_MASK) < (2U << PWMCR_POUTC_SHIFT);
+}
+
+static void imx6_pwm_set_output(IMX6PWMState *s, bool level,
+                                const char *reason)
+{
+    unsigned poutc = (s->cr & PWMCR_POUTC_MASK) >> PWMCR_POUTC_SHIFT;
+    uint16_t sample = s->active_valid ? s->active_sample : 0;
+
+    if (s->output_level == level) {
+        return;
+    }
+    s->output_level = level;
+    qemu_set_irq(s->pwm_out, level);
+    trace_imx6_pwm_output(DEVICE(s)->canonical_path, reason, level,
+                          poutc, s->counter_base, sample);
+}
+
+static void imx6_pwm_output_event(IMX6PWMState *s, bool compare,
+                                  const char *reason)
+{
+    unsigned poutc = (s->cr & PWMCR_POUTC_MASK) >> PWMCR_POUTC_SHIFT;
+
+    if (poutc > 1) {
+        return;
+    }
+    imx6_pwm_set_output(s, compare ? poutc == 1 : poutc == 0, reason);
+}
 
 static uint32_t imx6_pwm_counter_period(uint32_t pr)
 {
     pr &= 0xffff;
     return pr >= 0xfffe ? 0x10000 : pr + 2;
 }
-
-static void imx6_pwm_update_irq(IMX6PWMState *s);
 
 static unsigned imx6_pwm_fifo_threshold(IMX6PWMState *s)
 {
@@ -106,12 +139,18 @@ static void imx6_pwm_activate_next(IMX6PWMState *s)
 static void imx6_pwm_check_compare(IMX6PWMState *s)
 {
     uint32_t period = imx6_pwm_counter_period(s->pr);
+    uint16_t sample = s->active_valid ? s->active_sample : 0;
 
-    if ((s->cr & 1) && s->active_valid && !(s->sr & PWMSR_CMP) &&
-        s->active_sample < period && s->counter_base == s->active_sample) {
+    if (!(s->cr & 1) || sample >= period || s->counter_base != sample) {
+        return;
+    }
+
+    /* The reset sample is zero even when no FIFO word has been loaded. */
+    imx6_pwm_output_event(s, true, "compare");
+    if (s->active_valid && !(s->sr & PWMSR_CMP)) {
         s->sr |= PWMSR_CMP;
         trace_imx6_pwm_event(DEVICE(s)->canonical_path, "compare",
-                             s->counter_base, s->active_sample,
+                             s->counter_base, sample,
                              s->fifo_count, s->sr);
         imx6_pwm_update_irq(s);
     }
@@ -119,11 +158,15 @@ static void imx6_pwm_check_compare(IMX6PWMState *s)
 
 static void imx6_pwm_rollover(IMX6PWMState *s)
 {
+    bool first_rollover = !(s->sr & PWMSR_ROV);
+
     s->counter_base = 0;
-    s->sr |= PWMSR_ROV;
-    trace_imx6_pwm_event(DEVICE(s)->canonical_path, "rollover",
-                         s->counter_base, s->active_sample,
-                         s->fifo_count, s->sr);
+    if (first_rollover) {
+        s->sr |= PWMSR_ROV;
+        trace_imx6_pwm_event(DEVICE(s)->canonical_path, "rollover",
+                             s->counter_base, s->active_sample,
+                             s->fifo_count, s->sr);
+    }
 
     if (s->active_valid) {
         if (s->repeat_left) {
@@ -134,8 +177,16 @@ static void imx6_pwm_rollover(IMX6PWMState *s)
     } else {
         imx6_pwm_activate_next(s);
     }
+    if (!s->active_valid || !s->active_sample) {
+        /* At sample zero, the compare action wins at the same counter edge. */
+        imx6_pwm_output_event(s, true, "compare");
+    } else {
+        imx6_pwm_output_event(s, false, "rollover");
+    }
     imx6_pwm_check_compare(s);
-    imx6_pwm_update_irq(s);
+    if (first_rollover) {
+        imx6_pwm_update_irq(s);
+    }
 }
 
 static bool imx6_pwm_clock_running(IMX6PWMState *s)
@@ -171,6 +222,7 @@ static void imx6_pwm_advance_events(IMX6PWMState *s, int64_t now)
     uint32_t divider = ((s->cr & PWMCR_PRESCALER_MASK) >>
                         PWMCR_PRESCALER_SHIFT) + 1;
     uint32_t period = imx6_pwm_counter_period(s->pr);
+    bool output_connected = imx6_pwm_output_connected(s);
 
     if (now > s->counter_last_ns &&
         (s->cr & PWMCR_CLKSRC_MASK) == PWMCR_CLKSRC_IPG_HIGH) {
@@ -185,7 +237,7 @@ static void imx6_pwm_advance_events(IMX6PWMState *s, int64_t now)
     s->counter_last_ns = now;
 
     while (counter_ticks) {
-        bool need_rollover = !(s->sr & PWMSR_ROV) ||
+        bool need_rollover = output_connected || !(s->sr & PWMSR_ROV) ||
             (s->active_valid && (s->repeat_left || s->fifo_count)) ||
             (!s->active_valid && s->fifo_count);
         uint64_t to_rollover = need_rollover ?
@@ -193,13 +245,17 @@ static void imx6_pwm_advance_events(IMX6PWMState *s, int64_t now)
         uint64_t to_compare = UINT64_MAX;
         uint64_t next;
 
-        if (s->active_valid && !(s->sr & PWMSR_CMP) &&
+        if (s->active_valid && (output_connected ||
+                                !(s->sr & PWMSR_CMP)) &&
             s->active_sample < period) {
             if (s->active_sample > s->counter_base) {
                 to_compare = s->active_sample - s->counter_base;
             } else {
                 to_compare = period - s->counter_base + s->active_sample;
             }
+        } else if (output_connected && !s->active_valid) {
+            /* The reset sample is zero, so its compare coincides with wrap. */
+            to_compare = period - s->counter_base;
         }
         next = MIN(to_rollover, to_compare);
 
@@ -220,18 +276,15 @@ static void imx6_pwm_advance_events(IMX6PWMState *s, int64_t now)
         if (next == to_rollover) {
             imx6_pwm_rollover(s);
         } else {
-            s->sr |= PWMSR_CMP;
-            trace_imx6_pwm_event(DEVICE(s)->canonical_path, "compare",
-                                 s->counter_base, s->active_sample,
-                                 s->fifo_count, s->sr);
-            imx6_pwm_update_irq(s);
+            imx6_pwm_check_compare(s);
         }
 
         /*
          * Once the latched status is set and there are no samples/repeats
          * left, later periods have no guest-visible event to process.
          */
-        if ((s->sr & PWMSR_ROV) && (s->sr & PWMSR_CMP) &&
+        if (!output_connected &&
+            (s->sr & PWMSR_ROV) && (s->sr & PWMSR_CMP) &&
             (!s->active_valid || (!s->repeat_left && !s->fifo_count))) {
             s->counter_base = (s->counter_base + counter_ticks) % period;
             counter_ticks = 0;
@@ -250,6 +303,7 @@ static void imx6_pwm_schedule_event(IMX6PWMState *s)
     uint64_t input_ticks;
     uint64_t delay_ns;
     int64_t now;
+    bool output_connected = imx6_pwm_output_connected(s);
 
     if (!s->event_timer || !imx6_pwm_clock_running(s)) {
         if (s->event_timer) {
@@ -262,12 +316,12 @@ static void imx6_pwm_schedule_event(IMX6PWMState *s)
     divider = ((s->cr & PWMCR_PRESCALER_MASK) >>
                PWMCR_PRESCALER_SHIFT) + 1;
     to_rollover = period - s->counter_base;
-    if (!(s->sr & PWMSR_ROV) ||
+    if (output_connected || !(s->sr & PWMSR_ROV) ||
         (s->active_valid && (s->repeat_left || s->fifo_count)) ||
         (!s->active_valid && s->fifo_count)) {
         to_counter_tick = to_rollover;
     }
-    if (s->active_valid && !(s->sr & PWMSR_CMP) &&
+    if (s->active_valid && (output_connected || !(s->sr & PWMSR_CMP)) &&
         s->active_sample < period) {
         if (s->active_sample > s->counter_base) {
             to_compare = s->active_sample - s->counter_base;
@@ -275,6 +329,9 @@ static void imx6_pwm_schedule_event(IMX6PWMState *s)
             to_compare = period - s->counter_base + s->active_sample;
         }
         to_counter_tick = MIN(to_counter_tick, to_compare);
+    } else if (output_connected && !s->active_valid) {
+        /* The reset sample is zero, so its compare coincides with wrap. */
+        to_counter_tick = MIN(to_counter_tick, to_rollover);
     }
 
     if (to_counter_tick == UINT64_MAX) {
@@ -384,6 +441,7 @@ static void imx6_pwm_reset_state(IMX6PWMState *s, uint32_t preserve_cr)
     s->counter_old_cr = 0;
     s->counter_last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->clock_source_unimp_reported = false;
+    imx6_pwm_set_output(s, false, "reset");
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
     imx6_pwm_update_irq(s);
@@ -404,6 +462,9 @@ static void imx6_pwm_cr_post_write(RegisterInfo *reg, uint64_t value)
         s->counter_base = 0;
         s->counter_phase = 0;
         s->counter_last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        if (imx6_pwm_output_connected(s)) {
+            imx6_pwm_set_output(s, true, "enable");
+        }
         imx6_pwm_activate_next(s);
         imx6_pwm_check_compare(s);
     } else if ((old_cr & 1) && !(value & 1)) {
@@ -628,6 +689,7 @@ static void imx6_pwm_init(Object *obj)
                           IMX6_PWM_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->pwm_out, "pwm-out", 1);
     s->event_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                   imx6_pwm_event_timer, s);
     s->ipg_clk_highfreq = qdev_init_clock_in(DEVICE(obj),
@@ -675,8 +737,12 @@ static int imx6_pwm_post_load(void *opaque, int version_id)
             imx6_pwm_activate_next(s);
         }
     }
+    if (version_id < 5) {
+        s->output_level = false;
+    }
     s->counter_last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     timer_del(s->event_timer);
+    qemu_set_irq(s->pwm_out, s->output_level);
     imx6_pwm_update_irq(s);
     imx6_pwm_schedule_event(s);
     return 0;
@@ -684,7 +750,7 @@ static int imx6_pwm_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_pwm = {
     .name = TYPE_IMX6_PWM,
-    .version_id = 4,
+    .version_id = 5,
     .minimum_version_id = 1,
     .pre_save = imx6_pwm_pre_save,
     .post_load = imx6_pwm_post_load,
@@ -704,6 +770,7 @@ static const VMStateDescription vmstate_imx6_pwm = {
         VMSTATE_BOOL_V(active_valid, IMX6PWMState, 4),
         VMSTATE_UINT64_V(clock_phase, IMX6PWMState, 4),
         VMSTATE_TIMER_PTR_V(event_timer, IMX6PWMState, 4),
+        VMSTATE_BOOL_V(output_level, IMX6PWMState, 5),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -715,7 +782,7 @@ static void imx6_pwm_class_init(ObjectClass *klass, const void *data)
     device_class_set_legacy_reset(dc, imx6_pwm_reset);
     dc->vmsd = &vmstate_imx6_pwm;
     dc->unrealize = imx6_pwm_unrealize;
-    dc->desc = "i.MX6 PWMv2 register, FIFO and counter subset";
+    dc->desc = "i.MX6 PWMv2 register, FIFO, counter and output subset";
 }
 
 static const TypeInfo imx6_pwm_info = {

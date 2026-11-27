@@ -24,6 +24,7 @@ struct IMX6PWMState {
 
     MemoryRegion iomem;
     qemu_irq irq;
+    qemu_irq pwm_out;
     Clock *ipg_clk_highfreq;
     uint32_t cr;
     uint32_t sr;
@@ -38,6 +39,7 @@ struct IMX6PWMState {
     uint16_t active_sample;
     uint8_t repeat_left;
     bool active_valid;
+    bool output_level;
     bool clock_source_unimp_reported;
     RegisterInfo regs[5];
     uint16_t fifo[4];

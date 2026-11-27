@@ -113,13 +113,17 @@ connected ``CLKSRC=IPG_HIGH`` input, the programmed prescaler and period drive
 the virtual counter, compare and rollover status, repeat-aware sample changes,
 FIFO-empty watermark status, and FE/ROV/CMP interrupt enables. Disabling PWM
 preserves pending FIFO samples until the next enable. Active sample, FIFO,
-repeat, counter and event-timer state survive migration. The captured active
-backlight is connected to PWM3 at ``0x02088000`` with a 40,000 ns period. The
+repeat, counter, event-timer and internal output-level state survive migration.
+The connected ``pwm-out`` signal follows the captured PWMCR.POUTC compare and
+rollover rules for modes 00 and 01. The captured active backlight is connected
+to PWM3 at ``0x02088000`` with a 40,000 ns period. The
 manual's register rule permits four FIFO entries, while its
 recommended pre-enable sequence warns that a fourth initial sample triggers
 FWE; the model retains the four-entry/full-write-error rule, and that conflict
-remains open. Other PWM clock sources and low-power/debug behavior, pin mux,
-output waveform, and rendered display/backlight remain unsupported.
+remains open. Other PWM clock sources and low-power/debug behavior, IOMUXC pad
+routing, pad electrical behavior, and rendered display/backlight remain
+unsupported. The internal ``pwm-out`` line is not connected to the board's
+SD4_DAT1 pad, so this does not claim visible backlight output.
 The physical target reports brightness 2 of 7 through its backlight sysfs
 interface; QEMU does not reproduce that visible output.
 The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
@@ -256,9 +260,11 @@ Known limitations
   configured repeat count; compare, rollover and downward FIFO-watermark
   crossings latch status and feed the independent FIE/RIE/CIE gates. The
   fourth-preload guidance conflict remains unresolved. The other PWM clock
-  sources, low-power/debug behavior, pin waveform, pad mux and visible
-  backlight/display output are not modeled. Other active windows without SoC
-  models remain visible through ``unimplemented-device`` handlers.
+  sources, low-power/debug behavior, IOMUXC/pad routing, pad electrical
+  behavior and visible backlight/display output are not modeled. The internal
+  ``pwm-out`` signal is not connected to the SD4_DAT1 board pad. Other active
+  windows without SoC models remain visible through ``unimplemented-device``
+  handlers.
 * The CSR UniFi model does not run firmware, implement HIP/shared buffers,
   generate firmware-specific interrupt causes, move WLAN packets, or provide
   Wi-Fi networking. Generic SDIO pending-function, DAT1, SDHCI ``CARD_INT``
@@ -312,7 +318,7 @@ the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
 the CCM-gated PWM high-frequency inputs, target PWM3 66 MHz rate, CCGR4 gates,
 selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
 changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
-reset, gated-clock pause/resume and migration,
+reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
 IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
