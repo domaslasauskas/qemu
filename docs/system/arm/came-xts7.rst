@@ -26,9 +26,11 @@ connections are:
   reports the target's observed vendor/product ID ``032a:0007``. CCCR
   ``IENx``/``INTx``, the function-1 pending bit, active-low DAT1, SDHCI
   ``CARD_INT`` status, and the existing USDHC2-to-GIC SPI 23 route are
-  connected. The page-backed windows cover the first decoded 4 KiB of target
-  program-memory and shared-DMEM pages; the descriptor's upper aperture and
-  physical memory sizes remain open. The card's QOM property
+  connected. The function-1 data apertures are fixed 4 KiB windows at
+  ``0x4000`` (program memory) and ``0x8000`` (shared DMEM). The captured
+  driver's 16 KiB logical ranges use four selected 4 KiB pages in each window;
+  qtests cover selectors ``0x3800`` through ``0x3803`` and ``0`` through ``3``. Physical
+  selector limits and memory extents remain unknown. The card's QOM property
   ``pending-functions`` is an emulator-side event stimulus; it does not
   represent a firmware-generated interrupt cause.
 * USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
@@ -163,13 +165,14 @@ unmodeled.
 
 The SDIO model supports card discovery, the observed vendor/product identity,
 chip-version reads, the driver's two page selectors and sparse memory-backed
-accesses in the first decoded 4 KiB of each target host window. It also
-supports generic interrupt delivery when the card reports a pending function
-and the guest enables it in CCCR ``IENx``. The interrupt status and
-signal-enable gates use the existing SDHCI model. The larger aperture's
-remaining 12 KiB, the physical extent of each memory space, firmware download,
-loader execution, HIP/shared-buffer behavior, firmware-generated causes,
-interrupt-period timing, WLAN packets and networking remain unmodeled. The
+accesses across all four 4 KiB pages in each 16 KiB logical program-memory and
+shared-DMEM range. The model uses fixed function-1 apertures at ``0x4000`` and
+``0x8000``. It also supports generic interrupt delivery when the card reports
+a pending function and the guest enables it in CCCR ``IENx``. The interrupt
+status and signal-enable gates use the existing SDHCI model. Physical valid
+selector limits and memory extents, firmware download, loader execution,
+HIP/shared-buffer behavior, firmware-generated causes, interrupt-period
+timing, WLAN packets and networking remain unmodeled. The
 ``pending-functions`` QOM property is a host-side stimulus for qtest and
 controlled experiments. The clock/calendar model supports BCD time and date
 registers. Both remain partial models of their corresponding physical devices.
