@@ -480,6 +480,10 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
                            qdev_get_gpio_in(gic, pwm_table[i].irq));
     }
 
+    qdev_connect_gpio_out_named(DEVICE(&s->pwm[2]), "pwm-out", 0,
+                                qdev_get_gpio_in_named(
+                                    DEVICE(s->iomuxc_gpr), "pwm3", 0));
+
     /* Initialize all I2C */
     for (i = 0; i < FSL_IMX6_NUM_I2CS; i++) {
         static const struct {

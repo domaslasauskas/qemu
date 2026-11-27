@@ -84,11 +84,14 @@ This does not implement DDR timing, refresh, self-refresh or physical power
 behavior. MMDC1 and MMDC0 registers outside that subset remain unimplemented.
 
 The shared SoC also maps a partial i.MX6 IOMUXC GPR child at ``0x020e0000``.
-It stores the documented GPR2 LDB control fields and GPR3 LVDS source selectors.
-The live target reads GPR2 as ``0x00000221`` and GPR3 as ``0x01e00000``; the
-captured device tree selects enabled 24-bit SPWG channel 0 from IPU1 DI0. This
-models register state only. Pad muxing, LDB clocks, serializer/link operation,
-pixel transfer and visible output remain unsupported.
+It stores the documented GPR2 LDB control fields and GPR3 LVDS source selectors,
+and the SD4_DAT1 mux selector at ``0x344``. The live target reads GPR2 as
+``0x00000221``, GPR3 as ``0x01e00000``, and selects SD4_DAT1 ALT2 for PWM3.
+The shared PWM3 output is routed to a logical SD4_DAT1 enabled/value pair only
+while ALT2 is selected. The target's pad-control value is ``0x1b0b1``, but pad
+electrical behavior, SD4_DATA1 and GPIO2_IO09 endpoints, LDB clocks,
+serializer/link operation, pixel transfer and visible backlight/display output
+remain unsupported.
 
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
@@ -120,12 +123,13 @@ to PWM3 at ``0x02088000`` with a 40,000 ns period. The
 manual's register rule permits four FIFO entries, while its
 recommended pre-enable sequence warns that a fourth initial sample triggers
 FWE; the model retains the four-entry/full-write-error rule, and that conflict
-remains open. Other PWM clock sources and low-power/debug behavior, IOMUXC pad
-routing, pad electrical behavior, and rendered display/backlight remain
-unsupported. The internal ``pwm-out`` line is not connected to the board's
-SD4_DAT1 pad, so this does not claim visible backlight output.
+remains open. Other PWM clock sources and low-power/debug behavior, pad
+electrical behavior, and rendered display/backlight remain unsupported. PWM3
+reaches the logical SD4_DAT1 mux output only when IOMUXC selects ALT2; this
+does not claim a physical pin voltage or visible backlight output.
 The physical target reports brightness 2 of 7 through its backlight sysfs
-interface; QEMU does not reproduce that visible output.
+interface; the logical PWM3/SD4_DAT1 route does not reproduce the physical
+backlight or visible output.
 The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
 its captured sync/error interrupt inputs to GIC SPIs 6 and 5. The Common
 Module ``IPU_CONF`` register at ``0x02600000`` stores the Solo/DualLite
@@ -247,12 +251,13 @@ Known limitations
   IPU1 DI0 input clock. IPU registers beyond ``IPU_CONF``, DMA, IDMAC, DMFC,
   DC/DI, interrupt causes and display output are not modeled. The register
   enable bits do not implement their hardware effects.
-* IOMUXC GPR support is limited to GPR2 LDB-control and GPR3 LVDS-source
-  selectors. The CCM models the selected PLL2 PFD to LDB DI0 to IPU1 DI0 clock
-  route and its selected divider and gates. Other GPRs, pad mux/pad control,
-  other LDB input routes, serializer/link behavior and IPU pixel processing
-  are not modeled. The stored route and input clock do not drive pixels or
-  produce display output.
+* IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
+  plus SD4_DAT1 mux selector ``0x344``. The CCM models the selected PLL2 PFD to
+  LDB DI0 to IPU1 DI0 clock route and its selected divider and gates. PWM3 is
+  logically routed to SD4_DAT1 for ALT2; SD4_DATA1 and GPIO2_IO09 endpoints,
+  pad control/electrical effects, other muxes, other LDB input routes,
+  serializer/link behavior and IPU pixel processing are not modeled. The
+  stored route and input clock do not drive pixels or produce display output.
 * PWM1–4 have a partial control/status/FIFO/event model and receive the CCM-gated
   ``ipg_clk_highfreq`` input. The captured target enables PWM3 at 66 MHz.
   ``PWMCNR`` advances and wraps for the captured IPG_HIGH source using the
@@ -260,9 +265,10 @@ Known limitations
   configured repeat count; compare, rollover and downward FIFO-watermark
   crossings latch status and feed the independent FIE/RIE/CIE gates. The
   fourth-preload guidance conflict remains unresolved. The other PWM clock
-  sources, low-power/debug behavior, IOMUXC/pad routing, pad electrical
-  behavior and visible backlight/display output are not modeled. The internal
-  ``pwm-out`` signal is not connected to the SD4_DAT1 board pad. Other active
+  sources, low-power/debug behavior, pad electrical behavior and visible
+  backlight/display output are not modeled. The internal ``pwm-out`` signal is
+  connected to the logical SD4_DAT1 mux output only for ALT2; no electrical pin
+  or rendered light is modeled. Other active
   windows without SoC models remain visible through ``unimplemented-device``
   handlers.
 * The CSR UniFi model does not run firmware, implement HIP/shared buffers,
@@ -322,7 +328,8 @@ reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
 IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
-migration behavior.
+migration behavior; the SD4_DAT1 mux reset, ALT2 PWM3 route, ALT1/ALT5
+disconnection and reset behavior.
 Run it from the QEMU source root:
 
 ::
@@ -346,4 +353,7 @@ References
   and Table 52-2; NXP Linux 3.14.28 ``arch/arm/mach-imx/clk-imx6q.c``.
 * IOMUXC GPR subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.3–§37.4.4 and §40.6; NXP Linux 3.14.28 ``drivers/video/mxc/ldb.c``.
+* SD4_DAT1 mux: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3, §37.4.205;
+  NXP Linux 3.14.28 ``arch/arm/boot/dts/imx6dl-pinfunc.h`` and
+  ``drivers/pinctrl/pinctrl-imx.c``.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.

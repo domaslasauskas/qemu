@@ -141,6 +141,7 @@ imx6_gpr_register_read(uint32_t offset, uint32_t value) "offset=0x%08x value=0x%
 imx6_gpr_register_write(uint32_t offset, uint32_t value) "offset=0x%08x value=0x%08x"
 imx6_gpr_unimplemented(uint64_t offset, bool is_write, uint64_t value) "offset=0x%" PRIx64 " is_write=%d value=0x%" PRIx64
 imx6_gpr_invalid_mux(uint32_t lvds0, uint32_t lvds1) "LVDS0=%u LVDS1=%u"
+imx6_gpr_sd4_dat1_route(bool enabled, bool level, uint32_t mux_mode) "enabled=%d level=%d mux_mode=%u"
 imx6_gpr_reset(void) ""
 
 imx7_snvs_read(uint64_t offset, uint64_t value, unsigned size) "i.MX SNVS read: offset 0x%08" PRIx64 " value 0x%08" PRIx64 " size %u"

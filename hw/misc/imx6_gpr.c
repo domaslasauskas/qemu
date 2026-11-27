@@ -11,6 +11,13 @@
 
 #define IMX6_GPR2              0x008
 #define IMX6_GPR3              0x00c
+#define IMX6_IOMUXC_SD4_DAT1_MUX 0x344
+#define IMX6_IOMUXC_SD4_DAT1_MUX_MODE_MASK 0x7
+#define IMX6_IOMUXC_SD4_DAT1_SION (1U << 4)
+#define IMX6_IOMUXC_SD4_DAT1_RW_MASK \
+    (IMX6_IOMUXC_SD4_DAT1_MUX_MODE_MASK | IMX6_IOMUXC_SD4_DAT1_SION)
+#define IMX6_IOMUXC_SD4_DAT1_RESET 0x5
+#define IMX6_IOMUXC_SD4_DAT1_PWM3 0x2
 #define IMX6_GPR2_RW_MASK      0x003707ff
 #define IMX6_GPR3_LVDS_MASK    0x000003c0
 #define IMX6_GPR3_RO_MASK      0x7ffe7c3c
@@ -24,8 +31,14 @@ struct IMX6GPRState {
     MemoryRegion mmio;
     RegisterInfo gpr2_reg_info;
     RegisterInfo gpr3_reg_info;
+    RegisterInfo sd4_dat1_mux_reg_info;
     uint32_t gpr2;
     uint32_t gpr3;
+    uint32_t sd4_dat1_mux;
+    bool pwm3_level;
+    bool sd4_dat1_enabled;
+    bool sd4_dat1_level;
+    qemu_irq sd4_dat1_out[2];
     uint64_t unimp_reads[IMX6_GPR_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_GPR_UNIMP_WORDS];
 };
@@ -33,6 +46,45 @@ struct IMX6GPRState {
 static void imx6_gpr_write_post(RegisterInfo *reg, uint64_t value)
 {
     trace_imx6_gpr_register_write(reg->access->addr, value);
+}
+
+static void imx6_gpr_update_sd4_dat1(IMX6GPRState *s)
+{
+    /* ALT2 forwards PWM3; every other mux mode disables the route. */
+    bool enabled = (s->sd4_dat1_mux &
+                    IMX6_IOMUXC_SD4_DAT1_MUX_MODE_MASK) ==
+                   IMX6_IOMUXC_SD4_DAT1_PWM3;
+    bool level = enabled && s->pwm3_level;
+
+    if (enabled == s->sd4_dat1_enabled && level == s->sd4_dat1_level) {
+        return;
+    }
+
+    s->sd4_dat1_enabled = enabled;
+    s->sd4_dat1_level = level;
+    qemu_set_irq(s->sd4_dat1_out[0], enabled);
+    qemu_set_irq(s->sd4_dat1_out[1], level);
+    trace_imx6_gpr_sd4_dat1_route(enabled, level,
+                                 s->sd4_dat1_mux &
+                                 IMX6_IOMUXC_SD4_DAT1_MUX_MODE_MASK);
+}
+
+static void imx6_gpr_sd4_dat1_mux_post_write(RegisterInfo *reg,
+                                              uint64_t value)
+{
+    IMX6GPRState *s = reg->opaque;
+
+    imx6_gpr_write_post(reg, value);
+    imx6_gpr_update_sd4_dat1(s);
+}
+
+static void imx6_gpr_pwm3_input(void *opaque, int n, int level)
+{
+    IMX6GPRState *s = opaque;
+
+    (void)n;
+    s->pwm3_level = level;
+    imx6_gpr_update_sd4_dat1(s);
 }
 
 static uint64_t imx6_gpr3_pre_write(RegisterInfo *reg, uint64_t value)
@@ -68,6 +120,14 @@ static const RegisterAccessInfo imx6_gpr_access[] = {
         .pre_write = imx6_gpr3_pre_write,
         .post_write = imx6_gpr_write_post,
     },
+    {
+        /* Keep SION and MUX_MODE writable while preserving reserved zeros. */
+        .name = "SW_MUX_CTL_PAD_SD4_DATA1",
+        .addr = IMX6_IOMUXC_SD4_DAT1_MUX,
+        .rsvd = ~((uint64_t)IMX6_IOMUXC_SD4_DAT1_RW_MASK),
+        .reset = IMX6_IOMUXC_SD4_DAT1_RESET,
+        .post_write = imx6_gpr_sd4_dat1_mux_post_write,
+    },
 };
 
 static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
@@ -77,6 +137,8 @@ static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
         return &s->gpr2_reg_info;
     case IMX6_GPR3:
         return &s->gpr3_reg_info;
+    case IMX6_IOMUXC_SD4_DAT1_MUX:
+        return &s->sd4_dat1_mux_reg_info;
     default:
         return NULL;
     }
@@ -159,6 +221,12 @@ static void imx6_gpr_reset(DeviceState *dev)
 
     register_reset(&s->gpr2_reg_info);
     register_reset(&s->gpr3_reg_info);
+    register_reset(&s->sd4_dat1_mux_reg_info);
+    s->pwm3_level = false;
+    s->sd4_dat1_enabled = false;
+    s->sd4_dat1_level = false;
+    qemu_set_irq(s->sd4_dat1_out[0], false);
+    qemu_set_irq(s->sd4_dat1_out[1], false);
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
     trace_imx6_gpr_reset();
@@ -181,19 +249,46 @@ static void imx6_gpr_init(Object *obj)
         .access = &imx6_gpr_access[1],
         .opaque = s,
     };
+    s->sd4_dat1_mux_reg_info = (RegisterInfo) {
+        .data = &s->sd4_dat1_mux,
+        .data_size = sizeof(s->sd4_dat1_mux),
+        .access = &imx6_gpr_access[2],
+        .opaque = s,
+    };
+
+    qdev_init_gpio_in_named(DEVICE(obj), imx6_gpr_pwm3_input, "pwm3", 1);
+    qdev_init_gpio_out_named(DEVICE(obj), s->sd4_dat1_out, "sd4-dat1", 2);
 
     memory_region_init_io(&s->mmio, obj, &imx6_gpr_ops, s,
                           TYPE_IMX6_GPR, FSL_IMX6_IOMUXC_SIZE);
     sysbus_init_mmio(sbd, &s->mmio);
 }
 
+static int imx6_gpr_post_load(void *opaque, int version_id)
+{
+    IMX6GPRState *s = opaque;
+
+    /* Restore the mux and PWM source, then recompute the derived route. */
+    if (version_id < 2) {
+        s->sd4_dat1_mux = IMX6_IOMUXC_SD4_DAT1_RESET;
+        s->pwm3_level = false;
+    }
+    s->sd4_dat1_enabled = false;
+    s->sd4_dat1_level = false;
+    imx6_gpr_update_sd4_dat1(s);
+    return 0;
+}
+
 static const VMStateDescription vmstate_imx6_gpr = {
     .name = TYPE_IMX6_GPR,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
+    .post_load = imx6_gpr_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(gpr2, IMX6GPRState),
         VMSTATE_UINT32(gpr3, IMX6GPRState),
+        VMSTATE_UINT32_V(sd4_dat1_mux, IMX6GPRState, 2),
+        VMSTATE_BOOL_V(pwm3_level, IMX6GPRState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
