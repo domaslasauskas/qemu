@@ -27,7 +27,12 @@ struct IMX6PWMState {
     uint32_t sr;
     uint32_t ir;
     uint32_t pr;
-    RegisterInfo regs[4];
+    uint32_t counter_base;
+    uint32_t counter_phase;
+    uint32_t counter_old_cr;
+    int64_t counter_last_ns;
+    bool clock_source_unimp_reported;
+    RegisterInfo regs[5];
     uint16_t fifo[4];
     uint8_t fifo_head;
     uint8_t fifo_count;

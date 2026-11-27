@@ -108,10 +108,12 @@ not establish these ports' silicon reset values. The registers do not route
 signals. The shared SoC also maps four PWMv2 channels at ``0x02080000`` through
 ``0x0208c000`` and connects their GIC SPIs 83–86. The subset stores PWMCR,
 PWMIR and PWMPR, implements PWMSR FIFO status/W1C behavior and a four-sample
-PWMSAR FIFO. The captured active backlight is connected to PWM3 at
-``0x02088000`` with a 40,000 ns period. The model does not clock the counter,
-consume samples on a period boundary, generate FIFO water-mark or
-compare/rollover events, drive a pin waveform, or render the display/backlight.
+PWMSAR FIFO. ``PWMCNR`` advances and wraps for the connected ``CLKSRC=IPG_HIGH``
+source using the programmed prescaler and period. The captured active backlight
+is connected to PWM3 at ``0x02088000`` with a 40,000 ns period. The model does
+not consume samples on a period boundary, generate FIFO water-mark or
+compare/rollover events, model low-power/debug counter behavior or other PWM
+clock sources, drive a pin waveform, or render the display/backlight.
 The physical target reports brightness 2 of 7 through its backlight sysfs
 interface; QEMU does not reproduce that visible output.
 The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
@@ -243,9 +245,11 @@ Known limitations
   produce display output.
 * PWM1–4 have a partial control/status/FIFO model and receive the CCM-gated
   ``ipg_clk_highfreq`` input. The captured target enables PWM3 at 66 MHz.
-  Counter timing, FIFO sample consumption, FIFO water-mark transitions,
-  compare/rollover events, the other PWM clock sources, pin waveform, pad mux
-  and visible backlight/display output are not modeled. Other active windows
+  ``PWMCNR`` advances and wraps for the captured IPG_HIGH source using the
+  programmed prescaler and period. FIFO sample consumption, FIFO water-mark
+  transitions, compare/rollover status and IRQ events, the other PWM clock
+  sources, low-power/debug counter behavior, pin waveform, pad mux and visible
+  backlight/display output are not modeled. Other active windows
   without SoC models remain visible through ``unimplemented-device`` handlers.
 * The CSR UniFi model does not run firmware, implement HIP/shared buffers,
   generate firmware-specific interrupt causes, move WLAN packets, or provide
@@ -299,7 +303,8 @@ migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
 the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
 the CCM-gated PWM high-frequency inputs, target PWM3 66 MHz rate, CCGR4 gates,
 selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
-changes, reset and clock migration,
+changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
+reset, gated-clock pause/resume and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
 IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
