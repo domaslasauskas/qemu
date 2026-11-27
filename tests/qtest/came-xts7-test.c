@@ -1502,6 +1502,27 @@ static void test_came_xts7_rtc_timer(void)
     g_free(trace_path);
 }
 
+static void came_xts7_wait_migration_complete(QTestState *qts)
+{
+    gint64 deadline = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+
+    for (;;) {
+        QDict *response = qtest_qmp_assert_success_ref(
+            qts, "{ 'execute': 'query-migrate' }");
+        const char *status = qdict_get_try_str(response, "status");
+
+        g_assert_nonnull(status);
+        if (g_str_equal(status, "completed")) {
+            qobject_unref(response);
+            return;
+        }
+        g_assert_false(g_str_equal(status, "failed"));
+        qobject_unref(response);
+        g_assert_cmpint(g_get_monotonic_time(), <, deadline);
+        g_usleep(1000);
+    }
+}
+
 static void pcf8563_migrate(QTestState *src, QTestState *dst,
                             const char *uri)
 {
@@ -1509,6 +1530,7 @@ static void pcf8563_migrate(QTestState *src, QTestState *dst,
                              "{ 'execute': 'migrate',"
                              " 'arguments': { 'uri': %s } }", uri);
     qtest_qmp_eventwait(src, "STOP");
+    came_xts7_wait_migration_complete(src);
     qtest_qmp_assert_success(dst,
                              "{ 'execute': 'migrate-incoming',"
                              " 'arguments': { 'uri': %s } }", uri);
@@ -1774,7 +1796,11 @@ static void test_came_xts7_eeprom(void)
     uint8_t actual[128];
     uint8_t pointer;
     uint8_t write[] = { 0x10, 0xa5 };
+    uint8_t page_write[] = { 0x0f, 0x31, 0x42, 0x53 };
+    static const uint8_t page_addresses[] = { 0x0f, 0x00, 0x01, 0x10 };
+    static const uint8_t page_values[] = { 0x31, 0x42, 0x53, 0xa5 };
     uint8_t value;
+    unsigned i;
 
     came_xts7_eeprom_seed(expected);
     imx_i2c_init(&i2c, qts, I2C2_BASE);
@@ -1790,6 +1816,19 @@ static void test_came_xts7_eeprom(void)
     i2c.parent.recv(&i2c.parent, AT24C01_ADDR, &value, 1);
     g_assert_cmphex(value, ==, write[1]);
     expected[write[0]] = write[1];
+
+    /* AT24_PAGE_WRAP: payload bytes wrap at the configured 16-byte page. */
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, page_write,
+                    sizeof(page_write));
+    expected[0x0f] = page_write[1];
+    expected[0x00] = page_write[2];
+    expected[0x01] = page_write[3];
+    for (i = 0; i < ARRAY_SIZE(page_addresses); i++) {
+        pointer = page_addresses[i];
+        i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
+        i2c.parent.recv(&i2c.parent, AT24C01_ADDR, &value, 1);
+        g_assert_cmphex(value, ==, page_values[i]);
+    }
 
     /* Device reset clears the address pointer and keeps the data contents. */
     pointer = 0x7f;

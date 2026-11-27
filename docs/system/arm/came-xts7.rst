@@ -49,8 +49,10 @@ connections are:
 * I2C2 address ``0x52``: writable 128-byte 24C01-compatible EEPROM seeded
   from the captured board image. With no backing drive, writes remain in
   memory across a guest reset but are not persisted across QEMU process
-  restarts. The optional ``eeprom-drive`` machine property connects a QEMU
+  restarts. The configured 16-byte write page wraps its address counter within
+  the page. The optional ``eeprom-drive`` machine property connects a QEMU
   block backend; its first 128 bytes then supply and retain the EEPROM image.
+  Internal write-cycle busy timing is not modeled.
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and generic 16-bit control
   register access. The captured-kernel diagnostic boot registers the codec and
   ALSA card. Audio data flow is not modeled.
@@ -291,8 +293,9 @@ Known limitations
   other SNVS control/status functions are not modeled.
 * By default the AT24C01 starts with the captured 128-byte image and guest
   writes are lost when QEMU exits. Supplying ``eeprom-drive`` makes the first
-  128 bytes persistent through the block backend. The generic model does not
-  claim the physical device's write-cycle timing or page-boundary behavior.
+  128 bytes persistent through the block backend. Page writes wrap inside the
+  configured 16-byte page. The exact EEPROM vendor and its write-cycle busy
+  timing remain unknown and unmodeled.
 * The ADV7280 control interface and captured GPIO pins are partial. STATUS1
   has no documented reset value and starts at zero by emulator policy. The
   data sheet power-up delay after supplies and control pins stabilize is not
@@ -316,8 +319,9 @@ Known limitations
 Running tests
 -------------
 
-The board qtest checks machine topology, the captured AT24C01 image and
-write/reset behavior, ADV7280 I2C defaults/map/reset/power
+The board qtest checks machine topology, the captured AT24C01 image,
+16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
+ADV7280 I2C defaults/map/reset/power
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
 control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior,
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
