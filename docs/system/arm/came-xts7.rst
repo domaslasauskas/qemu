@@ -50,9 +50,14 @@ connections are:
   from the captured board image. With no backing drive, writes remain in
   memory across a guest reset but are not persisted across QEMU process
   restarts. The configured 16-byte write page wraps its address counter within
-  the page. The optional ``eeprom-drive`` machine property connects a QEMU
-  block backend; its first 128 bytes then supply and retain the EEPROM image.
-  Internal write-cycle busy timing is not modeled.
+  the page. After STOP immediately following a data-byte ACK, both read and
+  write addressing NACK for the configured 5 ms write-cycle profile. A
+  same-device repeated START keeps the transaction open; STOP after a new read
+  address does not start a cycle. Changing address selects the new device
+  without signaling STOP to the previous one. This uses the ST M24C01
+  compatible-family maximum; the fitted vendor remains unidentified. The
+  optional ``eeprom-drive`` machine property connects a QEMU block backend;
+  its first 128 bytes then supply and retain the EEPROM image.
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and generic 16-bit control
   register access. The captured-kernel diagnostic boot registers the codec and
   ALSA card. Audio data flow is not modeled.
@@ -295,8 +300,11 @@ Known limitations
 * By default the AT24C01 starts with the captured 128-byte image and guest
   writes are lost when QEMU exits. Supplying ``eeprom-drive`` makes the first
   128 bytes persistent through the block backend. Page writes wrap inside the
-  configured 16-byte page. The exact EEPROM vendor and its write-cycle busy
-  timing remain unknown and unmodeled.
+  configured 16-byte page. The Came model applies a 5 ms internal busy profile
+  after STOP and NACKs both read and write addresses during that interval.
+  This is based on the compatible ST M24C01 family's specified maximum; the
+  exact fitted vendor and physical cycle time remain unknown. EEPROM state is
+  not migration-tested.
 * The ADV7280 control interface and captured GPIO pins are partial. STATUS1
   has no documented reset value and starts at zero by emulator policy. The
   data sheet power-up delay after supplies and control pins stabilize is not

@@ -182,6 +182,33 @@ int i2c_start_transfer(I2CBus *bus, uint8_t address, bool is_recv)
                                                : I2C_START_SEND);
 }
 
+int i2c_start_transfer_restart(I2CBus *bus, uint8_t address, bool is_recv)
+{
+    I2CNode *node, *next;
+    bool same_address = false;
+
+    if (!bus->broadcast && !QLIST_EMPTY(&bus->current_devs)) {
+        node = QLIST_FIRST(&bus->current_devs);
+        same_address = node->elt->address == address;
+    }
+
+    if (!same_address) {
+        QLIST_FOREACH_SAFE(node, &bus->current_devs, next, next) {
+            I2CSlave *s = node->elt;
+            I2CSlaveClass *sc = I2C_SLAVE_GET_CLASS(s);
+
+            if (sc->restart) {
+                sc->restart(s);
+            }
+            QLIST_REMOVE(node, next);
+            g_free(node);
+        }
+        bus->broadcast = false;
+    }
+
+    return i2c_start_transfer(bus, address, is_recv);
+}
+
 void i2c_bus_master(I2CBus *bus, QEMUBH *bh)
 {
     I2CPendingMaster *node = g_new(struct I2CPendingMaster, 1);

@@ -43,12 +43,14 @@ I2CSlave *at24c_eeprom_init_rom(I2CBus *bus, uint8_t address, uint32_t rom_size,
  * @rom_size bytes and supplies the initial EEPROM contents; guest writes are
  * written back through the backend by the generic AT24C model. @page_size
  * enables page-local write-address rollover, or zero keeps linear writes.
+ * @write_cycle_ms configures the post-write busy interval; zero disables it.
  */
 I2CSlave *at24c_eeprom_init_rom_drive(I2CBus *bus, uint8_t address,
                                       uint32_t rom_size,
                                       const uint8_t *init_rom,
                                       uint32_t init_rom_size,
                                       BlockBackend *blk,
-                                      uint32_t page_size);
+                                      uint32_t page_size,
+                                      uint32_t write_cycle_ms);
 
 #endif

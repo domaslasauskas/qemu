@@ -46,6 +46,12 @@ struct I2CSlaveClass {
     int (*event)(I2CSlave *s, enum i2c_event event);
 
     /*
+     * Discard transaction-local state when a repeated START selects a new
+     * address. Unlike I2C_FINISH, this does not represent a STOP condition.
+     */
+    void (*restart)(I2CSlave *s);
+
+    /*
      * Check if this device matches the address provided.  Returns bool of
      * true if it matches (or broadcast), and updates the device list, false
      * otherwise.
@@ -110,6 +116,15 @@ int i2c_bus_busy(I2CBus *bus);
  * Returns: 0 on success, -1 on error
  */
 int i2c_start_transfer(I2CBus *bus, uint8_t address, bool is_recv);
+
+/**
+ * i2c_start_transfer_restart: start after a repeated START.
+ *
+ * Retains the selected slave for the same address. For a different address,
+ * clears the old selection without delivering I2C_FINISH before starting the
+ * new transfer.
+ */
+int i2c_start_transfer_restart(I2CBus *bus, uint8_t address, bool is_recv);
 
 /**
  * i2c_start_recv: start a 'receive' transfer on an I2C bus.

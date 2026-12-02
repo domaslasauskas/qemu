@@ -113,7 +113,7 @@ static uint64_t imx_i2c_read(void *opaque, hwaddr offset,
         if (imx_i2c_is_master(s)) {
             uint8_t ret = 0xff;
 
-            if (s->address == ADDR_RESET) {
+            if (s->address == ADDR_RESET || s->address == ADDR_RESTART) {
                 /* something is wrong as the address is not set */
                 qemu_log_mask(LOG_GUEST_ERROR, "[%s]%s: Trying to read "
                               "without specifying the slave address\n",
@@ -191,10 +191,12 @@ static void imx_i2c_write(void *opaque, hwaddr offset,
             }
 
             if (s->i2cr & I2CR_RSTA) { /* Restart */
-                /* if this is a restart then it ends the ongoing transfer */
+                /*
+                 * Resolve whether to retain or replace the selected slave
+                 * when the next address arrives.
+                 */
                 if (s->address != ADDR_RESET) {
-                    i2c_end_transfer(s->bus);
-                    s->address = ADDR_RESET;
+                    s->address = ADDR_RESTART;
                     s->i2cr &= ~I2CR_RSTA;
                 }
             }
@@ -228,9 +230,16 @@ static void imx_i2c_write(void *opaque, hwaddr offset,
 
         if (imx_i2c_is_master(s)) {
             /* If this is the first write cycle then it is the slave addr */
-            if (s->address == ADDR_RESET) {
-                if (i2c_start_transfer(s->bus, extract32(s->i2dr_write, 1, 7),
-                                       extract32(s->i2dr_write, 0, 1))) {
+            if (s->address == ADDR_RESET || s->address == ADDR_RESTART) {
+                bool restart = s->address == ADDR_RESTART;
+                uint8_t address = extract32(s->i2dr_write, 1, 7);
+                bool is_recv = extract32(s->i2dr_write, 0, 1);
+                int ret;
+
+                ret = restart ?
+                    i2c_start_transfer_restart(s->bus, address, is_recv) :
+                    i2c_start_transfer(s->bus, address, is_recv);
+                if (ret) {
                     /* if non zero is returned, the address is not valid */
                     s->i2sr |= I2SR_RXAK;
                 } else {

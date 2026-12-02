@@ -256,7 +256,7 @@ static void came_xts7_init(MachineState *machine)
                                 sizeof(came_xts7_eeprom_image),
                                 came_xts7_eeprom_image,
                                 sizeof(came_xts7_eeprom_image), eeprom_blk,
-                                16);
+                                16, 5);
     i2c_slave_create_simple(s->soc.i2c[1].bus, TYPE_PCF8563, 0x51);
     i2c_slave_create_simple(s->soc.i2c[1].bus, TYPE_SGTL5000, 0x0a);
     decoder = i2c_slave_create_simple(s->soc.i2c[1].bus, TYPE_ADV7280,

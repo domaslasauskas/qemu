@@ -12,6 +12,7 @@
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "hw/i2c/i2c.h"
 #include "hw/nvram/eeprom_at24c.h"
 #include "hw/core/qdev-properties.h"
@@ -46,8 +47,10 @@ struct EEPROMState {
     uint8_t asize;
 
     bool writable;
-    /* cells changed since last START? */
+    /* Cells changed in the current write transaction. */
     bool changed;
+    uint32_t write_cycle_ms;
+    uint64_t busy_until_ns;
     /* during WRITE, # of address bytes transferred */
     uint8_t haveaddr;
 
@@ -63,14 +66,24 @@ static
 int at24c_eeprom_event(I2CSlave *s, enum i2c_event event)
 {
     EEPROMState *ee = AT24C_EE(s);
+    bool write_cycle = false;
+
+    if ((event == I2C_START_SEND || event == I2C_START_RECV) &&
+        ee->busy_until_ns > qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) {
+        return 1;
+    }
 
     switch (event) {
     case I2C_START_SEND:
-    case I2C_FINISH:
+        /* A new instruction before STOP aborts the pending page write. */
+        ee->changed = false;
         ee->haveaddr = 0;
-        /* fallthrough */
+        break;
     case I2C_START_RECV:
-        DPRINTK("clear\n");
+        /* Repeated START into read mode is not the write-cycle STOP slot. */
+        ee->changed = false;
+        break;
+    case I2C_FINISH:
         if (ee->blk && ee->changed) {
             int ret = blk_pwrite(ee->blk, 0, ee->rsize, ee->mem, 0);
             if (ret < 0) {
@@ -78,7 +91,13 @@ int at24c_eeprom_event(I2CSlave *s, enum i2c_event event)
             }
             DPRINTK("Wrote to backing file\n");
         }
+        write_cycle = ee->changed && ee->writable && ee->write_cycle_ms;
         ee->changed = false;
+        ee->haveaddr = 0;
+        if (write_cycle) {
+            ee->busy_until_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                                (uint64_t)ee->write_cycle_ms * SCALE_MS;
+        }
         break;
     case I2C_NACK:
         break;
@@ -86,6 +105,15 @@ int at24c_eeprom_event(I2CSlave *s, enum i2c_event event)
         return -1;
     }
     return 0;
+}
+
+static void at24c_eeprom_restart(I2CSlave *s)
+{
+    EEPROMState *ee = AT24C_EE(s);
+
+    /* A repeated START is not a STOP and must not start the write cycle. */
+    ee->changed = false;
+    ee->haveaddr = 0;
 }
 
 static
@@ -155,7 +183,7 @@ I2CSlave *at24c_eeprom_init_rom(I2CBus *bus, uint8_t address, uint32_t rom_size,
                                 const uint8_t *init_rom, uint32_t init_rom_size)
 {
     return at24c_eeprom_init_rom_drive(bus, address, rom_size, init_rom,
-                                      init_rom_size, NULL, 0);
+                                      init_rom_size, NULL, 0, 0);
 }
 
 I2CSlave *at24c_eeprom_init_rom_drive(I2CBus *bus, uint8_t address,
@@ -163,7 +191,8 @@ I2CSlave *at24c_eeprom_init_rom_drive(I2CBus *bus, uint8_t address,
                                       const uint8_t *init_rom,
                                       uint32_t init_rom_size,
                                       BlockBackend *blk,
-                                      uint32_t page_size)
+                                      uint32_t page_size,
+                                      uint32_t write_cycle_ms)
 {
     EEPROMState *s;
     Error **realize_errp = blk ? &error_fatal : &error_abort;
@@ -172,6 +201,7 @@ I2CSlave *at24c_eeprom_init_rom_drive(I2CBus *bus, uint8_t address,
 
     qdev_prop_set_uint32(DEVICE(s), "rom-size", rom_size);
     qdev_prop_set_uint32(DEVICE(s), "page-size", page_size);
+    qdev_prop_set_uint32(DEVICE(s), "write-cycle-time-ms", write_cycle_ms);
     if (blk) {
         qdev_prop_set_drive_err(DEVICE(s), "drive", blk, realize_errp);
     }
@@ -265,6 +295,7 @@ void at24c_eeprom_reset(DeviceState *state)
 static const Property at24c_eeprom_props[] = {
     DEFINE_PROP_UINT32("rom-size", EEPROMState, rsize, 0),
     DEFINE_PROP_UINT32("page-size", EEPROMState, page_size, 0),
+    DEFINE_PROP_UINT32("write-cycle-time-ms", EEPROMState, write_cycle_ms, 0),
     DEFINE_PROP_UINT8("address-size", EEPROMState, asize, 0),
     DEFINE_PROP_BOOL("writable", EEPROMState, writable, true),
     DEFINE_PROP_DRIVE("drive", EEPROMState, blk),
@@ -278,6 +309,7 @@ void at24c_eeprom_class_init(ObjectClass *klass, const void *data)
 
     dc->realize = &at24c_eeprom_realize;
     k->event = &at24c_eeprom_event;
+    k->restart = &at24c_eeprom_restart;
     k->recv = &at24c_eeprom_recv;
     k->send = &at24c_eeprom_send;
 

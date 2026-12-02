@@ -65,6 +65,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(IMXI2CState, IMX_I2C)
 #define I2DR_RESET                 0
 
 #define ADDR_RESET                 0xFF00
+#define ADDR_RESTART               0xFF01
 
 struct IMXI2CState {
     /*< private >*/

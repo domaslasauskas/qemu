@@ -1789,6 +1789,130 @@ static void came_xts7_eeprom_read(IMXI2C *i2c, uint8_t image[128])
     i2c->parent.recv(&i2c->parent, AT24C01_ADDR, image, 128);
 }
 
+static void came_xts7_eeprom_address_expect_nack(IMXI2C *i2c, bool read)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    g_assert_cmphex(qtest_readb(qts, i2c->addr + I2SR_ADDR) & I2SR_IBB,
+                    !=, 0);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR,
+                 (AT24C01_ADDR << 1) | read);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, ==, 0);
+    g_assert_cmphex(status & I2SR_RXAK, !=, 0);
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    g_assert_cmphex(qtest_readb(qts, i2c->addr + I2SR_ADDR) & I2SR_IBB,
+                    ==, 0);
+}
+
+static void came_xts7_eeprom_address_expect_ack(IMXI2C *i2c)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, AT24C01_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, !=, 0);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    g_assert_cmphex(qtest_readb(qts, i2c->addr + I2SR_ADDR) & I2SR_IBB,
+                    ==, 0);
+}
+
+static void came_xts7_eeprom_write_repeated_start(IMXI2C *i2c,
+                                                   uint8_t offset,
+                                                   uint8_t value)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+    uint8_t bytes[] = { offset, value };
+    size_t i;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, AT24C01_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, !=, 0);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+
+    for (i = 0; i < ARRAY_SIZE(bytes); i++) {
+        qtest_writeb(qts, i2c->addr + I2DR_ADDR, bytes[i]);
+        status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+        g_assert_cmphex(status & I2SR_IIF, !=, 0);
+        g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+        qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    }
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control | I2CR_RSTA);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, (AT24C01_ADDR << 1) | 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, !=, 0);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    g_assert_cmphex(qtest_readb(qts, i2c->addr + I2SR_ADDR) & I2SR_IBB,
+                    ==, 0);
+}
+
+static void came_xts7_eeprom_restart_to_rtc(IMXI2C *i2c,
+                                             uint8_t offset,
+                                             uint8_t value)
+{
+    QTestState *qts = i2c->parent.qts;
+    uint8_t control = I2CR_IEN | I2CR_IIEN | I2CR_MSTA | I2CR_MTX | I2CR_TXAK;
+    uint8_t status;
+    uint8_t bytes[] = { offset, value };
+    uint8_t rtc_bytes[] = { 0x02, 0x25 };
+    uint8_t rtc_seconds;
+    size_t i;
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, AT24C01_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    for (i = 0; i < ARRAY_SIZE(bytes); i++) {
+        qtest_writeb(qts, i2c->addr + I2DR_ADDR, bytes[i]);
+        status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+        g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+        qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    }
+
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control | I2CR_RSTA);
+    qtest_writeb(qts, i2c->addr + I2DR_ADDR, PCF8563_ADDR << 1);
+    status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+    g_assert_cmphex(status & I2SR_IIF, !=, 0);
+    g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+    qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    for (i = 0; i < ARRAY_SIZE(rtc_bytes); i++) {
+        qtest_writeb(qts, i2c->addr + I2DR_ADDR, rtc_bytes[i]);
+        status = qtest_readb(qts, i2c->addr + I2SR_ADDR);
+        g_assert_cmphex(status & I2SR_RXAK, ==, 0);
+        qtest_writeb(qts, i2c->addr + I2SR_ADDR, 0);
+    }
+
+    control &= ~(I2CR_MSTA | I2CR_MTX);
+    qtest_writeb(qts, i2c->addr + I2CR_ADDR, control);
+    g_assert_cmphex(qtest_readb(qts, i2c->addr + I2SR_ADDR) & I2SR_IBB,
+                    ==, 0);
+
+    pcf8563_i2c_read(i2c, 0x02, &rtc_seconds, 1);
+    g_assert_cmphex(rtc_seconds, ==, 0x25);
+}
+
 static void test_came_xts7_eeprom(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7");
@@ -1812,6 +1936,11 @@ static void test_came_xts7_eeprom(void)
 
     /* The generic AT24 model remains writable. */
     i2c.parent.send(&i2c.parent, AT24C01_ADDR, write, sizeof(write));
+    came_xts7_eeprom_address_expect_nack(&i2c, false);
+    came_xts7_eeprom_address_expect_nack(&i2c, true);
+    qtest_clock_step(qts, 4999999);
+    came_xts7_eeprom_address_expect_nack(&i2c, false);
+    qtest_clock_step(qts, 1);
     pointer = write[0];
     i2c.parent.send(&i2c.parent, AT24C01_ADDR, &pointer, 1);
     i2c.parent.recv(&i2c.parent, AT24C01_ADDR, &value, 1);
@@ -1821,6 +1950,8 @@ static void test_came_xts7_eeprom(void)
     /* AT24_PAGE_WRAP: payload bytes wrap at the configured 16-byte page. */
     i2c.parent.send(&i2c.parent, AT24C01_ADDR, page_write,
                     sizeof(page_write));
+    came_xts7_eeprom_address_expect_nack(&i2c, false);
+    qtest_clock_step(qts, 5000000);
     expected[0x0f] = page_write[1];
     expected[0x00] = page_write[2];
     expected[0x01] = page_write[3];
@@ -1830,6 +1961,29 @@ static void test_came_xts7_eeprom(void)
         i2c.parent.recv(&i2c.parent, AT24C01_ADDR, &value, 1);
         g_assert_cmphex(value, ==, page_values[i]);
     }
+
+    /* STOP after the RSTA read address is not the data-byte ACK time slot. */
+    came_xts7_eeprom_write_repeated_start(&i2c, 0x20, 0x6b);
+    came_xts7_eeprom_address_expect_ack(&i2c);
+
+    /* STOP immediately after a data-byte ACK starts the write cycle. */
+    write[0] = 0x22;
+    write[1] = 0x81;
+    i2c.parent.send(&i2c.parent, AT24C01_ADDR, write, sizeof(write));
+    came_xts7_eeprom_address_expect_nack(&i2c, false);
+    came_xts7_eeprom_address_expect_nack(&i2c, true);
+    qtest_clock_step(qts, 4999999);
+    came_xts7_eeprom_address_expect_nack(&i2c, false);
+    qtest_clock_step(qts, 1);
+    expected[0x20] = 0x6b;
+    expected[0x22] = 0x81;
+
+    came_xts7_eeprom_restart_to_rtc(&i2c, 0x21, 0x7c);
+    /* Readdressing away from the EEPROM did not create a STOP write cycle. */
+    came_xts7_eeprom_address_expect_ack(&i2c);
+    expected[0x20] = 0x6b;
+    expected[0x21] = 0x7c;
+    came_xts7_eeprom_address_expect_ack(&i2c);
 
     /* Device reset clears the address pointer and keeps the data contents. */
     pointer = 0x7f;
