@@ -77,7 +77,8 @@ connections are:
   policy.
 * I2C3 address ``0x55``: ST1633I probe registers, one injectable protocol-A
   contact with the captured four-byte stride, active-low GPIO1 pin 7 interrupt
-  and active-low GPIO4 pin 14 reset.
+  and active-low GPIO4 pin 14 reset. Migration preserves the active contact,
+  report coordinates and asserted GPIO interrupt.
   The captured kernel registers the SITRONIX input device. Touch sensing and
   scan timing are not modeled.
 * GPIO5 pins 23 and 24: red and blue LEDs using QEMU's generic ``led`` device.
@@ -252,7 +253,8 @@ To start from the captured image and keep later guest writes in a raw file:
 
 The ST1633I child exposes QOM properties ``touch-active``, ``touch-x`` and
 ``touch-y`` for one host-injected contact; coordinates are clamped to the
-captured 1024 by 600 panel.
+captured 1024 by 600 panel. Its active report and IRQ are migration-tested at a
+completed I2C transaction boundary.
 
 The shared SoC maps its ROM window, but this machine does not provide a
 firmware image or board flash contents for a ROM boot flow. The ARM Linux

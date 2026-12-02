@@ -3148,6 +3148,64 @@ static void test_came_xts7_st1633i(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_st1633i_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    uint8_t points[5];
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    IMXI2C src_i2c;
+    IMXI2C dst_i2c;
+    const uint8_t expected[] = { 0x00, 0x91, 0x55, 0x51, 0x00 };
+
+    fd = g_file_open_tmp("came-xts7-st1633i-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_init("-machine came-xts7 -rtc clock=vm");
+    dst = qtest_init("-machine came-xts7 -rtc clock=vm -incoming defer");
+    imx_i2c_init(&src_i2c, src, I2C3_BASE);
+    imx_i2c_init(&dst_i2c, dst, I2C3_BASE);
+
+    qtest_irq_intercept_in(src, "/machine/soc/a9mpcore/gic");
+    qtest_irq_intercept_in(dst, "/machine/soc/a9mpcore/gic");
+    qtest_writel(src, GPIO1_BASE + GPIO_INTERRUPT_MASK, GPIO_TOUCH_INT);
+    qtest_qom_set_uint32(src, ST1633I_QOM_PATH, "touch-x", 0x155);
+    qtest_qom_set_uint32(src, ST1633I_QOM_PATH, "touch-y", 0x151);
+    qtest_qom_set_bool(src, ST1633I_QOM_PATH, "touch-active", true);
+    g_assert_cmphex(qtest_readl(src, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    g_assert_true(qtest_get_irq(src, GPIO1_LOW_IRQ));
+
+    pcf8563_migrate(src, dst, uri);
+
+    st1633i_i2c_read(&dst_i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points), expected, sizeof(expected));
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_INTERRUPT_STATUS) &
+                    GPIO_TOUCH_INT, ==, GPIO_TOUCH_INT);
+    g_assert_true(qtest_get_irq(dst, GPIO1_LOW_IRQ));
+
+    qtest_qom_set_bool(dst, ST1633I_QOM_PATH, "touch-active", false);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
+    qtest_writel(dst, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+    g_assert_false(qtest_get_irq(dst, GPIO1_LOW_IRQ));
+    st1633i_i2c_read(&dst_i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmphex(points[1] & 0x80, ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void sgtl5000_i2c_write(IMXI2C *i2c, uint16_t reg,
                                const uint16_t *values, size_t nvalues)
 {
@@ -5559,6 +5617,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/eeprom-migration-config-mismatch",
                    test_came_xts7_eeprom_migration_config_mismatch);
     qtest_add_func("came-xts7/st1633i", test_came_xts7_st1633i);
+    qtest_add_func("came-xts7/st1633i-migration",
+                   test_came_xts7_st1633i_migration);
     qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);
     qtest_add_func("came-xts7/sgtl5000", test_came_xts7_sgtl5000);
     qtest_add_func("came-xts7/gpc", test_came_xts7_gpc);
