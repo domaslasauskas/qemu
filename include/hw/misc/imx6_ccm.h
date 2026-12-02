@@ -197,6 +197,7 @@ struct IMX6CCMState {
 
     uint32_t ccm[CCM_MAX];
     uint32_t analog[CCM_ANALOG_MAX];
+    Clock *ldb_di0_serial_clk;
     Clock *ipu1_di0_clk;
     Clock *pwm_highfreq_clk[4];
     uint64_t unimplemented_clock_routes;

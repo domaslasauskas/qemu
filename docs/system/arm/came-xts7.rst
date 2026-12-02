@@ -95,9 +95,8 @@ The shared PWM3 output is routed to a logical SD4_DAT1 enabled/value pair only
 while ALT2 is selected. The same child models the SD4_DAT1 pad-control register
 at ``0x72c`` with reset ``0x1b0b0``; the captured and live value is
 ``0x1b0b1``. This stores documented field state but does not model analog pad
-effects. SD4_DATA1 and GPIO2_IO09 endpoints, LDB clocks, serializer/link
-operation, pixel transfer and visible backlight/display output remain
-unsupported.
+effects. SD4_DATA1 and GPIO2_IO09 endpoints, LVDS serializer/link operation,
+pixel transfer and visible backlight/display output remain unsupported.
 
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
@@ -141,13 +140,13 @@ its captured sync/error interrupt inputs to GIC SPIs 6 and 5. The Common
 Module ``IPU_CONF`` register at ``0x02600000`` stores the Solo/DualLite
 reference-manual-defined writable fields and reads reserved bits as zero;
 other IPU offsets are logged as unimplemented. The shared CCM derives the
-target-used IPU1 DI0 clock from the PLL2 PFD, LDB DI0 divider and source
-selectors, and CCGR3 gates; the output is connected to the partial IPU. The
-captured target route produces 50,285,714 Hz. This clock model does not
-configure or execute a display pipeline. IPU DMA, IDMAC, DMFC, DC/DI,
-framebuffer fetch, interrupt causes, LDB serializer/link operation, panel
-timing and rendered output remain unsupported, so this does not emulate the
-target's active 1024x600 display.
+target-used LDB DI0 serializer-root clock separately from the divided IPU1 DI0
+pixel clock, which is connected to the partial IPU. The captured route produces
+352 MHz at the serializer root and 50,285,714 Hz at IPU1 DI0. These clock
+outputs do not configure or execute a display pipeline. IPU DMA, IDMAC, DMFC,
+DC/DI, framebuffer fetch, interrupt causes, LVDS bit serialization and
+electrical outputs, panel timing and rendered pixels remain unsupported, so
+this does not emulate the target's active 1024x600 display.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
@@ -260,12 +259,14 @@ Known limitations
   enable bits do not implement their hardware effects.
 * IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
   plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
-  the selected PLL2 PFD to LDB DI0 to IPU1 DI0 clock route and its selected
-  divider and gates. PWM3 is logically routed to SD4_DAT1 for ALT2;
+  the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
+  clock route, including its divider and gates. The target root is 352 MHz and
+  IPU1 DI0 is 50,285,714 Hz. PWM3 is logically routed to SD4_DAT1 for ALT2;
   SD4_DATA1 and GPIO2_IO09 endpoints, analog pad effects, other muxes, other
   pad-control registers, other LDB input routes,
-  serializer/link behavior and IPU pixel processing are not modeled. The
-  stored route and input clock do not drive pixels or produce display output.
+  LVDS bit serialization/electrical behavior and IPU pixel processing are not
+  modeled. The stored route and clocks do not drive pixels or produce display
+  output.
 * PWM1–4 have a partial control/status/FIFO/event model and receive the CCM-gated
   ``ipg_clk_highfreq`` input. The captured target enables PWM3 at 66 MHz.
   ``PWMCNR`` advances and wraps for the captured IPG_HIGH source using the
@@ -336,8 +337,10 @@ selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
 changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
 reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
-CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, and
-IOMUXC GPR2/GPR3 reset, masks, LVDS selectors, unsupported-offset logging and
+CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, the
+separate LDB DI0 serializer-root clock and its independent IPU/LDB gates,
+parent/divider changes, reset and migration, and IOMUXC GPR2/GPR3 reset, masks,
+LVDS selectors, unsupported-offset logging and
 migration behavior; the SD4_DAT1 mux reset, ALT2 PWM3 route, ALT1/ALT5
 disconnection and reset behavior; and the SD4_DAT1 pad-control register reset,
 field/reserved masks, write/readback, logical-route independence, reset and
@@ -361,6 +364,9 @@ References
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.
+* LDB DI0 serializer clock root: NXP i.MX 6Solo/6DualLite Reference Manual,
+  Rev. 5, §9.3 pp. 463–464, CCM clock tree pp. 780–781 and §18.6.26; captured
+  Linux 3.14.28 ``arch/arm/mach-imx/clk-imx6q.c``.
 * PWM clock route: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3, §52.3
   and Table 52-2; NXP Linux 3.14.28 ``arch/arm/mach-imx/clk-imx6q.c``.
 * IOMUXC GPR subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,

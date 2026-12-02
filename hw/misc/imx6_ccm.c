@@ -236,13 +236,14 @@ static int imx6_ccm_post_load(void *opaque, int version_id);
 
 static const VMStateDescription vmstate_imx6_ccm = {
     .name = TYPE_IMX6_CCM,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .post_load = imx6_ccm_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(ccm, IMX6CCMState, CCM_MAX),
         VMSTATE_UINT32_ARRAY(analog, IMX6CCMState, CCM_ANALOG_MAX),
         VMSTATE_CLOCK_V(ipu1_di0_clk, IMX6CCMState, 2),
+        VMSTATE_CLOCK_V(ldb_di0_serial_clk, IMX6CCMState, 3),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -404,7 +405,8 @@ static bool imx6_ccm_clock_gate_enabled(uint32_t ccgr, unsigned int shift)
 }
 
 static void imx6_ccm_update_ipu1_di0(IMX6CCMState *s,
-                                     bool log_unimplemented)
+                                     bool log_unimplemented,
+                                     bool propagate)
 {
     uint32_t cscmr2 = s->ccm[CCM_CSCMR2];
     uint32_t cs2cdr = s->ccm[CCM_CS2CDR];
@@ -413,47 +415,67 @@ static void imx6_ccm_update_ipu1_di0(IMX6CCMState *s,
     uint32_t pfd528 = s->analog[CCM_ANALOG_PFD_528];
     unsigned int ldb_sel = extract32(cs2cdr, 9, 3);
     unsigned int ipu_sel = extract32(chsccdr, 0, 3);
-    uint64_t freq = 0;
+    uint64_t ldb_parent_freq = 0;
+    uint64_t ldb_freq;
+    uint64_t ipu_freq = 0;
     unsigned int frac;
+    bool ldb_source_supported = false;
+    bool ldb_gate = imx6_ccm_clock_gate_enabled(ccgr3, 12);
+    bool ipu_gate = imx6_ccm_clock_gate_enabled(ccgr3, 2);
 
-    if (imx6_ccm_clock_gate_enabled(ccgr3, 2) &&
-        imx6_ccm_clock_gate_enabled(ccgr3, 12)) {
+    switch (ldb_sel) {
+    case 1:
+        ldb_source_supported = true;
+        frac = EXTRACT(pfd528, PFD0_FRAC);
+        if (!(pfd528 & (1U << 7)) && frac >= 12 && frac <= 35) {
+            ldb_parent_freq = imx6_analog_get_pll2_pfd0_clk(s);
+        }
+        break;
+    case 2:
+        ldb_source_supported = true;
+        frac = EXTRACT(pfd528, PFD2_FRAC);
+        if (!(pfd528 & (1U << 23)) && frac >= 12 && frac <= 35) {
+            ldb_parent_freq = imx6_analog_get_pll2_pfd2_clk(s);
+        }
+        break;
+    case 4:
+        ldb_source_supported = true;
+        ldb_parent_freq = imx6_analog_get_pll3_clk(s);
+        break;
+    default:
+        break;
+    }
+
+    /* The LDB gate is only on the serial branch, not the IPU divider. */
+    ldb_freq = ldb_gate ? ldb_parent_freq : 0;
+
+    if (ipu_gate) {
         if (ipu_sel != 3) {
             if (log_unimplemented) {
                 imx6_ccm_log_unimplemented_clock(s, ldb_sel, ipu_sel);
             }
+        } else if (!ldb_source_supported) {
+            if (log_unimplemented) {
+                imx6_ccm_log_unimplemented_clock(s, ldb_sel, ipu_sel);
+            }
         } else {
-            switch (ldb_sel) {
-            case 1:
-                frac = EXTRACT(pfd528, PFD0_FRAC);
-                if (!(pfd528 & (1U << 7)) && frac >= 12 && frac <= 35) {
-                    freq = imx6_analog_get_pll2_pfd0_clk(s);
-                }
-                break;
-            case 2:
-                frac = EXTRACT(pfd528, PFD2_FRAC);
-                if (!(pfd528 & (1U << 23)) && frac >= 12 && frac <= 35) {
-                    freq = imx6_analog_get_pll2_pfd2_clk(s);
-                }
-                break;
-            case 4:
-                freq = imx6_analog_get_pll3_clk(s);
-                break;
-            default:
-                if (log_unimplemented) {
-                    imx6_ccm_log_unimplemented_clock(s, ldb_sel, ipu_sel);
-                }
-                break;
-            }
-
-            if (freq) {
-                freq = (freq * (extract32(cscmr2, 10, 1) ? 1 : 2)) / 7;
-            }
+            ipu_freq = (ldb_parent_freq *
+                        (extract32(cscmr2, 10, 1) ? 1 : 2)) / 7;
         }
     }
 
-    clock_update(s->ipu1_di0_clk, CLOCK_PERIOD_FROM_HZ(freq));
-    trace_imx6_ccm_ipu1_di0_clock(freq);
+    if (propagate) {
+        clock_update(s->ldb_di0_serial_clk,
+                     CLOCK_PERIOD_FROM_HZ(ldb_freq));
+        clock_update(s->ipu1_di0_clk, CLOCK_PERIOD_FROM_HZ(ipu_freq));
+    } else {
+        /* Clock consumers may be in an unknown state during migration. */
+        clock_set(s->ldb_di0_serial_clk,
+                  CLOCK_PERIOD_FROM_HZ(ldb_freq));
+        clock_set(s->ipu1_di0_clk, CLOCK_PERIOD_FROM_HZ(ipu_freq));
+    }
+    trace_imx6_ccm_ldb_di0_serial_clock(ldb_freq);
+    trace_imx6_ccm_ipu1_di0_clock(ipu_freq);
 }
 
 static void imx6_ccm_update_pwm_highfreq(IMX6CCMState *s, bool propagate)
@@ -486,7 +508,7 @@ static int imx6_ccm_post_load(void *opaque, int version_id)
     IMX6CCMState *s = opaque;
 
     (void)version_id;
-    imx6_ccm_update_ipu1_di0(s, false);
+    imx6_ccm_update_ipu1_di0(s, false, false);
     imx6_ccm_update_pwm_highfreq(s, false);
     return 0;
 }
@@ -613,7 +635,7 @@ static void imx6_ccm_reset(DeviceState *dev)
     s->analog[CCM_ANALOG_PLL_MLB]   |= CCM_ANALOG_PLL_LOCK;
     s->analog[CCM_ANALOG_PLL_ENET]  |= CCM_ANALOG_PLL_LOCK;
 
-    imx6_ccm_update_ipu1_di0(s, false);
+    imx6_ccm_update_ipu1_di0(s, false, true);
     imx6_ccm_update_pwm_highfreq(s, true);
 }
 
@@ -649,7 +671,7 @@ static void imx6_ccm_write(void *opaque, hwaddr offset, uint64_t value,
     case CCM_CS2CDR:
     case CCM_CHSCCDR:
     case CCM_CCGR3:
-        imx6_ccm_update_ipu1_di0(s, true);
+        imx6_ccm_update_ipu1_di0(s, true, true);
         break;
     case CCM_CBCMR:
     case CCM_CBCDR:
@@ -854,7 +876,7 @@ static void imx6_analog_write(void *opaque, hwaddr offset, uint64_t value,
          index <= CCM_ANALOG_PLL_SYS_TOG) ||
         (index >= CCM_ANALOG_PFD_528 &&
          index <= CCM_ANALOG_PFD_528_TOG)) {
-        imx6_ccm_update_ipu1_di0(s, true);
+        imx6_ccm_update_ipu1_di0(s, true, true);
         imx6_ccm_update_pwm_highfreq(s, true);
     }
 }
@@ -917,6 +939,7 @@ static void imx6_ccm_init(Object *obj)
     /* Add the ANALOG as a subregion at offset 0x4000 */
     memory_region_add_subregion(&s->container, 0x4000, &s->ioanalog);
 
+    s->ldb_di0_serial_clk = qdev_init_clock_out(dev, "ldb-di0-serial");
     s->ipu1_di0_clk = qdev_init_clock_out(dev, "ipu1-di0");
     s->pwm_highfreq_clk[0] = qdev_init_clock_out(dev,
                                                   "pwm1-ipg-highfreq");

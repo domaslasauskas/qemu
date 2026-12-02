@@ -78,6 +78,7 @@
 #define ANATOP_PFD_528_TOG (ANATOP_BASE + 0x10c)
 #define IPU1_DI0_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ipu1-di0"
 #define IPU1_DI0_IPU_CLOCK_QOM_PATH "/machine/soc/ipu1/di0"
+#define LDB_DI0_SERIAL_CLOCK_QOM_PATH "/machine/soc/ccm/ldb-di0-serial"
 #define IPU1_BASE 0x02400000
 #define IPU1_CONF (IPU1_BASE + 0x00200000)
 #define IPU1_CONF_MASK 0xfe401fef
@@ -2124,6 +2125,16 @@ static void came_xts7_assert_di0_period(QTestState *qts, uint64_t hz)
     g_assert_cmpuint(qtest_clock_period(qts, IPU1_DI0_CCM_CLOCK_QOM_PATH),
                      ==, period);
     g_assert_cmpuint(qtest_clock_period(qts, IPU1_DI0_IPU_CLOCK_QOM_PATH),
+                     ==, period);
+}
+
+static void came_xts7_assert_ldb_di0_serial_period(QTestState *qts,
+                                                   uint64_t hz)
+{
+    uint64_t period = CLOCK_PERIOD_FROM_HZ(hz);
+
+    g_assert_cmpuint(qtest_clock_period(qts,
+                                        LDB_DI0_SERIAL_CLOCK_QOM_PATH),
                      ==, period);
 }
 
@@ -4940,15 +4951,18 @@ static void test_came_xts7_display_clock(void)
     uint32_t value;
 
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
     g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528), ==, 0x1018101b);
 
     came_xts7_set_di0_route(qts);
     came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
 
     /* The alternate LDB divider is 2/7 rather than 1/7. */
     value = qtest_readl(qts, CCM_CSCMR2);
     qtest_writel(qts, CCM_CSCMR2, value & ~BIT(10));
     came_xts7_assert_di0_period(qts, 100571428);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
     qtest_writel(qts, CCM_CSCMR2, value | BIT(10));
     came_xts7_assert_di0_period(qts, 50285714);
 
@@ -4956,14 +4970,25 @@ static void test_came_xts7_display_clock(void)
     value = qtest_readl(qts, CCM_CS2CDR);
     qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (2U << 9));
     came_xts7_assert_di0_period(qts, 56571428);
+    came_xts7_assert_ldb_di0_serial_period(qts, 396000000);
     qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (4U << 9));
     came_xts7_assert_di0_period(qts, 68571428);
+    came_xts7_assert_ldb_di0_serial_period(qts, 480000000);
     qtest_writel(qts, CCM_CS2CDR, (value & ~(7U << 9)) | (1U << 9));
+
+    /* The LDB source remains clocked when IPU DI0 selects another source. */
+    value = qtest_readl(qts, CCM_CHSCCDR);
+    qtest_writel(qts, CCM_CHSCCDR, value & ~7U);
+    came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
+    qtest_writel(qts, CCM_CHSCCDR, value);
+    came_xts7_assert_di0_period(qts, 50285714);
 
     /* PLL2's DIV_SELECT and PFD0 fractional divider feed the output. */
     value = qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR);
     qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR, value & ~BIT(0));
     came_xts7_assert_di0_period(qts, 45714285);
+    came_xts7_assert_ldb_di0_serial_period(qts, 320000000);
     qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR, value);
     came_xts7_assert_di0_period(qts, 50285714);
 
@@ -4971,32 +4996,42 @@ static void test_came_xts7_display_clock(void)
     qtest_writel(qts, ANATOP_PFD_528,
                  (value & ~0x3fU) | 28U);
     came_xts7_assert_di0_period(qts, 48489795);
+    came_xts7_assert_ldb_di0_serial_period(qts, 339428571);
     qtest_writel(qts, ANATOP_PFD_528, value | BIT(7));
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
     qtest_writel(qts, ANATOP_PFD_528, value);
     came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
 
     /* The ANATOP aliases reach the same CCM-backed PFD register. */
     g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528_SET), ==, value);
     qtest_writel(qts, ANATOP_PFD_528_SET, BIT(7));
     g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528) & BIT(7), ==, BIT(7));
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
     qtest_writel(qts, ANATOP_PFD_528_CLR, BIT(7));
     g_assert_cmphex(qtest_readl(qts, ANATOP_PFD_528) & BIT(7), ==, 0);
     came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
     qtest_writel(qts, ANATOP_PFD_528_TOG, BIT(7));
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
     qtest_writel(qts, ANATOP_PFD_528_TOG, BIT(7));
     came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
 
-    /* Each clock gate independently stops the modeled route. */
+    /* The IPU gate stops pixels; the LDB gate only stops the serial branch. */
     value = qtest_readl(qts, CCM_CCGR3);
     qtest_writel(qts, CCM_CCGR3, value & ~(3U << 2));
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
     qtest_writel(qts, CCM_CCGR3, value & ~(3U << 12));
-    came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
     qtest_writel(qts, CCM_CCGR3, value);
     came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
 
     /* Run-mode gates are active; the reserved 10 encoding is treated off. */
     value = qtest_readl(qts, CCM_CCGR3);
@@ -5004,10 +5039,17 @@ static void test_came_xts7_display_clock(void)
                  (value & ~((3U << 2) | (3U << 12))) |
                  (1U << 2) | (1U << 12));
     came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
     qtest_writel(qts, CCM_CCGR3,
                  (value & ~((3U << 2) | (3U << 12))) |
                  (2U << 2) | (3U << 12));
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 352000000);
+    qtest_writel(qts, CCM_CCGR3,
+                 (value & ~((3U << 2) | (3U << 12))) |
+                 (3U << 2) | (2U << 12));
+    came_xts7_assert_di0_period(qts, 50285714);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
 
     /* System reset returns PLL2_CTRL and its CCM-derived rate together. */
     value = qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR);
@@ -5018,6 +5060,7 @@ static void test_came_xts7_display_clock(void)
     g_assert_cmphex(qtest_readl(qts, ANATOP_PLL2_CTRL_ADDR), ==,
                     ANATOP_PLL_LOCK | ANATOP_PLL2_DIV_SELECT);
     came_xts7_assert_di0_period(qts, 0);
+    came_xts7_assert_ldb_di0_serial_period(qts, 0);
 
     qtest_quit(qts);
 }
@@ -5043,11 +5086,13 @@ static void test_came_xts7_display_clock_migration(void)
     qtest_writel(src, ANATOP_PLL2_CTRL_ADDR,
                  qtest_readl(src, ANATOP_PLL2_CTRL_ADDR) & ~BIT(0));
     came_xts7_assert_di0_period(src, 45714285);
+    came_xts7_assert_ldb_di0_serial_period(src, 320000000);
     g_assert_cmphex(qtest_readl(src, ANATOP_PLL2_CTRL_ADDR), ==,
                     ANATOP_PLL_LOCK);
 
     pcf8563_migrate(src, dst, uri);
     came_xts7_assert_di0_period(dst, 45714285);
+    came_xts7_assert_ldb_di0_serial_period(dst, 320000000);
     g_assert_cmphex(qtest_readl(dst, ANATOP_PLL2_CTRL_ADDR), ==,
                     ANATOP_PLL_LOCK);
     g_assert_cmphex(qtest_readl(dst, ANATOP_PFD_528), ==, 0x1018101b);
@@ -5055,9 +5100,11 @@ static void test_came_xts7_display_clock_migration(void)
     qtest_writel(dst, CCM_CSCMR2,
                  qtest_readl(dst, CCM_CSCMR2) & ~BIT(10));
     came_xts7_assert_di0_period(dst, 91428571);
+    came_xts7_assert_ldb_di0_serial_period(dst, 320000000);
     qtest_writel(dst, ANATOP_PLL2_CTRL_ADDR,
                  qtest_readl(dst, ANATOP_PLL2_CTRL_ADDR) | BIT(0));
     came_xts7_assert_di0_period(dst, 100571428);
+    came_xts7_assert_ldb_di0_serial_period(dst, 352000000);
 
     qtest_quit(dst);
     qtest_quit(src);
