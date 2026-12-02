@@ -58,6 +58,10 @@ connections are:
   compatible-family maximum; the fitted vendor remains unidentified. The
   optional ``eeprom-drive`` machine property connects a QEMU block backend;
   its first 128 bytes then supply and retain the EEPROM image.
+  QEMU migration carries the EEPROM image, address cursor and remaining
+  virtual busy interval. Source and destination must use matching EEPROM size,
+  page size, write-cycle profile, writable mode and backing-drive presence; any
+  optional backend must use consistent contents and storage semantics.
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and generic 16-bit control
   register access. The captured-kernel diagnostic boot registers the codec and
   ALSA card. Audio data flow is not modeled.
@@ -304,7 +308,10 @@ Known limitations
   after STOP and NACKs both read and write addresses during that interval.
   This is based on the compatible ST M24C01 family's specified maximum; the
   exact fitted vendor and physical cycle time remain unknown. EEPROM state is
-  not migration-tested.
+  migration-tested for the image, address cursor and remaining busy interval
+  at a completed I2C transaction boundary. External backing-store consistency,
+  aborted page-program behavior, power-loss programming and endurance remain
+  outside the model.
 * The ADV7280 control interface and captured GPIO pins are partial. STATUS1
   has no documented reset value and starts at zero by emulator policy. The
   data sheet power-up delay after supplies and control pins stabilize is not

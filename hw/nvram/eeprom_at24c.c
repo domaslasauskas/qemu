@@ -13,6 +13,7 @@
 #include "qemu/error-report.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
+#include "migration/vmstate.h"
 #include "hw/i2c/i2c.h"
 #include "hw/nvram/eeprom_at24c.h"
 #include "hw/core/qdev-properties.h"
@@ -39,6 +40,8 @@ struct EEPROMState {
     /* total size in bytes */
     uint32_t rsize;
     uint32_t page_size;
+    uint8_t writable_config;
+    uint8_t backend_config;
     /*
      * address byte number
      *  for  24c01, 24c02 size <= 256 byte, use only 1 byte
@@ -51,6 +54,7 @@ struct EEPROMState {
     bool changed;
     uint32_t write_cycle_ms;
     uint64_t busy_until_ns;
+    uint64_t busy_remaining_ns;
     /* during WRITE, # of address bytes transferred */
     uint8_t haveaddr;
 
@@ -254,6 +258,9 @@ static void at24c_eeprom_realize(DeviceState *dev, Error **errp)
         }
     }
 
+    ee->writable_config = ee->writable;
+    ee->backend_config = !!ee->blk;
+
     ee->mem = g_malloc0(ee->rsize);
 
     if (ee->blk) {
@@ -292,6 +299,57 @@ void at24c_eeprom_reset(DeviceState *state)
     ee->haveaddr = 0;
 }
 
+static int at24c_eeprom_pre_save(void *opaque)
+{
+    EEPROMState *ee = opaque;
+    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    /* Absolute virtual-clock deadlines are not portable across migration. */
+    ee->busy_remaining_ns = ee->busy_until_ns > now ?
+                            ee->busy_until_ns - now : 0;
+    return 0;
+}
+
+static int at24c_eeprom_post_load(void *opaque, int version_id)
+{
+    EEPROMState *ee = opaque;
+    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (!ee->rsize || ee->cur >= ee->rsize || ee->haveaddr > ee->asize ||
+        ee->busy_remaining_ns > (uint64_t)ee->write_cycle_ms * SCALE_MS ||
+        ee->busy_remaining_ns > UINT64_MAX - now) {
+        return -EINVAL;
+    }
+
+    ee->busy_until_ns = ee->busy_remaining_ns ?
+                        now + ee->busy_remaining_ns : 0;
+    return 0;
+}
+
+static const VMStateDescription vmstate_at24c_eeprom = {
+    .name = TYPE_AT24C_EE,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .pre_save = at24c_eeprom_pre_save,
+    .post_load = at24c_eeprom_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_I2C_SLAVE(parent_obj, EEPROMState),
+        VMSTATE_UINT32_EQUAL(rsize, EEPROMState),
+        VMSTATE_UINT32_EQUAL(page_size, EEPROMState),
+        VMSTATE_UINT32_EQUAL(write_cycle_ms, EEPROMState),
+        VMSTATE_UINT8_EQUAL(asize, EEPROMState),
+        VMSTATE_UINT8_EQUAL(writable_config, EEPROMState),
+        VMSTATE_UINT8_EQUAL(backend_config, EEPROMState),
+        VMSTATE_BOOL(writable, EEPROMState),
+        VMSTATE_VBUFFER_UINT32(mem, EEPROMState, 1, NULL, rsize),
+        VMSTATE_UINT16(cur, EEPROMState),
+        VMSTATE_BOOL(changed, EEPROMState),
+        VMSTATE_UINT8(haveaddr, EEPROMState),
+        VMSTATE_UINT64(busy_remaining_ns, EEPROMState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const Property at24c_eeprom_props[] = {
     DEFINE_PROP_UINT32("rom-size", EEPROMState, rsize, 0),
     DEFINE_PROP_UINT32("page-size", EEPROMState, page_size, 0),
@@ -308,6 +366,7 @@ void at24c_eeprom_class_init(ObjectClass *klass, const void *data)
     I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
 
     dc->realize = &at24c_eeprom_realize;
+    dc->vmsd = &vmstate_at24c_eeprom;
     k->event = &at24c_eeprom_event;
     k->restart = &at24c_eeprom_restart;
     k->recv = &at24c_eeprom_recv;

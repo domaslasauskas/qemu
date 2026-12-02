@@ -1524,6 +1524,45 @@ static void came_xts7_wait_migration_complete(QTestState *qts)
     }
 }
 
+static void came_xts7_expect_incoming_failure(const char *uri,
+                                              const char *reason)
+{
+    const char *qemu = g_getenv("QTEST_QEMU_BINARY");
+    gchar *stderr_output = NULL;
+    gchar *stdout_output = NULL;
+    gchar **argv = g_new0(gchar *, 14);
+    gint wait_status;
+    GError *error = NULL;
+
+    g_assert_nonnull(qemu);
+    argv[0] = g_strdup(qemu);
+    argv[1] = g_strdup("-machine");
+    argv[2] = g_strdup("came-xts7");
+    argv[3] = g_strdup("-m");
+    argv[4] = g_strdup("16M");
+    argv[5] = g_strdup("-incoming");
+    argv[6] = g_strdup(uri);
+    argv[7] = g_strdup("-global");
+    argv[8] = g_strdup("at24c-eeprom.writable=false");
+    argv[9] = g_strdup("-accel");
+    argv[10] = g_strdup("qtest");
+    argv[11] = g_strdup("-display");
+    argv[12] = g_strdup("none");
+    g_assert_true(g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
+                               &stdout_output, &stderr_output, &wait_status,
+                               &error));
+    g_assert_no_error(error);
+    g_assert_false(g_spawn_check_exit_status(wait_status, &error));
+    g_assert_nonnull(error);
+    g_clear_error(&error);
+    g_test_message("incoming migration stderr: %s", stderr_output);
+    g_assert_nonnull(strstr(stderr_output, reason));
+
+    g_free(stdout_output);
+    g_free(stderr_output);
+    g_strfreev(argv);
+}
+
 static void pcf8563_migrate(QTestState *src, QTestState *dst,
                             const char *uri)
 {
@@ -2077,6 +2116,91 @@ static void test_came_xts7_eeprom_persistence(void)
 
     unlink(path);
     g_free(path);
+}
+
+static void test_came_xts7_eeprom_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    uint8_t expected[128];
+    uint8_t actual[128];
+    uint8_t write[] = { 0x30, 0xa5, 0x5a };
+    uint8_t cursor_value;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    IMXI2C src_i2c;
+    IMXI2C dst_i2c;
+
+    fd = g_file_open_tmp("came-xts7-eeprom-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_init("-machine came-xts7 -m 16M -rtc clock=vm");
+    dst = qtest_init("-machine came-xts7 -m 16M -rtc clock=vm "
+                     "-incoming defer");
+    imx_i2c_init(&src_i2c, src, I2C2_BASE);
+    imx_i2c_init(&dst_i2c, dst, I2C2_BASE);
+    came_xts7_eeprom_seed(expected);
+
+    /* AT24_MIGRATION_BUSY: migrate during the post-STOP busy period. */
+    src_i2c.parent.send(&src_i2c.parent, AT24C01_ADDR, write,
+                        sizeof(write));
+    expected[0x30] = write[1];
+    expected[0x31] = write[2];
+    qtest_clock_step(src, 2000000);
+
+    pcf8563_migrate(src, dst, uri);
+
+    came_xts7_eeprom_address_expect_nack(&dst_i2c, false);
+    came_xts7_eeprom_address_expect_nack(&dst_i2c, true);
+    qtest_clock_step(dst, 2999999);
+    came_xts7_eeprom_address_expect_nack(&dst_i2c, false);
+    came_xts7_eeprom_address_expect_nack(&dst_i2c, true);
+    qtest_clock_step(dst, 1);
+    came_xts7_eeprom_address_expect_ack(&dst_i2c);
+
+    /* The pointer advanced to 0x32 and the complete image moved with it. */
+    dst_i2c.parent.recv(&dst_i2c.parent, AT24C01_ADDR, &cursor_value, 1);
+    g_assert_cmphex(cursor_value, ==, expected[0x32]);
+    came_xts7_eeprom_read(&dst_i2c, actual);
+    g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
+static void test_came_xts7_eeprom_migration_config_mismatch(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+
+    fd = g_file_open_tmp("came-xts7-eeprom-config-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_init("-machine came-xts7 -m 16M");
+    qtest_qmp_assert_success(src,
+                             "{ 'execute': 'migrate',"
+                             " 'arguments': { 'uri': %s } }", uri);
+    qtest_qmp_eventwait(src, "STOP");
+    came_xts7_wait_migration_complete(src);
+    came_xts7_expect_incoming_failure(
+        uri, "device 'at24c-eeprom': 0 != 1");
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
 }
 
 static void qtest_qom_set_uint32(QTestState *qts, const char *path,
@@ -5430,6 +5554,10 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/eeprom", test_came_xts7_eeprom);
     qtest_add_func("came-xts7/eeprom-persistence",
                    test_came_xts7_eeprom_persistence);
+    qtest_add_func("came-xts7/eeprom-migration",
+                   test_came_xts7_eeprom_migration);
+    qtest_add_func("came-xts7/eeprom-migration-config-mismatch",
+                   test_came_xts7_eeprom_migration_config_mismatch);
     qtest_add_func("came-xts7/st1633i", test_came_xts7_st1633i);
     qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);
     qtest_add_func("came-xts7/sgtl5000", test_came_xts7_sgtl5000);
