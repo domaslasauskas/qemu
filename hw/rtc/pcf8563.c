@@ -5,6 +5,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/resettable.h"
 #include "hw/core/irq.h"
 #include "hw/i2c/i2c.h"
@@ -65,12 +66,32 @@ struct PCF8563State {
     QEMUTimer *countdown_timer;
     QEMUTimer *pulse_timer;
     qemu_irq int_n;
+    Clock *clkout;
     bool alarm_match;
     uint8_t timer_load;
     bool timer_pulse_active;
     int64_t countdown_remaining_ns;
     int64_t pulse_remaining_ns;
 };
+
+static void pcf8563_update_clkout(PCF8563State *s, bool propagate)
+{
+    static const unsigned rates[] = { 32768, 1024, 32, 1 };
+    uint8_t control = s->regs[PCF8563_CLKOUT];
+    unsigned hz = (control & 0x80) ? rates[control & 0x03] : 0;
+
+    if ((s->regs[PCF8563_ST1] & PCF8563_ST1_STOP) &&
+        (control & 0x03)) {
+        hz = 0;
+    }
+
+    if (propagate) {
+        clock_update_hz(s->clkout, hz);
+    } else {
+        clock_set_hz(s->clkout, hz);
+    }
+    trace_pcf8563_clkout_state(control, hz);
+}
 
 static void pcf8563_capture_time(PCF8563State *s)
 {
@@ -337,6 +358,7 @@ static uint8_t pcf8563_recv(I2CSlave *i2c)
     switch (s->ptr) {
     case PCF8563_ST1 ... PCF8563_YR:
     case PCF8563_AMN ... PCF8563_ADW:
+    case PCF8563_CLKOUT:
     case PCF8563_TIMER_CONTROL ... PCF8563_TIMER_VALUE:
         value = s->regs[s->ptr];
         break;
@@ -454,6 +476,7 @@ static int pcf8563_send(I2CSlave *i2c, uint8_t data)
         pcf8563_alarm_reschedule(s);
         if (was_stopped != stop) {
             pcf8563_countdown_arm(s);
+            pcf8563_update_clkout(s, true);
         }
         break;
     }
@@ -484,6 +507,10 @@ static int pcf8563_send(I2CSlave *i2c, uint8_t data)
         }
         s->regs[s->ptr] = data;
         pcf8563_alarm_reschedule(s);
+        break;
+    case PCF8563_CLKOUT:
+        s->regs[PCF8563_CLKOUT] = data & 0x83;
+        pcf8563_update_clkout(s, true);
         break;
     case PCF8563_TIMER_CONTROL: {
         uint8_t old = s->regs[PCF8563_TIMER_CONTROL];
@@ -536,6 +563,7 @@ static void pcf8563_reset_hold(Object *obj, ResetType type)
     s->regs[PCF8563_ADM] |= 0x80;
     s->regs[PCF8563_ADW] |= 0x80;
     s->regs[PCF8563_CLKOUT] = (s->regs[PCF8563_CLKOUT] & 0x7c) | 0x80;
+    pcf8563_update_clkout(s, true);
     s->regs[PCF8563_TIMER_CONTROL] =
         (s->regs[PCF8563_TIMER_CONTROL] & 0x7c) | 0x03;
     s->ptr = 0;
@@ -594,6 +622,7 @@ static int pcf8563_post_load(void *opaque, int version_id)
         }
     }
     pcf8563_update_irq(s);
+    pcf8563_update_clkout(s, false);
     pcf8563_alarm_reschedule(s);
     return 0;
 }
@@ -605,6 +634,7 @@ static void pcf8563_init(Object *obj)
     s->alarm_timer = timer_new_ns(rtc_clock, pcf8563_alarm_timer, s);
     s->countdown_timer = timer_new_ns(rtc_clock, pcf8563_countdown_tick, s);
     s->pulse_timer = timer_new_ns(rtc_clock, pcf8563_pulse_expire, s);
+    s->clkout = qdev_init_clock_out(DEVICE(s), "clkout");
     qdev_init_gpio_out_named(DEVICE(s), &s->int_n, "int_n", 1);
 }
 

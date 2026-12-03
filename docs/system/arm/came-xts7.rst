@@ -42,10 +42,14 @@ connections are:
   as rtc1 and the separate PCF8563 as rtc0. Silicon reset values are unknown.
 * I2C2 address ``0x51``: PCF8563 clock/calendar and the documented alarm
   comparator, AF flag, countdown timer, timer-expiry flag and active-low INT
-  output. The generic countdown supports the four documented source rates and
-  level or pulse timer interrupts; remaining countdown and pulse deadlines
-  survive migration. The board does not connect INT because the captured
-  device tree contains no PCF8563 interrupt route.
+  output. The existing device also models CLKOUT_control and exposes the
+  selected 32768, 1024, 32 or 1 Hz rate through a QEMU clock output. While
+  STOP is set, the model keeps 32768 Hz available and reports 0 Hz for divided
+  rates, inferred from the stopped divider chain. The
+  generic countdown supports the four documented source rates and level or
+  pulse timer interrupts; remaining countdown and pulse deadlines survive
+  migration. The board does not connect INT or CLKOUT because the captured
+  device tree contains no PCF8563 interrupt or clock route.
 * I2C2 address ``0x52``: writable 128-byte 24C01-compatible EEPROM seeded
   from the captured board image. With no backing drive, writes remain in
   memory across a guest reset but are not persisted across QEMU process
@@ -296,10 +300,12 @@ Known limitations
   Wi-Fi networking. Generic SDIO pending-function, DAT1, SDHCI ``CARD_INT``
   and USDHC2/GIC delivery are modeled, but 4-bit interrupt-period timing and
   other pin-level clock behavior are not.
-* The PCF8563 clock output, low-voltage detection and INT
-  open-drain/high-impedance behavior are not modeled. Alarm and countdown
-  behavior are datasheet-based generic support; the captured Linux driver does
-  not use them, and the board interrupt destination is unknown.
+* The PCF8563 CLKOUT QEMU clock carries frequency only; waveform phase/duty and
+  physical open-drain/high-impedance pin behavior are not modeled. The board
+  does not connect this output, and the captured Linux driver does not
+  configure it. Low-voltage detection and INT electrical behavior are also
+  unmodeled; the board interrupt destination is unknown. Alarm and countdown
+  behavior are generic datasheet-based support and are not used by the driver.
 * SNVS secure IRQ SPI 20, LPWUI wake/power effects, periodic alarm,
   glitch-detection behavior, unexplained LPSR bit 30, silicon reset values and
   other SNVS control/status functions are not modeled.
@@ -349,9 +355,9 @@ SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification,
 rejected transfers, the CSR function-1 page-backed windows, CMD0/system-reset
-policy and migration, the SDIO pending-function/DAT1/CARD_INT/GIC path,
-migration, RTC reset and calendar behavior, PCF8563 alarm/countdown/migration,
-the PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
+policy and migration; the SDIO pending-function/DAT1/CARD_INT/GIC path;
+RTC reset and calendar behavior; PCF8563 alarm/countdown/CLKOUT and migration;
+PWM channel reset values, PWM3 FIFO, FE interrupt, SWR and migration,
 the CCM-gated PWM high-frequency inputs, target PWM3 66 MHz rate, CCGR4 gates,
 selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
 changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,

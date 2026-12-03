@@ -1577,6 +1577,126 @@ static void pcf8563_migrate(QTestState *src, QTestState *dst,
     qtest_qmp_eventwait(dst, "RESUME");
 }
 
+static uint64_t pcf8563_clkout_period(QTestState *qts)
+{
+    QDict *response = qtest_qmp(qts,
+        "{ 'execute': 'qom-get', 'arguments': { 'path': %s,"
+        " 'property': %s } }", PCF8563_QOM_PATH "/clkout",
+        "qtest-clock-period");
+    uint64_t period;
+
+    g_assert_false(qdict_haskey(response, "error"));
+    period = qdict_get_int(response, "return");
+    qobject_unref(response);
+    return period;
+}
+
+static void test_came_xts7_rtc_clkout(void)
+{
+    static const uint8_t controls[] = { 0x80, 0x81, 0x82, 0x83 };
+    static const uint32_t rates[] = { 32768, 1024, 32, 1 };
+    gchar *trace_path = NULL;
+    gchar *migration_path = NULL;
+    gchar *uri;
+    gchar *trace;
+    uint8_t value;
+    int trace_fd;
+    int migration_fd;
+    QTestState *src;
+    QTestState *dst;
+    IMXI2C src_i2c;
+    IMXI2C dst_i2c;
+    size_t i;
+
+    trace_fd = g_file_open_tmp("came-xts7-clkout-trace-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    src = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=pcf8563_clkout_state "
+                      "-trace file=%s", trace_path);
+
+    migration_fd = g_file_open_tmp("came-xts7-clkout-migration-XXXXXX",
+                                   &migration_path, NULL);
+    g_assert_cmpint(migration_fd, >=, 0);
+    close(migration_fd);
+    unlink(migration_path);
+    uri = g_strdup_printf("file:%s", migration_path);
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    imx_i2c_init(&src_i2c, src, I2C2_BASE);
+    imx_i2c_init(&dst_i2c, dst, I2C2_BASE);
+
+    pcf8563_i2c_read(&src_i2c, 0x0d, &value, 1);
+    g_assert_cmphex(value, ==, 0x80);
+    g_assert_cmpuint(pcf8563_clkout_period(src), ==,
+                     CLOCK_PERIOD_FROM_HZ(32768));
+    for (i = 0; i < ARRAY_SIZE(controls); i++) {
+        pcf8563_i2c_write(&src_i2c, 0x0d, &controls[i], 1);
+        pcf8563_i2c_read(&src_i2c, 0x0d, &value, 1);
+        g_assert_cmphex(value, ==, controls[i]);
+        g_assert_cmpuint(pcf8563_clkout_period(src), ==,
+                         CLOCK_PERIOD_FROM_HZ(rates[i]));
+    }
+
+    value = 0xff;
+    pcf8563_i2c_write(&src_i2c, 0x0d, &value, 1);
+    pcf8563_i2c_read(&src_i2c, 0x0d, &value, 1);
+    g_assert_cmphex(value, ==, 0x83);
+    g_assert_cmpuint(pcf8563_clkout_period(src), ==, CLOCK_PERIOD_FROM_HZ(1));
+
+    value = 0x03;
+    pcf8563_i2c_write(&src_i2c, 0x0d, &value, 1);
+    pcf8563_i2c_read(&src_i2c, 0x0d, &value, 1);
+    g_assert_cmphex(value, ==, 0x03);
+    g_assert_cmpuint(pcf8563_clkout_period(src), ==, 0);
+
+    for (i = 0; i < ARRAY_SIZE(controls); i++) {
+        uint64_t expected = i ? 0 : CLOCK_PERIOD_FROM_HZ(rates[i]);
+
+        pcf8563_i2c_write(&src_i2c, 0x0d, &controls[i], 1);
+        value = 0x20;
+        pcf8563_i2c_write(&src_i2c, 0x00, &value, 1);
+        g_assert_cmpuint(pcf8563_clkout_period(src), ==, expected);
+        pcf8563_i2c_write(&src_i2c, 0x0d, &controls[i], 1);
+        g_assert_cmpuint(pcf8563_clkout_period(src), ==, expected);
+        value = 0;
+        pcf8563_i2c_write(&src_i2c, 0x00, &value, 1);
+        g_assert_cmpuint(pcf8563_clkout_period(src), ==,
+                         CLOCK_PERIOD_FROM_HZ(rates[i]));
+    }
+
+    value = 0x82;
+    pcf8563_i2c_write(&src_i2c, 0x0d, &value, 1);
+    value = 0x20;
+    pcf8563_i2c_write(&src_i2c, 0x00, &value, 1);
+    g_assert_cmpuint(pcf8563_clkout_period(src), ==, 0);
+    pcf8563_migrate(src, dst, uri);
+    pcf8563_i2c_read(&dst_i2c, 0x0d, &value, 1);
+    g_assert_cmphex(value, ==, 0x82);
+    g_assert_cmpuint(pcf8563_clkout_period(dst), ==, 0);
+    value = 0;
+    pcf8563_i2c_write(&dst_i2c, 0x00, &value, 1);
+    g_assert_cmpuint(pcf8563_clkout_period(dst), ==, CLOCK_PERIOD_FROM_HZ(32));
+
+    qtest_qmp_assert_success(dst, "{ 'execute': 'system_reset' }");
+    pcf8563_i2c_read(&dst_i2c, 0x0d, &value, 1);
+    g_assert_cmphex(value, ==, 0x80);
+    g_assert_cmpuint(pcf8563_clkout_period(dst), ==,
+                     CLOCK_PERIOD_FROM_HZ(32768));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "frequency 1024 Hz"));
+    g_assert_nonnull(strstr(trace, "frequency 0 Hz"));
+    g_free(trace);
+    unlink(trace_path);
+    unlink(migration_path);
+    g_free(trace_path);
+    g_free(migration_path);
+    g_free(uri);
+}
+
 static void test_came_xts7_rtc_timer_migration_countdown(void)
 {
     gchar *path = NULL;
@@ -5627,6 +5747,7 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/rtc", test_came_xts7_rtc);
     qtest_add_func("came-xts7/rtc-alarm", test_came_xts7_rtc_alarm);
     qtest_add_func("came-xts7/rtc-timer", test_came_xts7_rtc_timer);
+    qtest_add_func("came-xts7/rtc-clkout", test_came_xts7_rtc_clkout);
     qtest_add_func("came-xts7/rtc-timer-migration-countdown",
                    test_came_xts7_rtc_timer_migration_countdown);
     qtest_add_func("came-xts7/rtc-timer-migration-pulse",
