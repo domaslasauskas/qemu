@@ -432,7 +432,12 @@ Known limitations
   ``rx0-dma-req``. Captured ``dmas`` maps RX0 to event 37 and TX0
   to event 38; ``fsl,ssi-dma-events`` is ordered TX0,RX0. The request outputs
   are not consumed by SDMA, whose event scheduling, channel dispatch and transfers
-  remain unmodeled. STX0 writes and decoded RX input update SFCSR counts up to
+  remain unmodeled. Read-only checks on the target show SSI1 RX event 37 enabled
+  for SDMA channel 2 and TX event 38 for channel 1, both with nonzero priority,
+  while playback and capture are active and FIFO0 counts vary. The SDMA IRQ
+  also advances, but these observations do not include a descriptor/buffer
+  progress trace or sample bytes, so they do not prove SSI-to-SDMA data
+  attribution. STX0 writes and decoded RX input update SFCSR counts up to
   the documented one-word holding register or 15-word FIFO capacities. SRX0
   reads remove the oldest queued word; overflow drops input and sets ROE0
   until W1C. Clearing SSIEN resets occupancy. TDE0/TDE1 clear after a write
