@@ -114,8 +114,14 @@ pixel transfer and visible backlight/display output remain unsupported.
 
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
-and probe-time register semantics. It records the captured I2S-slave format
-and FIFO watermarks but does not move samples or assert an SSI interrupt.
+and probe-time register semantics. STX0 tracks one-word or FIFO0 occupancy in
+SFCSR.TFCNT0, clearing SSIEN resets modeled occupancy, and SISR projects FIFO0
+empty status against TFWM0. The projection is synchronous on read; silicon
+updates status after the next SSI word's first bit, which requires clocks and
+transfer timing not present in this subset. TDE0 remains clear after a write
+because this model has no transmit shift/drain engine; FIFO1 status retains its
+reset values. Sample payload, clocks, draining, IRQ and SDMA requests, RX, and
+codec audio remain unmodeled.
 The same SoC maps a partial ``TYPE_IMX6_ASRC`` child at ``0x02034000`` and
 connects GIC SPI 50. It retains the captured Linux initialization words for
 ASRCTR, ASRIER, ASRPM1–5, ASRTFR1, ASR76K and ASR56K; ASRTFR1 implements the
@@ -179,8 +185,9 @@ which candidate was present in that QEMU guest run; it is not a byte capture
 from the physical XTS7. The physical device reports firmware version 3.1, but
 its firmware bytes have not been read. The model still copies bytes and does
 not execute them; qtests use synthetic descriptors and do not claim a captured
-script payload. SSI FIFO/status behavior, clocks and codec audio remain
-unmodeled.
+script payload. SSI FIFO/status behavior is partial: TX0 occupancy and SISR
+FIFO0 empty status are modeled, while payload storage, shifting/draining,
+IRQ/DMA and codec audio remain unmodeled.
 
 The SDIO model supports card discovery, the observed vendor/product identity,
 chip-version reads, the driver's two page selectors and sparse memory-backed
@@ -368,10 +375,15 @@ Known limitations
   gestures or multi-contact behavior; reset pulse timing is immediate. The
   SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
   initialization register subset. SSI1 models the captured probe controls and
-  bounded TX FIFO0 occupancy: STX0 writes update the SFCSR count up to the
-  documented one-word holding register or 15-word FIFO capacity. It does not
-  shift samples, drain the FIFO, generate status/IRQ or SDMA requests, or route
-  I2S data to the codec. Analog audio, ASRC conversion, SDMA script execution
+  bounded TX FIFO0 occupancy and SISR.TFE0 watermark status: STX0 writes update
+  the SFCSR count up to the documented one-word holding register or 15-word
+  FIFO capacity. Clearing SSIEN resets occupancy. TDE0 clears after a write
+  and cannot reassert without a shift engine; FIFO1 status retains reset values
+  and other causes remain zero by policy. Status is projected synchronously on
+  reads, without silicon's next-word-first-bit update timing. With FIFO0
+  disabled, TFE0 remains high by policy. SSI does not shift
+  samples, drain the FIFO, generate IRQ or SDMA requests, or route I2S data to
+  the codec. Analog audio, ASRC conversion, SDMA script execution
   beyond the bounded channel-0 PM copy, and general descriptor scheduling are
   also not modeled.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
@@ -387,8 +399,8 @@ The board qtest checks machine topology, the captured AT24C01 image,
 16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
 ADV7280 I2C defaults/map/reset/power
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
-control transfers, SSI1 probe setup and TX FIFO0 occupancy, AUDMUX/ASRC/SDMA
-register and channel-0 PM-copy behavior,
+control transfers, SSI1 probe setup, TX FIFO0 occupancy and TFE0 watermark
+status, AUDMUX/ASRC/SDMA register behavior and channel-0 PM-copy behavior,
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification,

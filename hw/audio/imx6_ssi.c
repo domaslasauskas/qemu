@@ -15,6 +15,7 @@
 
 #define IMX6_SSI_STX0            0x00
 #define IMX6_SSI_SCR             0x10
+#define IMX6_SSI_SISR            0x14
 #define IMX6_SSI_STCR            0x1c
 #define IMX6_SSI_SRCR            0x20
 #define IMX6_SSI_SFCSR           0x2c
@@ -26,6 +27,11 @@
 #define IMX6_SSI_SFCSR_TFCNT0_SHIFT 8
 #define IMX6_SSI_STCR_TFEN0       (1U << 7)
 #define IMX6_SSI_SCR_SSIEN        (1U << 0)
+#define IMX6_SSI_SISR_TFE0        (1U << 0)
+#define IMX6_SSI_SISR_TFE1        (1U << 1)
+#define IMX6_SSI_SISR_TDE0        (1U << 12)
+#define IMX6_SSI_SISR_TDE1        (1U << 13)
+#define IMX6_SSI_SFCSR_TFWM0_MASK 0xf
 
 static uint64_t imx6_ssi_register_read_post(RegisterInfo *reg,
                                              uint64_t value);
@@ -42,6 +48,25 @@ struct IMX6SSIState {
     uint64_t unimp_writes[IMX6_SSI_UNIMP_WORDS];
     qemu_irq irq;
 };
+
+static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
+{
+    /* Status is projected at read; SSI serial-bit timing is not modeled. */
+    uint32_t value = IMX6_SSI_SISR_TFE1 | IMX6_SSI_SISR_TDE1;
+    uint32_t watermark = s->regs[3] & IMX6_SSI_SFCSR_TFWM0_MASK;
+    uint32_t empty_slots = IMX6_SSI_TX_FIFO_DEPTH - s->tx0_count;
+
+    /* TDE0 clears on STX0 writes; occupancy tracks it without a drain path. */
+    if (s->tx0_count == 0) {
+        value |= IMX6_SSI_SISR_TDE0;
+    }
+    /* TFE0 uses TFWM0 for enabled FIFO0; disabled mode keeps the reset bit. */
+    if (!(s->regs[1] & IMX6_SSI_STCR_TFEN0) ||
+        empty_slots >= watermark) {
+        value |= IMX6_SSI_SISR_TFE0;
+    }
+    return value;
+}
 
 static const RegisterAccessInfo imx6_ssi_reg_access[IMX6_SSI_REG_COUNT] = {
     {
@@ -117,6 +142,12 @@ static uint64_t imx6_ssi_register_read_post(RegisterInfo *reg,
 
 static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
 {
+    IMX6SSIState *s = reg->opaque;
+
+    if (reg->access->addr == IMX6_SSI_SCR &&
+        !(value & IMX6_SSI_SCR_SSIEN)) {
+        s->tx0_count = 0;
+    }
     trace_imx6_ssi_register_write(reg->access->addr, value);
 }
 
@@ -153,6 +184,13 @@ static uint64_t imx6_ssi_read(void *opaque, hwaddr offset, unsigned size)
     if (index >= 0) {
         return register_read(&s->reg_info[index], UINT32_MAX,
                              TYPE_IMX6_SSI, false);
+    }
+
+    if (offset == IMX6_SSI_SISR) {
+        uint32_t value = imx6_ssi_sisr_read(s);
+
+        trace_imx6_ssi_register_read(offset, value);
+        return value;
     }
 
     if (imx6_ssi_first_unimp_access(s, offset, false)) {
