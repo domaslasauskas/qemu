@@ -172,9 +172,13 @@ Done; descriptors with their interrupt flag set raise ``H_INTR[0]`` and GIC
 SPI 2, which the guest clears with W1C. This does not execute SDMA scripts,
 load channel contexts, schedule other channels, route peripheral requests or
 provide a general DMA engine. The exact expected firmware file was absent from
-the inspected p2 root partition; the diagnostic boot nevertheless presented
-runtime bytes to the loader. The payload source was not independently
-extracted or hashed. Qtests use synthetic bytes and do not claim a captured
+the inspected p2 root partition. A diagnostic QEMU boot's 932-short channel-0
+transfer was dumped from guest RAM and exactly matches the RAM-code payload in
+the NXP Linux 3.14.28 branch's version 3.1 firmware candidate. This establishes
+which candidate was present in that QEMU guest run; it is not a byte capture
+from the physical XTS7. The physical device reports firmware version 3.1, but
+its firmware bytes have not been read. The model still copies bytes and does
+not execute them; qtests use synthetic descriptors and do not claim a captured
 script payload. SSI FIFO/status behavior, clocks and codec audio remain
 unmodeled.
 
