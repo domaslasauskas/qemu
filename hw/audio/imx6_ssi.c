@@ -45,6 +45,8 @@
 #define IMX6_SSI_SISR_TFE0        (1U << 0)
 #define IMX6_SSI_SISR_TFE1        (1U << 1)
 #define IMX6_SSI_SISR_RFF0        (1U << 2)
+#define IMX6_SSI_SISR_RLS         (1U << 4)
+#define IMX6_SSI_SISR_TLS         (1U << 5)
 #define IMX6_SSI_SISR_ROE0        (1U << 10)
 #define IMX6_SSI_SISR_TDE0        (1U << 12)
 #define IMX6_SSI_SISR_TDE1        (1U << 13)
@@ -52,6 +54,8 @@
 #define IMX6_SSI_SIER_TFE0IE      (1U << 0)
 #define IMX6_SSI_SIER_TFE1IE      (1U << 1)
 #define IMX6_SSI_SIER_RFF0IE      (1U << 2)
+#define IMX6_SSI_SIER_RLSIE       (1U << 4)
+#define IMX6_SSI_SIER_TLSIE       (1U << 5)
 #define IMX6_SSI_SIER_ROE0IE      (1U << 10)
 #define IMX6_SSI_SIER_TDE0IE      (1U << 12)
 #define IMX6_SSI_SIER_TDE1IE      (1U << 13)
@@ -81,6 +85,8 @@ struct IMX6SSIState {
     uint8_t rx0_head;
     uint8_t rx0_count;
     bool rx0_overrun;
+    bool tls;
+    bool rls;
     uint32_t rx0_input_word;
     RegisterInfo reg_info[IMX6_SSI_REG_COUNT];
     RegisterInfo sier_reg_info;
@@ -95,7 +101,7 @@ struct IMX6SSIState {
 
 static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
 {
-    /* Status is projected at read; SSI serial-bit timing is not modeled. */
+    /* Side-effect-free projection used by IRQ logic and SISR MMIO reads. */
     uint32_t value = IMX6_SSI_SISR_TFE1 | IMX6_SSI_SISR_TDE1;
     uint32_t watermark = s->regs[3] & IMX6_SSI_SFCSR_TFWM0_MASK;
     uint32_t rx_watermark = (s->regs[3] >> IMX6_SSI_SFCSR_RFWM0_SHIFT) &
@@ -136,6 +142,12 @@ static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
     if (s->rx0_overrun) {
         value |= IMX6_SSI_SISR_ROE0;
     }
+    if (s->tls) {
+        value |= IMX6_SSI_SISR_TLS;
+    }
+    if (s->rls) {
+        value |= IMX6_SSI_SISR_RLS;
+    }
     return value;
 }
 
@@ -148,6 +160,7 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
     bool irq = false;
     bool rx_irq = false;
     bool tx1_irq = false;
+    bool last_slot_irq;
     bool dma_req;
     bool rx_dma_req;
 
@@ -186,8 +199,15 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
                    (s->sier & IMX6_SSI_SIER_RDR0IE)));
     }
 
-    qemu_set_irq(s->irq, irq || tx1_irq || rx_irq);
-    trace_imx6_ssi_irq(irq || tx1_irq || rx_irq);
+    last_slot_irq = ((status & IMX6_SSI_SISR_TLS) &&
+                     (s->sier & IMX6_SSI_SIER_TIE) &&
+                     (s->sier & IMX6_SSI_SIER_TLSIE)) ||
+                    ((status & IMX6_SSI_SISR_RLS) &&
+                     (s->sier & IMX6_SSI_SIER_RIE) &&
+                     (s->sier & IMX6_SSI_SIER_RLSIE));
+
+    qemu_set_irq(s->irq, irq || tx1_irq || rx_irq || last_slot_irq);
+    trace_imx6_ssi_irq(irq || tx1_irq || rx_irq || last_slot_irq);
     trace_imx6_ssi_rx_irq(rx_irq);
 
     /* TDMAE is shared: either transmitter FIFO can request service. */
@@ -263,6 +283,67 @@ static void imx6_ssi_set_rx0_input_word(Object *obj, Visitor *v,
     }
     IMX6_SSI(obj)->rx0_input_word = value;
     imx6_ssi_rx0_push(IMX6_SSI(obj), value);
+}
+
+static void imx6_ssi_get_tx_last_slot(Object *obj, Visitor *v,
+                                      const char *name, void *opaque,
+                                      Error **errp)
+{
+    bool value = IMX6_SSI(obj)->tls;
+
+    visit_type_bool(v, name, &value, errp);
+}
+
+static void imx6_ssi_set_tx_last_slot(Object *obj, Visitor *v,
+                                      const char *name, void *opaque,
+                                      Error **errp)
+{
+    IMX6SSIState *s = IMX6_SSI(obj);
+    bool value;
+    bool accepted;
+
+    if (!visit_type_bool(v, name, &value, errp) || !value) {
+        return;
+    }
+
+    /* A true property write injects an event; false does not clear status. */
+    accepted = (s->regs[0] & (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE)) ==
+               (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE);
+    if (accepted) {
+        s->tls = true;
+        imx6_ssi_update_irq(s);
+    }
+    trace_imx6_ssi_last_slot_input(true, accepted, s->tls);
+}
+
+static void imx6_ssi_get_rx_last_slot(Object *obj, Visitor *v,
+                                      const char *name, void *opaque,
+                                      Error **errp)
+{
+    bool value = IMX6_SSI(obj)->rls;
+
+    visit_type_bool(v, name, &value, errp);
+}
+
+static void imx6_ssi_set_rx_last_slot(Object *obj, Visitor *v,
+                                      const char *name, void *opaque,
+                                      Error **errp)
+{
+    IMX6SSIState *s = IMX6_SSI(obj);
+    bool value;
+    bool accepted;
+
+    if (!visit_type_bool(v, name, &value, errp) || !value) {
+        return;
+    }
+
+    accepted = (s->regs[0] & (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_RE)) ==
+               (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_RE);
+    if (accepted) {
+        s->rls = true;
+        imx6_ssi_update_irq(s);
+    }
+    trace_imx6_ssi_last_slot_input(false, accepted, s->rls);
 }
 
 static const RegisterAccessInfo imx6_ssi_reg_access[IMX6_SSI_REG_COUNT] = {
@@ -359,6 +440,8 @@ static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
         s->rx0_head = 0;
         s->rx0_count = 0;
         s->rx0_overrun = false;
+        s->tls = false;
+        s->rls = false;
     }
     trace_imx6_ssi_register_write(reg->access->addr, value);
     imx6_ssi_update_irq(s);
@@ -423,6 +506,12 @@ static uint64_t imx6_ssi_read(void *opaque, hwaddr offset, unsigned size)
         uint32_t value = imx6_ssi_sisr_read(s);
 
         trace_imx6_ssi_register_read(offset, value);
+        /* The manual defines both last-slot flags as clear-on-read. */
+        if (value & (IMX6_SSI_SISR_TLS | IMX6_SSI_SISR_RLS)) {
+            s->tls = false;
+            s->rls = false;
+            imx6_ssi_update_irq(s);
+        }
         return value;
     }
 
@@ -550,6 +639,8 @@ static void imx6_ssi_reset(DeviceState *dev)
     s->rx0_head = 0;
     s->rx0_count = 0;
     s->rx0_overrun = false;
+    s->tls = false;
+    s->rls = false;
     s->rx0_input_word = 0;
     memset(s->rx0_fifo, 0, sizeof(s->rx0_fifo));
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
@@ -574,7 +665,7 @@ static int imx6_ssi_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_ssi = {
     .name = TYPE_IMX6_SSI,
-    .version_id = 5,
+    .version_id = 6,
     .minimum_version_id = 1,
     .post_load = imx6_ssi_post_load,
     .fields = (const VMStateField[]) {
@@ -587,6 +678,8 @@ static const VMStateDescription vmstate_imx6_ssi = {
         VMSTATE_UINT8_V(rx0_count, IMX6SSIState, 4),
         VMSTATE_BOOL_V(rx0_overrun, IMX6SSIState, 4),
         VMSTATE_UINT8_V(tx1_count, IMX6SSIState, 5),
+        VMSTATE_BOOL_V(tls, IMX6SSIState, 6),
+        VMSTATE_BOOL_V(rls, IMX6SSIState, 6),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -627,7 +720,7 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_ssi_reset);
     dc->vmsd = &vmstate_imx6_ssi;
-    dc->desc = "i.MX6 SSI v1 (FIFO0 RX/TX and FIFO1 TX subset)";
+    dc->desc = "i.MX6 SSI v1 (FIFO0 RX/TX, FIFO1 TX, TLS/RLS subset)";
     object_class_property_add(klass, "rx0-input-word", "uint32",
                               &uint32_type_info,
                               imx6_ssi_get_rx0_input_word,
@@ -635,6 +728,20 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
                               NULL, NULL);
     object_class_property_set_description(klass, "rx0-input-word",
         "Host-side decoded RX0 sample input; no board codec source is connected");
+    object_class_property_add(klass, "tx-last-slot", "bool",
+                              &bool_type_info,
+                              imx6_ssi_get_tx_last_slot,
+                              imx6_ssi_set_tx_last_slot,
+                              NULL, NULL);
+    object_class_property_set_description(klass, "tx-last-slot",
+        "Host-injected TX last-slot event while SSIEN and TE are enabled; no frame timing is modeled");
+    object_class_property_add(klass, "rx-last-slot", "bool",
+                              &bool_type_info,
+                              imx6_ssi_get_rx_last_slot,
+                              imx6_ssi_set_rx_last_slot,
+                              NULL, NULL);
+    object_class_property_set_description(klass, "rx-last-slot",
+        "Host-injected RX last-slot event while SSIEN and RE are enabled; no frame timing is modeled");
 }
 
 static const TypeInfo imx6_ssi_info = {

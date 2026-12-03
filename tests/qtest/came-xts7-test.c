@@ -195,6 +195,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
     qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, 7);
 }
 #define SSI1_BASE 0x02028000
+#define SSI1_QOM_PATH "/machine/soc/ssi1"
 #define SSI_STX0 0x00
 #define SSI_STX1 0x04
 #define SSI_SRX0 0x08
@@ -214,10 +215,14 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SSI_SIER_RFF0IE (1U << 2)
 #define SSI_SIER_ROE0IE (1U << 10)
 #define SSI_SIER_RDR0IE (1U << 14)
+#define SSI_SIER_RLSIE (1U << 4)
+#define SSI_SIER_TLSIE (1U << 5)
 #define SSI_SCR_TCH_EN (1U << 8)
 #define SSI_STCR_TFEN1 (1U << 8)
 #define SSI_SISR_TFE1 (1U << 1)
 #define SSI_SISR_TDE1 (1U << 13)
+#define SSI_SISR_RLS (1U << 4)
+#define SSI_SISR_TLS (1U << 5)
 #define SSI_SIER_TFE1IE (1U << 1)
 #define SSI_SIER_TDE1IE (1U << 13)
 #define MMDC_MDMISC 0x018
@@ -4458,6 +4463,128 @@ static void test_came_xts7_ssi1_irq_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ssi1_last_slot(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint32_t tx_enables = SSI_SIER_TIE | SSI_SIER_TLSIE;
+    uint32_t rx_enables = SSI_SIER_RIE | SSI_SIER_RLSIE;
+    uint32_t both = SSI_SISR_TLS | SSI_SISR_RLS;
+
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    /* The host event inputs do not synthesize a slot while TX/RX is off. */
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "tx-last-slot", true);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & both);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1 | 2);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, tx_enables);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "tx-last-slot", true);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TLS);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RLS);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TLS);
+
+    /* TIE without TLSIE suppresses the TX last-slot interrupt. */
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TIE);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "tx-last-slot", true);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TLS);
+
+    /* TLS status is independent of both interrupt enables. */
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TLSIE);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "tx-last-slot", true);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TLS);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1 | 4);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, rx_enables);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RLS);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RLS);
+
+    /* RIE and RLSIE independently qualify the RX last-slot interrupt. */
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RLSIE);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RLS);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RIE);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RLS);
+
+    /* One read clears both latched indications and their IRQ contribution. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1 | 2 | 4);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 tx_enables | rx_enables);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "tx-last-slot", true);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SISR) & both, ==, both);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SISR) & both, ==, 0);
+
+    /* SSIEN clear is an SSI reset and discards both event latches. */
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "tx-last-slot", true);
+    qtest_qom_set_bool(qts, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SISR) & both, ==, 0);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SISR) & both, ==, 0);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ssi1_last_slot_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    uint32_t status = SSI_SISR_TLS | SSI_SISR_RLS;
+    uint32_t enables = SSI_SIER_TIE | SSI_SIER_TLSIE |
+                       SSI_SIER_RIE | SSI_SIER_RLSIE;
+
+    fd = g_file_open_tmp("came-xts7-ssi1-last-slot-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, IMX6_GIC_QOM_PATH);
+    qtest_irq_intercept_in(dst, IMX6_GIC_QOM_PATH);
+
+    qtest_writel(src, SSI1_BASE + SSI_SCR, 1 | 2 | 4);
+    qtest_writel(src, SSI1_BASE + SSI_SIER, enables);
+    qtest_qom_set_bool(src, SSI1_QOM_PATH, "tx-last-slot", true);
+    qtest_qom_set_bool(src, SSI1_QOM_PATH, "rx-last-slot", true);
+    g_assert_true(qtest_get_irq(src, SSI_IRQ_SPI));
+    pcf8563_migrate(src, dst, uri);
+
+    g_assert_true(qtest_get_irq(dst, SSI_IRQ_SPI));
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SISR) & status, ==,
+                    status);
+    g_assert_false(qtest_get_irq(dst, SSI_IRQ_SPI));
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SISR) & status, ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ssi1_dma_req(void)
 {
     gchar *trace_path = NULL;
@@ -6837,6 +6964,10 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ssi1-irq", test_came_xts7_ssi1_irq);
     qtest_add_func("came-xts7/ssi1-irq-migration",
                    test_came_xts7_ssi1_irq_migration);
+    qtest_add_func("came-xts7/ssi1-last-slot",
+                   test_came_xts7_ssi1_last_slot);
+    qtest_add_func("came-xts7/ssi1-last-slot-migration",
+                   test_came_xts7_ssi1_last_slot_migration);
     qtest_add_func("came-xts7/ssi1-dma-req", test_came_xts7_ssi1_dma_req);
     qtest_add_func("came-xts7/ssi1-dma-req-migration",
                    test_came_xts7_ssi1_dma_req_migration);

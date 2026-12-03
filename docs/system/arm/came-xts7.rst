@@ -122,10 +122,15 @@ and probe-time register semantics. STX0 tracks one-word or FIFO0 occupancy in
 SFCSR.TFCNT0. In two-channel mode, STX1 tracks FIFO1 occupancy and SFCSR
 exposes TFCNT1. Clearing SSIEN resets modeled occupancy, and SISR projects
 FIFO0 empty status against TFWM0 plus FIFO1 TFE1/TDE1 status. The projection
-is synchronous on read; silicon
-updates status after the next SSI word's first bit, which requires clocks and
-transfer timing not present in this subset. TDE0 and TDE1 remain clear after a
-write because this model has no transmit shift/drain engine. SIER stores its
+is synchronous on read; silicon updates FIFO status after the next SSI word's
+first bit, which requires transfer timing not present in this subset. TLS/RLS
+last-time-slot status can be injected through explicit QOM host stimuli;
+SISR reads return then clear these latches, and TIE/TLSIE or RIE/RLSIE gate
+their shared IRQ contribution. The model does not generate actual frame slots
+or claim serial timing. The qtests assert independent TLS/RLS status and interrupt
+enables, simultaneous SISR read-clear, SSI reset, and migration with pending
+flags. TDE0 and TDE1 remain clear after a write because this model has no
+transmit shift/drain engine. SIER stores its
 documented 25-bit value and derives the transmit interrupt from TIE, TE, the
 selected FIFO0 or enabled FIFO1 service status, and its per-bit enable. The
 existing GIC SPI 46 receives that level. TDMAE projects the selected status
