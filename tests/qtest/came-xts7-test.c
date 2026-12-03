@@ -264,6 +264,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define CSR_UNIFI_SDIO_QOM_PATH "/machine/soc/sdhc2/sd-bus/child[0]"
 #define USDHC2_GIC_SPI 23
 #define SDHC_TRNS_BLK_CNT_EN 0x0002
+#define SDHC_TRNS_MULTI 0x0020
 #define SDHC_CLOCK_ENABLE 0x0007
 #define SDHC_DATA_TRANSFER_STATE (0x00000f06)
 #define SDHC_CTRL_SDMA 0x00
@@ -615,6 +616,62 @@ static uint32_t came_xts7_sdio_window_transfer(QTestState *qts,
             }
         }
         i += count;
+    }
+    return response;
+}
+
+static uint32_t came_xts7_sdio_block_transfer(QTestState *qts,
+                                              uint32_t address,
+                                              uint8_t *bytes,
+                                              unsigned int blocks,
+                                              bool increment,
+                                              bool write)
+{
+    const unsigned int block_size = 512;
+    unsigned int i;
+    uint16_t transfer_mode = SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI |
+        (write ? 0 : SDHC_TRNS_READ);
+    uint32_t argument = SDIO_FUNCTION1 | (1U << 27) | (address << 9) |
+                        (blocks & 0x1ff);
+    uint32_t response;
+
+    g_assert_cmpuint(blocks, >, 0);
+    g_assert_cmpuint(blocks, <=, 0x1ff);
+    g_assert_cmpuint(address, <=, 0x1ffff);
+    if (increment) {
+        argument |= 1U << 26;
+    }
+    qtest_writeb(qts, USDHC2_BASE + SDHC_HOSTCTL, SDHC_CTRL_SDMA);
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKSIZE, block_size);
+    qtest_writew(qts, USDHC2_BASE + SDHC_BLKCNT, blocks);
+    qtest_writel(qts, USDHC2_BASE + SDHC_MIX_CTRL, transfer_mode);
+    if (write) {
+        argument |= SDIO_CMD52_WRITE;
+    }
+    qtest_writel(qts, USDHC2_BASE + SDHC_ARGUMENT, argument);
+    qtest_writew(qts, USDHC2_BASE + SDHC_CMDREG,
+                 SDIO_CMD(53) | SDHC_CMD_RESPONSE | SDHC_CMD_DATA_PRESENT);
+    response = qtest_readl(qts, USDHC2_BASE + SDHC_RSPREG0);
+    if (response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                    SDIO_R5_OUT_OF_RANGE)) {
+        return response;
+    }
+
+    for (i = 0; i < blocks * block_size; i += sizeof(uint32_t)) {
+        if (write) {
+            uint32_t value = bytes[i] | (uint32_t)bytes[i + 1] << 8 |
+                             (uint32_t)bytes[i + 2] << 16 |
+                             (uint32_t)bytes[i + 3] << 24;
+
+            qtest_writel(qts, USDHC2_BASE + SDHC_BDATA, value);
+        } else {
+            uint32_t value = qtest_readl(qts, USDHC2_BASE + SDHC_BDATA);
+
+            bytes[i] = value;
+            bytes[i + 1] = value >> 8;
+            bytes[i + 2] = value >> 16;
+            bytes[i + 3] = value >> 24;
+        }
     }
     return response;
 }
@@ -1107,6 +1164,64 @@ static void test_came_xts7_sdio_window(void)
     g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
     g_assert_cmpmem(actual, sizeof(actual), (uint8_t[sizeof(actual)]) { 0 },
                     sizeof(actual));
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_sdio_block(void)
+{
+    enum { transfer_size = 4 * 512 };
+    uint8_t write_data[transfer_size];
+    uint8_t read_data[transfer_size] = { 0 };
+    uint8_t fixed_readback[transfer_size];
+    QTestState *qts = qtest_init("-machine came-xts7");
+    uint32_t response;
+    size_t i;
+
+    came_xts7_sdio_prepare_function1(qts);
+    /* The Unit111 driver configures 512-byte function-1 blocks. */
+    response = came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x110 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x111 << 9) | 2, SDIO_CMD(52));
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_command(qts, (0x110 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0);
+    response = came_xts7_sdio_command(qts, (0x111 << 9), SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 2);
+
+    for (i = 0; i < transfer_size; i++) {
+        write_data[i] = (i * 37 + 11) & 0xff;
+    }
+
+    /* sdio_writesb uses CMD53 block mode with a fixed function address. */
+    came_xts7_sdio_set_window_page(qts, 0x1f15a, 0x3800);
+    response = came_xts7_sdio_block_transfer(qts, 0x4000, write_data, 4,
+                                              false, true);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                                SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_block_transfer(qts, 0x4000, fixed_readback, 4,
+                                              false, false);
+    g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                                SDIO_R5_OUT_OF_RANGE), ==, 0);
+    memset(read_data, write_data[transfer_size - 1], sizeof(read_data));
+    g_assert_cmpmem(fixed_readback, sizeof(fixed_readback), read_data,
+                    sizeof(read_data));
+
+    /* Incrementing mode rejects a block transfer across the 4 KiB aperture. */
+    response = came_xts7_sdio_block_transfer(qts, 0x4e00, read_data, 2,
+                                              true, false);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 2);
+    response = came_xts7_sdio_block_transfer(qts, 0x4e00, write_data, 2,
+                                              true, true);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE) &
+                    SDHC_DATA_TRANSFER_STATE, ==, 0);
+    g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 2);
 
     qtest_quit(qts);
 }
@@ -7465,6 +7580,7 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
     qtest_add_func("came-xts7/sdio-window", test_came_xts7_sdio_window);
+    qtest_add_func("came-xts7/sdio-block", test_came_xts7_sdio_block);
     qtest_add_func("came-xts7/sdio-irq", test_came_xts7_sdio_irq);
     qtest_add_func("came-xts7/sdio-irq-migration",
                    test_came_xts7_sdio_irq_migration);
