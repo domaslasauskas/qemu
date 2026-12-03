@@ -435,9 +435,14 @@ Known limitations
   remain unmodeled. Read-only checks on the target show SSI1 RX event 37 enabled
   for SDMA channel 2 and TX event 38 for channel 1, both with nonzero priority,
   while playback and capture are active and FIFO0 counts vary. The SDMA IRQ
-  also advances, but these observations do not include a descriptor/buffer
-  progress trace or sample bytes, so they do not prove SSI-to-SDMA data
-  attribution. STX0 writes and decoded RX input update SFCSR counts up to
+  also advances. Linux sysfs reports SDMA DMAengine IDs 0 through 3 in use;
+  the captured driver maps each DMAengine ID to hardware channel ID plus one.
+  This shows allocated clients, not which peripheral owns each channel, and
+  exposes no descriptor or script progress. The generic ``bytes_transferred``
+  counter is not updated by the captured driver's peripheral-stream paths, so
+  its zero value does not establish inactivity. These observations still do
+  not prove SSI-to-SDMA data attribution or sample movement. STX0 writes and
+  decoded RX input update SFCSR counts up to
   the documented one-word holding register or 15-word FIFO capacities. SRX0
   reads remove the oldest queued word; overflow drops input and sets ROE0
   until W1C. Clearing SSIEN resets occupancy. TDE0/TDE1 clear after a write
