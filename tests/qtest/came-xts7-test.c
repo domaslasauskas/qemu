@@ -2855,6 +2855,7 @@ static void test_came_xts7_adv7280(void)
                       "-trace enable=adv7280_reset "
                       "-trace enable=adv7280_reset_pin "
                       "-trace enable=adv7280_gpio "
+                      "-trace enable=adv7280_status1_lock "
                       "-trace enable=adv7280_unimplemented "
                       "-trace file=%s", trace_path);
     imx_i2c_init(&i2c, qts, I2C2_BASE);
@@ -2877,6 +2878,28 @@ static void test_came_xts7_adv7280(void)
                     ((uint8_t[]) { 0x00, 0x20, 0x00, 0x42 }), 4);
     adv7280_check_reset_registers(&i2c, reset_regs, reset_values,
                                   ARRAY_SIZE(reset_regs));
+
+    /* ADV_R_INPUT_LOCK/FSC_LOCK: host stimuli feed read-only STATUS1 bits. */
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    adv7280_i2c_write(&i2c, 0x10, 0x05);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x01);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "fsc-locked", true);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x05);
+    adv7280_i2c_write(&i2c, 0x10, 0x00);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x05);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x04);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "fsc-locked", false);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
 
     /* REGISTER_ACCESS and IDENT: storage is writable; identity is read-only. */
     adv7280_i2c_write(&i2c, 0x00, 0x5a);
@@ -2985,6 +3008,8 @@ static void test_came_xts7_adv7280(void)
     g_assert_nonnull(strstr(trace, "asserted=1 applied=1"));
     g_assert_nonnull(strstr(trace, "intrq level=1"));
     g_assert_nonnull(strstr(trace, "vst level=1"));
+    g_assert_nonnull(strstr(trace,
+                           "input_locked=1 fsc_locked=1"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);

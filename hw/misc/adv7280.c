@@ -17,6 +17,8 @@
 #define ADV7280_POWER                   0x0f
 #define ADV7280_STATUS1                 0x10
 #define ADV7280_IDENT                   0x11
+#define ADV7280_STATUS1_IN_LOCK         BIT(0)
+#define ADV7280_STATUS1_FSC_LOCK        BIT(2)
 #define ADV7280_MAP_MASK                0x60
 #define ADV7280_POWERDOWN_BIT           BIT(5)
 #define ADV7280_SOFTWARE_RESET_BIT      BIT(7)
@@ -329,6 +331,46 @@ static bool adv7280_get_intrq_level_high(Object *obj, Error **errp)
     return ADV7280(obj)->intrq_level_high;
 }
 
+static void adv7280_set_input_locked(Object *obj, bool level, Error **errp)
+{
+    ADV7280State *s = ADV7280(obj);
+
+    if (level) {
+        s->regs[ADV7280_STATUS1] |= ADV7280_STATUS1_IN_LOCK;
+    } else {
+        s->regs[ADV7280_STATUS1] &= ~ADV7280_STATUS1_IN_LOCK;
+    }
+    trace_adv7280_status1_lock(s->regs[ADV7280_STATUS1] &
+                               ADV7280_STATUS1_IN_LOCK,
+                               s->regs[ADV7280_STATUS1] &
+                               ADV7280_STATUS1_FSC_LOCK);
+}
+
+static bool adv7280_get_input_locked(Object *obj, Error **errp)
+{
+    return ADV7280(obj)->regs[ADV7280_STATUS1] & ADV7280_STATUS1_IN_LOCK;
+}
+
+static void adv7280_set_fsc_locked(Object *obj, bool level, Error **errp)
+{
+    ADV7280State *s = ADV7280(obj);
+
+    if (level) {
+        s->regs[ADV7280_STATUS1] |= ADV7280_STATUS1_FSC_LOCK;
+    } else {
+        s->regs[ADV7280_STATUS1] &= ~ADV7280_STATUS1_FSC_LOCK;
+    }
+    trace_adv7280_status1_lock(s->regs[ADV7280_STATUS1] &
+                               ADV7280_STATUS1_IN_LOCK,
+                               s->regs[ADV7280_STATUS1] &
+                               ADV7280_STATUS1_FSC_LOCK);
+}
+
+static bool adv7280_get_fsc_locked(Object *obj, Error **errp)
+{
+    return ADV7280(obj)->regs[ADV7280_STATUS1] & ADV7280_STATUS1_FSC_LOCK;
+}
+
 static void adv7280_set_vst_level_high(Object *obj, bool level,
                                        Error **errp)
 {
@@ -469,6 +511,16 @@ static void adv7280_class_init(ObjectClass *klass, const void *data)
                                    adv7280_set_intrq_level_high);
     object_class_property_set_description(klass, "intrq-level-high",
         "Inject the raw electrical level on the captured INTRQ GPIO");
+    object_class_property_add_bool(klass, "input-locked",
+                                   adv7280_get_input_locked,
+                                   adv7280_set_input_locked);
+    object_class_property_set_description(klass, "input-locked",
+        "Inject the current User-map STATUS1 IN_LOCK status bit");
+    object_class_property_add_bool(klass, "fsc-locked",
+                                   adv7280_get_fsc_locked,
+                                   adv7280_set_fsc_locked);
+    object_class_property_set_description(klass, "fsc-locked",
+        "Inject the current User-map STATUS1 FSC_LOCK status bit");
     object_class_property_add_bool(klass, "vst-level-high",
                                    adv7280_get_vst_level_high,
                                    adv7280_set_vst_level_high);

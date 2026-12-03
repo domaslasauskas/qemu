@@ -509,4 +509,5 @@ adv7280_powerdown(bool register_powerdown, bool pwrdown_pin_high, bool effective
 adv7280_reset(const char *source, bool asserted, bool applied) "%s asserted=%d applied=%d"
 adv7280_reset_pin(bool asserted, bool applied) "asserted=%d applied=%d"
 adv7280_gpio(const char *pin, bool level) "%s level=%d"
+adv7280_status1_lock(bool input_locked, bool fsc_locked) "input_locked=%d fsc_locked=%d"
 adv7280_unimplemented(uint8_t map, uint8_t reg, bool is_write, uint8_t value) "map=%u reg=0x%02x is_write=%d value=0x%02x"

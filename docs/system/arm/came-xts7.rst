@@ -315,10 +315,13 @@ Known limitations
   aborted page-program behavior, power-loss programming and endurance remain
   outside the model.
 * The ADV7280 control interface and captured GPIO pins are partial. STATUS1
-  has no documented reset value and starts at zero by emulator policy. The
-  data sheet power-up delay after supplies and control pins stabilize is not
-  modeled because board rail sequencing is unavailable. Analog
-  decoding, lock/status evolution, interrupt causes, BT.656 output and IPU
+  has no documented reset value and starts at zero by emulator policy. Its
+  ``IN_LOCK`` and ``FSC_LOCK`` bits can be set through the host QOM properties
+  ``input-locked`` and ``fsc-locked`` for deterministic status testing; this
+  does not simulate the analog lock detector. The data sheet power-up delay
+  after supplies and control pins stabilize is not modeled because board rail
+  sequencing is unavailable. Analog decoding and lock evolution, interrupt
+  causes, BT.656 output and IPU
   capture are not modeled, and the captured kernel export has no successful
   ADV probe line. The board display path is also unmodeled. The ST1633I reports
   one host-injected contact but does not model capacitive sensing, scan timing,
