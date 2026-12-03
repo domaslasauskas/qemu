@@ -225,6 +225,20 @@ missing GPU register or behavior. The Came machine currently exposes the GPU
 window as an unimplemented placeholder, so this result is diagnostic only and
 does not validate the supplied boot path.
 
+The matching Linux 3.14.28 Vivante driver source identifies the DT resources as
+separate 3D and 2D register regions at ``0x00130000`` and ``0x00134000`` with
+IRQs 9 and 10. The matching Linux reference manual identifies the i.MX6Solo
+cores as Vivante GC880 (3D) and GC320 (2D). Its version banner
+``Galcore version 5.0.11.25762`` is printed before device construction, so the
+captured banner does not prove that GPU initialization completed. The supplied
+DTB boot log reports that the optional VG clock is unavailable; the target
+DTB does not provide the clock name requested by that driver. The available
+i.MX6 reference manual describes the GPU blocks but does not specify their
+internal Vivante register reset values or identify the target feature register
+contents. The GPU model remains unimplemented until those register
+semantics can be established; graphics command execution, memory translation
+and GPU interrupt causes are also unsupported.
+
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
 one-CPU machine does not infer active CPU count from DT node presence.
@@ -411,3 +425,10 @@ References
 * SD4_DAT1 pad control: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.455; captured Linux pin function and DTS; read-only live target probe.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
+* GPU block overview: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §§9.7–9.8. These sections do not specify the Vivante core register values
+  used by the captured Linux driver.
+* GPU core identity and software path: NXP i.MX 6 Linux Reference Manual,
+  Rev. L3.14.28_1.0.0-ga, §§13.1–13.1.1.1; identifies Solo/DualLite GPU cores
+  as GC880 3D and GC320 2D and points to the processor reference manual for
+  hardware programming details.
