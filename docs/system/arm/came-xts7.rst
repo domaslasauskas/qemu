@@ -268,6 +268,17 @@ CSR UniFi firmware files whose hashes match an earlier live-target inventory.
 The file carrying patch ID 1727 is a strong candidate for the runtime patch,
 but the driver's requested filename and bytes transferred to the card were
 not captured. This provenance does not define additional SDIO behavior. The
+current physical target is bound to Linux driver ``unifi`` on SDIO function
+``032a:0007``. Its initialization log reports chip version ``0x3a22``,
+firmware protocol 9.1, build 1089 (2010-10-05), and patch 1727. A read-only
+runtime snapshot shows ``wlan0`` up, a zero wireless status field and changing
+receive/transmit counters; the available tools do not establish association,
+packet contents or successful forwarding. The driver log also reports
+malformatted SNAP headers and discarded unknown frames. These observations
+confirm that the archived patch-1727 file is consistent with the live firmware
+identity, but do not prove which filename was requested or which bytes were
+downloaded. These runtime observations do not add firmware, HIP or packet
+behavior to the model. The
 clock/calendar model supports BCD time and date registers. Both remain partial
 models of their corresponding physical devices.
 
