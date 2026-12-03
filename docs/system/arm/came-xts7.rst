@@ -246,8 +246,11 @@ captured ``dmas`` list maps RX0 to SDMA event 37 and TX0 to event 38; the
 separate ``fsl,ssi-dma-events`` tuple lists TX0 then RX0. Neither request output
 is connected to SDMA, so event scheduling, channel dispatch, payload movement,
 serial framing, TX FIFO shifting/draining, other IRQ/DMA sources, and codec
-audio remain unmodeled. No captured PCM stream or physical RX sample is
-available.
+audio remain unmodeled. The live target has both ALSA PCM directions in
+``RUNNING`` state, but the queried procfs/debugfs paths expose no SDMA debugfs tree,
+channel descriptor/progress, script PC, or sample bytes. This confirms stream
+activity without proving per-channel transfer or an audio payload route. No
+captured PCM stream or physical RX sample is available.
 
 The SDIO model supports card discovery, the observed vendor/product identity,
 chip-version reads, the driver's two page selectors and sparse memory-backed
