@@ -196,6 +196,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 }
 #define SSI1_BASE 0x02028000
 #define SSI_STX0 0x00
+#define SSI_STX1 0x04
 #define SSI_SRX0 0x08
 #define SSI_SCR 0x10
 #define SSI_SISR 0x14
@@ -213,6 +214,12 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SSI_SIER_RFF0IE (1U << 2)
 #define SSI_SIER_ROE0IE (1U << 10)
 #define SSI_SIER_RDR0IE (1U << 14)
+#define SSI_SCR_TCH_EN (1U << 8)
+#define SSI_STCR_TFEN1 (1U << 8)
+#define SSI_SISR_TFE1 (1U << 1)
+#define SSI_SISR_TDE1 (1U << 13)
+#define SSI_SIER_TFE1IE (1U << 1)
+#define SSI_SIER_TDE1IE (1U << 13)
 #define MMDC_MDMISC 0x018
 #define MMDC_MAPSR 0x404
 #define MMDC_MAPSR_PSD (1U << 0)
@@ -4498,8 +4505,8 @@ static void test_came_xts7_ssi1_dma_req(void)
 
     qtest_quit(qts);
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
-    g_assert_nonnull(strstr(trace, "imx6_ssi_dma_req tx0 level 1"));
-    g_assert_nonnull(strstr(trace, "imx6_ssi_dma_req tx0 level 0"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_dma_req tx level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_dma_req tx level 0"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -4533,6 +4540,183 @@ static void test_came_xts7_ssi1_dma_req_migration(void)
     qtest_writel(dst, SSI1_BASE + SSI_SCR, 1);
     qtest_writel(dst, SSI1_BASE + SSI_STX0, 0xabcdef01);
     g_assert_false(qtest_get_irq(dst, 0));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
+static void test_came_xts7_ssi1_tx1_fifo(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd = g_file_open_tmp("came-xts7-ssi1-tx1-trace-XXXXXX",
+                                   &trace_path, NULL);
+    QTestState *qts;
+    uint32_t status;
+
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=imx6_ssi_invalid_access "
+                      "-trace enable=imx6_ssi_tx1_fifo "
+                      "-trace file=%s", trace_path);
+    qtest_irq_intercept_out_named(qts, "/machine/soc/ssi1", "tx0-dma-req");
+
+    status = qtest_readl(qts, SSI1_BASE + SSI_SISR);
+    g_assert_true(status & SSI_SISR_TFE1);
+    g_assert_true(status & SSI_SISR_TDE1);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* FIFO1 is invalid unless TCH_EN selects two-channel mode. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 0x11223344);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 0);
+
+    /* Single holding-register mode uses TDE1; a pending write clears it. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR,
+                 1 | 2 | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x80);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 15);
+    qtest_writel(qts, SSI1_BASE + SSI_STX0, 0x01020304);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TDE1IE | SSI_SIER_TDMAE);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TDE1);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 0x55667788);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 1);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TDE1);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 0xaabbccdd);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 1);
+
+    /* Enabled FIFO1 TFE1 and the shared TDMAE request follow TFWM1. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR,
+                 1 | 2 | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR,
+                 0x80 | SSI_STCR_TFEN1);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, (13U << 16) | 15);
+    qtest_writel(qts, SSI1_BASE + SSI_STX0, 0x01020304);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TFE1IE | SSI_SIER_TDE1IE |
+                 SSI_SIER_TDMAE);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TFE1);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 2);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TFE1);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 2);
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 3);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_TFE1);
+    g_assert_false(qtest_get_irq(qts, 0));
+    for (unsigned i = 3; i < 15; i++) {
+        qtest_writel(qts, SSI1_BASE + SSI_STX1, i);
+    }
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 15);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 15);
+
+    /* FIFO0 is unchanged and can independently qualify the same TX request. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1 | 2);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x80);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 15);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                           "imx6_ssi_invalid_access offset 0x4 "
+                           "size 4 is_write 1"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_tx1_fifo count 15 overflow 1"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+
+    qts = qtest_init("-machine came-xts7 -m 16M");
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR,
+                 1 | 2 | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, SSI_STCR_TFEN1);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 13U << 16);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TFE1IE | SSI_SIER_TDE1IE);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 2);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_STX1, 3);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TFE1IE);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR,
+                 1 | 2 | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TDE1IE);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ssi1_tx1_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ssi1-tx1-migration-XXXXXX", &path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_out_named(src, "/machine/soc/ssi1", "tx0-dma-req");
+    qtest_irq_intercept_out_named(dst, "/machine/soc/ssi1", "tx0-dma-req");
+
+    qtest_writel(src, SSI1_BASE + SSI_SCR, 1 | 2 | SSI_SCR_TCH_EN);
+    qtest_writel(src, SSI1_BASE + SSI_STCR,
+                 0x80 | SSI_STCR_TFEN1);
+    qtest_writel(src, SSI1_BASE + SSI_SFCSR, (13U << 16) | 15);
+    qtest_writel(src, SSI1_BASE + SSI_STX0, 0x01020304);
+    qtest_writel(src, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TFE1IE | SSI_SIER_TDE1IE |
+                 SSI_SIER_TDMAE);
+    qtest_writel(src, SSI1_BASE + SSI_STX1, 1);
+    qtest_writel(src, SSI1_BASE + SSI_STX1, 2);
+    g_assert_cmphex(qtest_readl(src, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 2);
+    g_assert_true(qtest_get_irq(src, 0));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 2);
+    g_assert_true(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_TFE1);
+    g_assert_true(qtest_get_irq(dst, 0));
+    qtest_writel(dst, SSI1_BASE + SSI_STX1, 3);
+    g_assert_false(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_TFE1);
+    g_assert_false(qtest_get_irq(dst, 0));
+    qtest_writel(dst, SSI1_BASE + SSI_SCR, 0);
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SFCSR) >> 24 & 0xf,
+                    ==, 0);
 
     qtest_quit(dst);
     qtest_quit(src);
@@ -6656,6 +6840,10 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ssi1-dma-req", test_came_xts7_ssi1_dma_req);
     qtest_add_func("came-xts7/ssi1-dma-req-migration",
                    test_came_xts7_ssi1_dma_req_migration);
+    qtest_add_func("came-xts7/ssi1-tx1-fifo",
+                   test_came_xts7_ssi1_tx1_fifo);
+    qtest_add_func("came-xts7/ssi1-tx1-migration",
+                   test_came_xts7_ssi1_tx1_migration);
     qtest_add_func("came-xts7/ssi1-rx0-fifo",
                    test_came_xts7_ssi1_rx0_fifo);
     qtest_add_func("came-xts7/ssi1-rx0-migration",

@@ -119,15 +119,18 @@ pixel transfer and visible backlight/display output remain unsupported.
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
 and probe-time register semantics. STX0 tracks one-word or FIFO0 occupancy in
-SFCSR.TFCNT0, clearing SSIEN resets modeled occupancy, and SISR projects FIFO0
-empty status against TFWM0. The projection is synchronous on read; silicon
+SFCSR.TFCNT0. In two-channel mode, STX1 tracks FIFO1 occupancy and SFCSR
+exposes TFCNT1. Clearing SSIEN resets modeled occupancy, and SISR projects
+FIFO0 empty status against TFWM0 plus FIFO1 TFE1/TDE1 status. The projection
+is synchronous on read; silicon
 updates status after the next SSI word's first bit, which requires clocks and
-transfer timing not present in this subset. TDE0 remains clear after a write
-because this model has no transmit shift/drain engine; FIFO1 status retains its
-reset values. SIER stores its documented 25-bit value and derives the FIFO0
-transmit interrupt from TIE, TE, the selected TFE0/TDE0 status, and its per-bit
-enable. The existing GIC SPI 46 receives that level. TDMAE separately projects
-the selected FIFO0 status onto SSI1's named ``tx0-dma-req`` output. The captured
+transfer timing not present in this subset. TDE0 and TDE1 remain clear after a
+write because this model has no transmit shift/drain engine. SIER stores its
+documented 25-bit value and derives the transmit interrupt from TIE, TE, the
+selected FIFO0 or enabled FIFO1 service status, and its per-bit enable. The
+existing GIC SPI 46 receives that level. TDMAE projects the selected status
+from either active transmitter FIFO onto SSI1's legacy-named ``tx0-dma-req``
+output. The captured
 ``dmas`` entries identify RX0 as SDMA event 37 and TX0 as event 38; the
 ``fsl,ssi-dma-events`` tuple is ordered TX0,RX0. Neither request output is
 connected to SDMA event dispatch or transfers. RX0 accepts decoded words
@@ -136,7 +139,8 @@ provides qtest stimulus, not a connection to the board codec. The receive
 FIFO0 count/status, full-input ROE0/W1C behavior, receive IRQ gates, and
 ``rx0-dma-req`` output follow the Rev. 5 manual. Neither DMA-request output is
 connected to SDMA event dispatch or transfers. Serial clocks, frame
-decoding, FIFO1, TX shifting/draining, and codec audio remain unmodeled.
+decoding, FIFO1 receive, TX shifting/draining, and codec audio remain
+unmodeled.
 The CCM now derives and exports the SSI1 clock root from the documented
 PLL3-PFD2, PLL3-PFD3 or PLL4-audio selector, pre/post dividers and CCGR5 gate,
 and the shared SoC connects that clock to SSI1. This clock input establishes
@@ -208,11 +212,12 @@ which candidate was present in that QEMU guest run; it is not a byte capture
 from the physical XTS7. The physical device reports firmware version 3.1, but
 its firmware bytes have not been read. The model still copies bytes and does
 not execute them; qtests use synthetic descriptors and do not claim a captured
-script payload. SSI behavior is partial: TX0 occupancy and FIFO0 status, RX0
-decoded-word FIFO/status, bounded FIFO0 receive/transmit IRQs, and named TX0
-and RX0 DMA-request levels are modeled. SIER.TDMAE selects TFE0 when TFEN0 is
-set and TDE0 otherwise; RDMAE selects RFF0 when RFEN0 is set and RDR0
-otherwise. The
+script payload. SSI behavior is partial: TX0 and two-channel TX1 occupancy and
+status, RX0 decoded-word FIFO/status, bounded FIFO0/FIFO1 transmit and FIFO0
+receive IRQs, and TX/RX DMA-request levels are modeled. SIER.TDMAE selects
+TFE0/TDE0 and, in two-channel mode, TFE1/TDE1 according to FIFO enables; its
+single QEMU output keeps the legacy name ``tx0-dma-req``. RDMAE selects RFF0
+when RFEN0 is set and RDR0 otherwise. The
 captured ``dmas`` list maps RX0 to SDMA event 37 and TX0 to event 38; the
 separate ``fsl,ssi-dma-events`` tuple lists TX0 then RX0. Neither request output
 is connected to SDMA, so event scheduling, channel dispatch, payload movement,
@@ -407,21 +412,23 @@ Known limitations
   SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
   initialization register subset. SSI1 models the captured probe controls and
   bounded TX FIFO0 occupancy and RX0 decoded-word FIFO, FIFO0 status, and the
-  receive/transmit IRQ and named DMA-request paths. TDMAE projects selected TX
-  status onto ``tx0-dma-req``; RDMAE projects selected RX status onto
+  receive/transmit IRQ and named DMA-request paths. TX0 and two-channel TX1
+  occupancy/status are modeled without payload or drain. TDMAE projects the
+  selected status from either TX FIFO onto the legacy-named ``tx0-dma-req``;
+  RDMAE projects selected RX status onto
   ``rx0-dma-req``. Captured ``dmas`` maps RX0 to event 37 and TX0
   to event 38; ``fsl,ssi-dma-events`` is ordered TX0,RX0. The request outputs
   are not consumed by SDMA, whose event scheduling, channel dispatch and transfers
   remain unmodeled. STX0 writes and decoded RX input update SFCSR counts up to
   the documented one-word holding register or 15-word FIFO capacities. SRX0
   reads remove the oldest queued word; overflow drops input and sets ROE0
-  until W1C. Clearing SSIEN resets occupancy. TDE0 clears after a write and
-  cannot reassert without a shift engine; FIFO1 status retains reset values
-  and other unimplemented causes remain zero by policy. Status is projected
+  until W1C. Clearing SSIEN resets occupancy. TDE0/TDE1 clear after a write
+  and cannot reassert without a shift engine; FIFO1 RX and other unimplemented
+  causes remain unsupported or zero by policy. Status is projected
   synchronously on reads, without silicon's
   next-word-first-bit update timing. SIER retains its 25-bit value; IRQ level
-  uses SSIEN, TE, TIE and the TFE0/TDE0 selector enable that matches TFEN0.
-  FIFO1 and other SIER sources, SDMA dispatch/transfers, serial pin sampling
+  uses SSIEN, TE, TIE and the selected FIFO0/FIFO1 TFE/TDE status enable.
+  Other SIER sources, SDMA dispatch/transfers, serial pin sampling
   and I2S framing, TX payload/draining, and codec routing remain unmodeled.
   With FIFO0 disabled, TFE0 remains high by
   policy. Analog audio, ASRC conversion, SDMA script execution
@@ -441,8 +448,9 @@ The board qtest checks machine topology, the captured AT24C01 image,
 ADV7280 I2C defaults/map/reset/power and lock/unlock INTRQ status, mask,
 clear, polarity, duration and migration
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
-control transfers, SSI1 probe setup, TX FIFO0 occupancy, TFE0 watermark
-status, FIFO0 transmit IRQ and DMA-request behavior, AUDMUX/ASRC/SDMA register
+control transfers, SSI1 probe setup, TX FIFO0/FIFO1 occupancy, TFE0/TFE1 and
+TDE0/TDE1 status, FIFO0/FIFO1 transmit IRQ and aggregate TX DMA-request
+behavior, AUDMUX/ASRC/SDMA register
 behavior, channel-0 PM-copy behavior,
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
