@@ -35,9 +35,12 @@
 #define IMX6_SSI_SFCSR_TFCNT0_SHIFT 8
 #define IMX6_SSI_SFCSR_RFCNT0_SHIFT 12
 #define IMX6_SSI_SFCSR_TFCNT1_SHIFT 24
+#define IMX6_SSI_SFCSR_RFCNT1_SHIFT 28
+#define IMX6_SSI_SFCSR_RFWM1_SHIFT 20
 #define IMX6_SSI_STCR_TFEN0       (1U << 7)
 #define IMX6_SSI_STCR_TFEN1       (1U << 8)
 #define IMX6_SSI_SRCR_RFEN0       (1U << 7)
+#define IMX6_SSI_SRCR_RFEN1       (1U << 8)
 #define IMX6_SSI_SCR_SSIEN        (1U << 0)
 #define IMX6_SSI_SCR_TE           (1U << 1)
 #define IMX6_SSI_SCR_RE           (1U << 2)
@@ -45,21 +48,27 @@
 #define IMX6_SSI_SISR_TFE0        (1U << 0)
 #define IMX6_SSI_SISR_TFE1        (1U << 1)
 #define IMX6_SSI_SISR_RFF0        (1U << 2)
+#define IMX6_SSI_SISR_RFF1        (1U << 3)
 #define IMX6_SSI_SISR_RLS         (1U << 4)
 #define IMX6_SSI_SISR_TLS         (1U << 5)
 #define IMX6_SSI_SISR_ROE0        (1U << 10)
+#define IMX6_SSI_SISR_ROE1        (1U << 11)
 #define IMX6_SSI_SISR_TDE0        (1U << 12)
 #define IMX6_SSI_SISR_TDE1        (1U << 13)
 #define IMX6_SSI_SISR_RDR0        (1U << 14)
+#define IMX6_SSI_SISR_RDR1        (1U << 15)
 #define IMX6_SSI_SIER_TFE0IE      (1U << 0)
 #define IMX6_SSI_SIER_TFE1IE      (1U << 1)
 #define IMX6_SSI_SIER_RFF0IE      (1U << 2)
+#define IMX6_SSI_SIER_RFF1IE      (1U << 3)
 #define IMX6_SSI_SIER_RLSIE       (1U << 4)
 #define IMX6_SSI_SIER_TLSIE       (1U << 5)
 #define IMX6_SSI_SIER_ROE0IE      (1U << 10)
+#define IMX6_SSI_SIER_ROE1IE      (1U << 11)
 #define IMX6_SSI_SIER_TDE0IE      (1U << 12)
 #define IMX6_SSI_SIER_TDE1IE      (1U << 13)
 #define IMX6_SSI_SIER_RDR0IE      (1U << 14)
+#define IMX6_SSI_SIER_RDR1IE      (1U << 15)
 #define IMX6_SSI_SIER_TIE         (1U << 19)
 #define IMX6_SSI_SIER_TDMAE       (1U << 20)
 #define IMX6_SSI_SIER_RIE         (1U << 21)
@@ -85,9 +94,14 @@ struct IMX6SSIState {
     uint8_t rx0_head;
     uint8_t rx0_count;
     bool rx0_overrun;
+    uint32_t rx1_fifo[IMX6_SSI_RX_FIFO_DEPTH];
+    uint8_t rx1_head;
+    uint8_t rx1_count;
+    bool rx1_overrun;
     bool tls;
     bool rls;
     uint32_t rx0_input_word;
+    uint32_t rx1_input_word;
     RegisterInfo reg_info[IMX6_SSI_REG_COUNT];
     RegisterInfo sier_reg_info;
     uint64_t unimp_reads[IMX6_SSI_UNIMP_WORDS];
@@ -106,6 +120,8 @@ static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
     uint32_t watermark = s->regs[3] & IMX6_SSI_SFCSR_TFWM0_MASK;
     uint32_t rx_watermark = (s->regs[3] >> IMX6_SSI_SFCSR_RFWM0_SHIFT) &
                             IMX6_SSI_SFCSR_RFWM0_MASK;
+    uint32_t rx1_watermark = (s->regs[3] >> IMX6_SSI_SFCSR_RFWM1_SHIFT) &
+                             IMX6_SSI_SFCSR_RFWM0_MASK;
     uint32_t empty_slots = IMX6_SSI_TX_FIFO_DEPTH - s->tx0_count;
     uint32_t tx1_watermark = (s->regs[3] >> 16) &
                              IMX6_SSI_SFCSR_TFWM0_MASK;
@@ -135,12 +151,23 @@ static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
     if (s->rx0_count) {
         value |= IMX6_SSI_SISR_RDR0;
     }
+    if ((s->regs[0] & IMX6_SSI_SCR_TCH_EN) && s->rx1_count) {
+        value |= IMX6_SSI_SISR_RDR1;
+    }
     if ((s->regs[2] & IMX6_SSI_SRCR_RFEN0) && rx_watermark &&
         s->rx0_count >= rx_watermark) {
         value |= IMX6_SSI_SISR_RFF0;
     }
+    if ((s->regs[0] & IMX6_SSI_SCR_TCH_EN) &&
+        (s->regs[2] & IMX6_SSI_SRCR_RFEN1) && rx1_watermark &&
+        s->rx1_count >= rx1_watermark) {
+        value |= IMX6_SSI_SISR_RFF1;
+    }
     if (s->rx0_overrun) {
         value |= IMX6_SSI_SISR_ROE0;
+    }
+    if (s->rx1_overrun) {
+        value |= IMX6_SSI_SISR_ROE1;
     }
     if (s->tls) {
         value |= IMX6_SSI_SISR_TLS;
@@ -158,7 +185,8 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
     uint32_t srcr = s->regs[2];
     uint32_t status = imx6_ssi_sisr_read(s);
     bool irq = false;
-    bool rx_irq = false;
+    bool rx0_irq = false;
+    bool rx1_irq = false;
     bool tx1_irq = false;
     bool last_slot_irq;
     bool dma_req;
@@ -190,13 +218,22 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
     }
 
     if (s->sier & IMX6_SSI_SIER_RIE) {
-        rx_irq = ((status & IMX6_SSI_SISR_ROE0) &&
-                  (s->sier & IMX6_SSI_SIER_ROE0IE)) ||
-                 ((srcr & IMX6_SSI_SRCR_RFEN0) ?
-                  ((status & IMX6_SSI_SISR_RFF0) &&
-                   (s->sier & IMX6_SSI_SIER_RFF0IE)) :
-                  ((status & IMX6_SSI_SISR_RDR0) &&
-                   (s->sier & IMX6_SSI_SIER_RDR0IE)));
+        rx0_irq = ((status & IMX6_SSI_SISR_ROE0) &&
+                   (s->sier & IMX6_SSI_SIER_ROE0IE)) ||
+                  ((srcr & IMX6_SSI_SRCR_RFEN0) ?
+                   ((status & IMX6_SSI_SISR_RFF0) &&
+                    (s->sier & IMX6_SSI_SIER_RFF0IE)) :
+                   ((status & IMX6_SSI_SISR_RDR0) &&
+                    (s->sier & IMX6_SSI_SIER_RDR0IE)));
+        if (scr & IMX6_SSI_SCR_TCH_EN) {
+            rx1_irq = ((status & IMX6_SSI_SISR_ROE1) &&
+                       (s->sier & IMX6_SSI_SIER_ROE1IE)) ||
+                      ((srcr & IMX6_SSI_SRCR_RFEN1) ?
+                       ((status & IMX6_SSI_SISR_RFF1) &&
+                        (s->sier & IMX6_SSI_SIER_RFF1IE)) :
+                       ((status & IMX6_SSI_SISR_RDR1) &&
+                        (s->sier & IMX6_SSI_SIER_RDR1IE)));
+        }
     }
 
     last_slot_irq = ((status & IMX6_SSI_SISR_TLS) &&
@@ -206,9 +243,11 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
                      (s->sier & IMX6_SSI_SIER_RIE) &&
                      (s->sier & IMX6_SSI_SIER_RLSIE));
 
-    qemu_set_irq(s->irq, irq || tx1_irq || rx_irq || last_slot_irq);
-    trace_imx6_ssi_irq(irq || tx1_irq || rx_irq || last_slot_irq);
-    trace_imx6_ssi_rx_irq(rx_irq);
+    qemu_set_irq(s->irq, irq || tx1_irq || rx0_irq || rx1_irq ||
+                 last_slot_irq);
+    trace_imx6_ssi_irq(irq || tx1_irq || rx0_irq || rx1_irq ||
+                       last_slot_irq);
+    trace_imx6_ssi_rx_irq(rx0_irq || rx1_irq);
 
     /* TDMAE is shared: either transmitter FIFO can request service. */
     dma_req = (s->sier & IMX6_SSI_SIER_TDMAE) &&
@@ -227,9 +266,13 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
     }
 
     rx_dma_req = (s->sier & IMX6_SSI_SIER_RDMAE) &&
-                 ((srcr & IMX6_SSI_SRCR_RFEN0) ?
-                  (status & IMX6_SSI_SISR_RFF0) :
-                  (status & IMX6_SSI_SISR_RDR0));
+                 (((srcr & IMX6_SSI_SRCR_RFEN0) ?
+                   (status & IMX6_SSI_SISR_RFF0) :
+                   (status & IMX6_SSI_SISR_RDR0)) ||
+                  ((scr & IMX6_SSI_SCR_TCH_EN) &&
+                   ((srcr & IMX6_SSI_SRCR_RFEN1) ?
+                    (status & IMX6_SSI_SISR_RFF1) :
+                    (status & IMX6_SSI_SISR_RDR1))));
     if (s->rx0_dma_req_level != rx_dma_req) {
         s->rx0_dma_req_level = rx_dma_req;
         qemu_set_irq(s->rx0_dma_req, rx_dma_req);
@@ -262,6 +305,32 @@ void imx6_ssi_rx0_push(IMX6SSIState *s, uint32_t value)
     imx6_ssi_update_irq(s);
 }
 
+static void imx6_ssi_rx1_push(IMX6SSIState *s, uint32_t value)
+{
+    unsigned int limit;
+    unsigned int tail;
+
+    if ((s->regs[0] & (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_RE |
+                       IMX6_SSI_SCR_TCH_EN)) !=
+        (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_RE | IMX6_SSI_SCR_TCH_EN)) {
+        trace_imx6_ssi_rx1_input(value, false, s->rx1_count, false);
+        return;
+    }
+
+    limit = (s->regs[2] & IMX6_SSI_SRCR_RFEN1) ?
+            IMX6_SSI_RX_FIFO_DEPTH : 1;
+    if (s->rx1_count >= limit) {
+        s->rx1_overrun = true;
+        trace_imx6_ssi_rx1_input(value, true, s->rx1_count, true);
+    } else {
+        tail = (s->rx1_head + s->rx1_count) % IMX6_SSI_RX_FIFO_DEPTH;
+        s->rx1_fifo[tail] = value;
+        s->rx1_count++;
+        trace_imx6_ssi_rx1_input(value, false, s->rx1_count, true);
+    }
+    imx6_ssi_update_irq(s);
+}
+
 static void imx6_ssi_get_rx0_input_word(Object *obj, Visitor *v,
                                         const char *name, void *opaque,
                                         Error **errp)
@@ -283,6 +352,29 @@ static void imx6_ssi_set_rx0_input_word(Object *obj, Visitor *v,
     }
     IMX6_SSI(obj)->rx0_input_word = value;
     imx6_ssi_rx0_push(IMX6_SSI(obj), value);
+}
+
+static void imx6_ssi_get_rx1_input_word(Object *obj, Visitor *v,
+                                        const char *name, void *opaque,
+                                        Error **errp)
+{
+    IMX6SSIState *s = IMX6_SSI(obj);
+    uint32_t value = s->rx1_input_word;
+
+    visit_type_uint32(v, name, &value, errp);
+}
+
+static void imx6_ssi_set_rx1_input_word(Object *obj, Visitor *v,
+                                        const char *name, void *opaque,
+                                        Error **errp)
+{
+    uint32_t value;
+
+    if (!visit_type_uint32(v, name, &value, errp)) {
+        return;
+    }
+    IMX6_SSI(obj)->rx1_input_word = value;
+    imx6_ssi_rx1_push(IMX6_SSI(obj), value);
 }
 
 static void imx6_ssi_get_tx_last_slot(Object *obj, Visitor *v,
@@ -424,6 +516,7 @@ static uint64_t imx6_ssi_register_read_post(RegisterInfo *reg,
         value |= (uint32_t)s->tx0_count << IMX6_SSI_SFCSR_TFCNT0_SHIFT;
         value |= (uint32_t)s->rx0_count << IMX6_SSI_SFCSR_RFCNT0_SHIFT;
         value |= (uint32_t)s->tx1_count << IMX6_SSI_SFCSR_TFCNT1_SHIFT;
+        value |= (uint32_t)s->rx1_count << IMX6_SSI_SFCSR_RFCNT1_SHIFT;
     }
     trace_imx6_ssi_register_read(reg->access->addr, value);
     return value;
@@ -440,6 +533,9 @@ static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
         s->rx0_head = 0;
         s->rx0_count = 0;
         s->rx0_overrun = false;
+        s->rx1_head = 0;
+        s->rx1_count = 0;
+        s->rx1_overrun = false;
         s->tls = false;
         s->rls = false;
     }
@@ -450,7 +546,8 @@ static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
 static bool imx6_ssi_valid_access(hwaddr offset, unsigned size, bool is_write)
 {
     if (((offset == IMX6_SSI_STX0 || offset == IMX6_SSI_STX1) && is_write) ||
-        (offset == IMX6_SSI_SRX0 && !is_write)) {
+        ((offset == IMX6_SSI_SRX0 || offset == IMX6_SSI_SRX0 + 4) &&
+         !is_write)) {
         if ((size == 1 || size == 2 || size == 4) &&
             !(offset & (size - 1))) {
             return true;
@@ -478,13 +575,19 @@ static uint64_t imx6_ssi_read(void *opaque, hwaddr offset, unsigned size)
         return 0;
     }
 
-    if (offset == IMX6_SSI_SRX0) {
+    if (offset == IMX6_SSI_SRX0 || offset == IMX6_SSI_SRX0 + 4) {
         uint32_t value = 0;
 
-        if (s->rx0_count) {
+        if (offset == IMX6_SSI_SRX0 && s->rx0_count) {
             value = s->rx0_fifo[s->rx0_head];
             s->rx0_head = (s->rx0_head + 1) % IMX6_SSI_RX_FIFO_DEPTH;
             s->rx0_count--;
+            imx6_ssi_update_irq(s);
+        } else if (offset == IMX6_SSI_SRX0 + 4 && s->rx1_count &&
+                   (s->regs[0] & IMX6_SSI_SCR_TCH_EN)) {
+            value = s->rx1_fifo[s->rx1_head];
+            s->rx1_head = (s->rx1_head + 1) % IMX6_SSI_RX_FIFO_DEPTH;
+            s->rx1_count--;
             imx6_ssi_update_irq(s);
         }
         trace_imx6_ssi_register_read(offset, value);
@@ -535,8 +638,13 @@ static void imx6_ssi_write(void *opaque, hwaddr offset, uint64_t value,
     }
 
     if (offset == IMX6_SSI_SISR) {
-        if (value & IMX6_SSI_SISR_ROE0) {
-            s->rx0_overrun = false;
+        if (value & (IMX6_SSI_SISR_ROE0 | IMX6_SSI_SISR_ROE1)) {
+            if (value & IMX6_SSI_SISR_ROE0) {
+                s->rx0_overrun = false;
+            }
+            if (value & IMX6_SSI_SISR_ROE1) {
+                s->rx1_overrun = false;
+            }
             trace_imx6_ssi_register_write(offset, value);
             imx6_ssi_update_irq(s);
         } else if (imx6_ssi_first_unimp_access(s, offset, true)) {
@@ -639,10 +747,15 @@ static void imx6_ssi_reset(DeviceState *dev)
     s->rx0_head = 0;
     s->rx0_count = 0;
     s->rx0_overrun = false;
+    s->rx1_head = 0;
+    s->rx1_count = 0;
+    s->rx1_overrun = false;
     s->tls = false;
     s->rls = false;
     s->rx0_input_word = 0;
+    s->rx1_input_word = 0;
     memset(s->rx0_fifo, 0, sizeof(s->rx0_fifo));
+    memset(s->rx1_fifo, 0, sizeof(s->rx1_fifo));
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
     imx6_ssi_update_irq(s);
@@ -656,7 +769,9 @@ static int imx6_ssi_post_load(void *opaque, int version_id)
     (void)version_id;
     if (s->tx1_count > IMX6_SSI_TX_FIFO_DEPTH ||
         s->rx0_count > IMX6_SSI_RX_FIFO_DEPTH ||
-        s->rx0_head >= IMX6_SSI_RX_FIFO_DEPTH) {
+        s->rx0_head >= IMX6_SSI_RX_FIFO_DEPTH ||
+        s->rx1_count > IMX6_SSI_RX_FIFO_DEPTH ||
+        s->rx1_head >= IMX6_SSI_RX_FIFO_DEPTH) {
         return -EINVAL;
     }
     imx6_ssi_update_irq(s);
@@ -665,7 +780,7 @@ static int imx6_ssi_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_ssi = {
     .name = TYPE_IMX6_SSI,
-    .version_id = 6,
+    .version_id = 7,
     .minimum_version_id = 1,
     .post_load = imx6_ssi_post_load,
     .fields = (const VMStateField[]) {
@@ -680,6 +795,11 @@ static const VMStateDescription vmstate_imx6_ssi = {
         VMSTATE_UINT8_V(tx1_count, IMX6SSIState, 5),
         VMSTATE_BOOL_V(tls, IMX6SSIState, 6),
         VMSTATE_BOOL_V(rls, IMX6SSIState, 6),
+        VMSTATE_UINT32_ARRAY_V(rx1_fifo, IMX6SSIState,
+                               IMX6_SSI_RX_FIFO_DEPTH, 7),
+        VMSTATE_UINT8_V(rx1_head, IMX6SSIState, 7),
+        VMSTATE_UINT8_V(rx1_count, IMX6SSIState, 7),
+        VMSTATE_BOOL_V(rx1_overrun, IMX6SSIState, 7),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -720,7 +840,7 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_ssi_reset);
     dc->vmsd = &vmstate_imx6_ssi;
-    dc->desc = "i.MX6 SSI v1 (FIFO0 RX/TX, FIFO1 TX, TLS/RLS subset)";
+    dc->desc = "i.MX6 SSI (FIFO0/1 RX, FIFO0/1 TX and TLS/RLS subset)";
     object_class_property_add(klass, "rx0-input-word", "uint32",
                               &uint32_type_info,
                               imx6_ssi_get_rx0_input_word,
@@ -728,6 +848,13 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
                               NULL, NULL);
     object_class_property_set_description(klass, "rx0-input-word",
         "Host-side decoded RX0 sample input; no board codec source is connected");
+    object_class_property_add(klass, "rx1-input-word", "uint32",
+                              &uint32_type_info,
+                              imx6_ssi_get_rx1_input_word,
+                              imx6_ssi_set_rx1_input_word,
+                              NULL, NULL);
+    object_class_property_set_description(klass, "rx1-input-word",
+        "Host-side decoded RX1 sample input in two-channel mode; no board codec source is connected");
     object_class_property_add(klass, "tx-last-slot", "bool",
                               &bool_type_info,
                               imx6_ssi_get_tx_last_slot,

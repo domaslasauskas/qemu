@@ -138,14 +138,16 @@ from either active transmitter FIFO onto SSI1's legacy-named ``tx0-dma-req``
 output. The captured
 ``dmas`` entries identify RX0 as SDMA event 37 and TX0 as event 38; the
 ``fsl,ssi-dma-events`` tuple is ordered TX0,RX0. Neither request output is
-connected to SDMA event dispatch or transfers. RX0 accepts decoded words
-through ``imx6_ssi_rx0_push()``; the host-side QOM property ``rx0-input-word``
-provides qtest stimulus, not a connection to the board codec. The receive
-FIFO0 count/status, full-input ROE0/W1C behavior, receive IRQ gates, and
-``rx0-dma-req`` output follow the Rev. 5 manual. Neither DMA-request output is
-connected to SDMA event dispatch or transfers. Serial clocks, frame
-decoding, FIFO1 receive, TX shifting/draining, and codec audio remain
-unmodeled.
+connected to SDMA event dispatch or transfers. RX0 and RX1 accept decoded words
+through the host-side QOM properties ``rx0-input-word`` and
+``rx1-input-word``; neither is a connection to the board codec. FIFO1 input
+requires SSIEN, RE and two-channel mode. FIFO1 models SRX1, RFCNT1, RDR1/RFF1/ROE1,
+its single-word or 15-word capacity, W1C overrun, receive IRQ selection and its
+contribution to the aggregate ``rx0-dma-req`` output. Both receive queues use
+already-decoded host words; serial clocks, frame decoding, TX shifting/draining
+and codec audio remain unmodeled. Actual target snapshots show FIFO1 RX count
+zero, so this is manual-backed behavior rather than observed target traffic.
+Neither DMA-request output is connected to SDMA event dispatch or transfers.
 The live target reports playback and capture PCM as RUNNING at 8 kHz stereo;
 over timed read-only samples, ALSA hardware pointers advanced and SSI1 FIFO0
 TX/RX counts varied while both FIFO1 counts stayed zero. The SSI IRQ counter
@@ -233,11 +235,13 @@ from the physical XTS7. The physical device reports firmware version 3.1, but
 its firmware bytes have not been read. The model still copies bytes and does
 not execute them; qtests use synthetic descriptors and do not claim a captured
 script payload. SSI behavior is partial: TX0 and two-channel TX1 occupancy and
-status, RX0 decoded-word FIFO/status, bounded FIFO0/FIFO1 transmit and FIFO0
+status, RX0/RX1 decoded-word FIFO/status, bounded FIFO0/FIFO1 transmit and
 receive IRQs, and TX/RX DMA-request levels are modeled. SIER.TDMAE selects
 TFE0/TDE0 and, in two-channel mode, TFE1/TDE1 according to FIFO enables; its
-single QEMU output keeps the legacy name ``tx0-dma-req``. RDMAE selects RFF0
-when RFEN0 is set and RDR0 otherwise. The
+single QEMU output keeps the legacy name ``tx0-dma-req``. RDMAE selects
+RFF0/RFF1 for enabled receive FIFOs and RDR0/RDR1 for disabled receive FIFOs.
+FIFO1 RX input is host-injected and requires two-channel mode; actual target
+snapshots show its count at zero. The
 captured ``dmas`` list maps RX0 to SDMA event 37 and TX0 to event 38; the
 separate ``fsl,ssi-dma-events`` tuple lists TX0 then RX0. Neither request output
 is connected to SDMA, so event scheduling, channel dispatch, payload movement,
@@ -431,7 +435,7 @@ Known limitations
   gestures or multi-contact behavior; reset pulse timing is immediate. The
   SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
   initialization register subset. SSI1 models the captured probe controls and
-  bounded TX FIFO0 occupancy and RX0 decoded-word FIFO, FIFO0 status, and the
+  bounded TX FIFO0 occupancy and RX0/RX1 decoded-word FIFO/status, and the
   receive/transmit IRQ and named DMA-request paths. TX0 and two-channel TX1
   occupancy/status are modeled without payload or drain. TDMAE projects the
   selected status from either TX FIFO onto the legacy-named ``tx0-dma-req``;
@@ -449,12 +453,13 @@ Known limitations
   counter is not updated by the captured driver's peripheral-stream paths, so
   its zero value does not establish inactivity. These observations still do
   not prove SSI-to-SDMA data attribution or sample movement. STX0 writes and
-  decoded RX input update SFCSR counts up to
-  the documented one-word holding register or 15-word FIFO capacities. SRX0
-  reads remove the oldest queued word; overflow drops input and sets ROE0
-  until W1C. Clearing SSIEN resets occupancy. TDE0/TDE1 clear after a write
-  and cannot reassert without a shift engine; FIFO1 RX and other unimplemented
-  causes remain unsupported or zero by policy. Status is projected
+  decoded RX0/RX1 input update SFCSR counts up to the documented one-word
+  holding register or 15-word FIFO capacities. SRX0/SRX1 reads remove the
+  oldest queued word; overflow drops input and sets ROE0/ROE1 until W1C. FIFO1
+  input requires SSIEN, RE and two-channel mode. Clearing SSIEN resets
+  occupancy. TDE0/TDE1 clear after a write and cannot reassert without a shift
+  engine; other unimplemented causes remain
+  unsupported or zero by policy. Status is projected
   synchronously on reads, without silicon's
   next-word-first-bit update timing. SIER retains its 25-bit value; IRQ level
   uses SSIEN, TE, TIE and the selected FIFO0/FIFO1 TFE/TDE status enable.
@@ -479,8 +484,9 @@ ADV7280 I2C defaults/map/reset/power and lock/unlock INTRQ status, mask,
 clear, polarity, duration and migration
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
 control transfers, SSI1 probe setup, TX FIFO0/FIFO1 occupancy, TFE0/TFE1 and
-TDE0/TDE1 status, FIFO0/FIFO1 transmit IRQ and aggregate TX DMA-request
-behavior, AUDMUX/ASRC/SDMA register
+TDE0/TDE1 status, RX0/RX1 FIFO/status, receive IRQ selection and aggregate RX
+DMA-request behavior, FIFO0/FIFO1 transmit IRQ and aggregate TX DMA-request
+behavior, SSI FIFO migration, AUDMUX/ASRC/SDMA register
 behavior, channel-0 PM-copy behavior,
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,

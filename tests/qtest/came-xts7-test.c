@@ -199,6 +199,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SSI_STX0 0x00
 #define SSI_STX1 0x04
 #define SSI_SRX0 0x08
+#define SSI_SRX1 0x0c
 #define SSI_SCR 0x10
 #define SSI_SISR 0x14
 #define SSI_SIER 0x18
@@ -215,14 +216,22 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SSI_SIER_RFF0IE (1U << 2)
 #define SSI_SIER_ROE0IE (1U << 10)
 #define SSI_SIER_RDR0IE (1U << 14)
+#define SSI_SIER_RFF1IE (1U << 3)
+#define SSI_SIER_ROE1IE (1U << 11)
+#define SSI_SIER_RDR1IE (1U << 15)
 #define SSI_SIER_RLSIE (1U << 4)
 #define SSI_SIER_TLSIE (1U << 5)
 #define SSI_SCR_TCH_EN (1U << 8)
+#define SSI_SRCR_RFEN0 (1U << 7)
+#define SSI_SRCR_RFEN1 (1U << 8)
 #define SSI_STCR_TFEN1 (1U << 8)
 #define SSI_SISR_TFE1 (1U << 1)
 #define SSI_SISR_TDE1 (1U << 13)
 #define SSI_SISR_RLS (1U << 4)
 #define SSI_SISR_TLS (1U << 5)
+#define SSI_SISR_RFF1 (1U << 3)
+#define SSI_SISR_ROE1 (1U << 11)
+#define SSI_SISR_RDR1 (1U << 15)
 #define SSI_SIER_TFE1IE (1U << 1)
 #define SSI_SIER_TDE1IE (1U << 13)
 #define MMDC_MDMISC 0x018
@@ -4986,6 +4995,296 @@ static void test_came_xts7_ssi1_rx0_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ssi1_rx1_fifo(void)
+{
+    const uint32_t scr_rx_tch = 1 | (1U << 2) | SSI_SCR_TCH_EN;
+    const char *ssi = SSI1_QOM_PATH;
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd = g_file_open_tmp("came-xts7-ssi1-rx1-trace-XXXXXX",
+                                   &trace_path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=imx6_ssi_rx1_input "
+                      "-trace enable=imx6_ssi_rx_irq "
+                      "-trace enable=imx6_ssi_rx_dma_req "
+                      "-trace file=%s", trace_path);
+
+    qtest_irq_intercept_out_named(qts, ssi, "rx0-dma-req");
+
+    /* RX1 requires SSIEN, RE and two-channel mode. */
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0xdeadbeef);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1 | (1U << 2));
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0xdeadbeef);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 0);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RDR1);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, scr_rx_tch);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RDMAE | SSI_SIER_RDR1IE |
+                 SSI_SIER_ROE1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x11223344);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 1);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RDR1);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* Disabled RFEN1 is a one-word SRX1 holding register. */
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x55667788);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX1), ==, 0x11223344);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RDR1);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    qtest_writel(qts, SSI1_BASE + SSI_SISR, SSI_SISR_ROE1);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* FIFO1 watermark, threshold IRQ/DMA, ordered reads and full-drop W1C. */
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, SSI_SRCR_RFEN1);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 2U << 20);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RDMAE | SSI_SIER_RFF1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x10000000);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RDR1);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x20000000);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX1), ==, 0x10000000);
+    g_assert_false(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX1), ==, 0x20000000);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 15U << 20);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RIE |
+                 SSI_SIER_ROE1IE);
+    for (unsigned int i = 0; i < 15; i++) {
+        qtest_qom_set_uint32(qts, ssi, "rx1-input-word", i);
+    }
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 15);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    qtest_writel(qts, SSI1_BASE + SSI_SISR, SSI_SISR_ROE1);
+    for (unsigned int i = 0; i < 15; i++) {
+        g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX1), ==, i);
+    }
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 0);
+
+    /* RDMAE is one aggregate receive request across the two enabled FIFOs. */
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR,
+                 SSI_SRCR_RFEN0 | SSI_SRCR_RFEN1);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, (1U << 20) | 0x10);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RDMAE);
+    qtest_qom_set_uint32(qts, ssi, "rx0-input-word", 0xaabbccdd);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x12345678);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX1), ==, 0x12345678);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX0), ==, 0xaabbccdd);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* Reset must discard a pending FIFO1 word and lower the shared request. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, scr_rx_tch);
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, SSI_SRCR_RFEN1);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 1U << 20);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RDMAE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0xabcdef01);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SISR), ==, 0x3003);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_rx1_input"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_rx_dma_req rx0 level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_rx_dma_req rx0 level 0"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_rx_irq rx level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_rx_irq rx level 0"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ssi1_rx1_irq(void)
+{
+    const char *ssi = SSI1_QOM_PATH;
+    QTestState *qts = qtest_init("-machine came-xts7");
+
+    /* Observe RX1 interrupt causes on the existing GIC SPI 46. */
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1 | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RDR1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0xdeadbeef);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, 46));
+
+    qtest_writel(qts, SSI1_BASE + SSI_SCR,
+                 1 | (1U << 2) | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RDR1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x10203040);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RDR1);
+    g_assert_true(qtest_get_irq(qts, 46));
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX1), ==, 0x10203040);
+    g_assert_false(qtest_get_irq(qts, 46));
+
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, SSI_SRCR_RFEN1);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 2U << 20);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RFF1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x11111111);
+    g_assert_false(qtest_get_irq(qts, 46));
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x22222222);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_true(qtest_get_irq(qts, 46));
+    qtest_readl(qts, SSI1_BASE + SSI_SRX1);
+    g_assert_false(qtest_get_irq(qts, 46));
+    qtest_readl(qts, SSI1_BASE + SSI_SRX1);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_ROE1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x33333333);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x44444444);
+    g_assert_true(qtest_readl(qts, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    g_assert_true(qtest_get_irq(qts, 46));
+    qtest_writel(qts, SSI1_BASE + SSI_SISR, SSI_SISR_ROE1);
+    g_assert_false(qtest_get_irq(qts, 46));
+    qtest_readl(qts, SSI1_BASE + SSI_SRX1);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SCR,
+                 1 | (1U << 2) | SSI_SCR_TCH_EN);
+    qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RDR1IE);
+    qtest_qom_set_uint32(qts, ssi, "rx1-input-word", 0x55555555);
+    g_assert_true(qtest_get_irq(qts, 46));
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SISR), ==, 0x3003);
+    g_assert_false(qtest_get_irq(qts, 46));
+
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ssi1_rx1_migration(void)
+{
+    const char *ssi = SSI1_QOM_PATH;
+    gchar *path = NULL;
+    gchar *uri;
+    int fd = g_file_open_tmp("came-xts7-ssi1-rx1-migration-XXXXXX", &path,
+                             NULL);
+    QTestState *src;
+    QTestState *dst;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_out_named(src, ssi, "rx0-dma-req");
+    qtest_irq_intercept_out_named(dst, ssi, "rx0-dma-req");
+
+    qtest_writel(src, SSI1_BASE + SSI_SCR,
+                 1 | (1U << 2) | SSI_SCR_TCH_EN);
+    qtest_writel(src, SSI1_BASE + SSI_SRCR, SSI_SRCR_RFEN1);
+    qtest_writel(src, SSI1_BASE + SSI_SFCSR, 2U << 20);
+    qtest_writel(src, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_RIE | SSI_SIER_RDMAE | SSI_SIER_RFF1IE);
+    qtest_qom_set_uint32(src, ssi, "rx1-input-word", 0x0badc0de);
+    qtest_qom_set_uint32(src, ssi, "rx1-input-word", 0x10203040);
+    for (unsigned int i = 0; i < 13; i++) {
+        qtest_qom_set_uint32(src, ssi, "rx1-input-word", 0x80000000 | i);
+    }
+    qtest_qom_set_uint32(src, ssi, "rx1-input-word", 0xffffffff);
+    g_assert_true(qtest_get_irq(src, 0));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 15);
+    g_assert_true(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_true(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    g_assert_true(qtest_get_irq(dst, 0));
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SRX1), ==, 0x0badc0de);
+    g_assert_true(qtest_get_irq(dst, 0));
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SRX1), ==, 0x10203040);
+    for (unsigned int i = 0; i < 13; i++) {
+        g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SRX1), ==,
+                        0x80000000 | i);
+    }
+    g_assert_false(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_false(qtest_get_irq(dst, 0));
+    qtest_writel(dst, SSI1_BASE + SSI_SISR, SSI_SISR_ROE1);
+    g_assert_false(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_ROE1);
+    g_assert_false(qtest_get_irq(dst, 0));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
+static void test_came_xts7_ssi1_rx1_irq_migration(void)
+{
+    const char *ssi = SSI1_QOM_PATH;
+    gchar *path = NULL;
+    gchar *uri;
+    int fd = g_file_open_tmp("came-xts7-ssi1-rx1-irq-migration-XXXXXX",
+                             &path, NULL);
+    QTestState *src;
+    QTestState *dst;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, "/machine/soc/a9mpcore/gic");
+    qtest_irq_intercept_in(dst, "/machine/soc/a9mpcore/gic");
+
+    qtest_writel(src, SSI1_BASE + SSI_SCR,
+                 1 | (1U << 2) | SSI_SCR_TCH_EN);
+    qtest_writel(src, SSI1_BASE + SSI_SRCR, SSI_SRCR_RFEN1);
+    qtest_writel(src, SSI1_BASE + SSI_SFCSR, 2U << 20);
+    qtest_writel(src, SSI1_BASE + SSI_SIER, SSI_SIER_RIE | SSI_SIER_RFF1IE);
+    qtest_qom_set_uint32(src, ssi, "rx1-input-word", 0x76543210);
+    qtest_qom_set_uint32(src, ssi, "rx1-input-word", 0xfedcba98);
+    g_assert_true(qtest_get_irq(src, 46));
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SFCSR) >> 28 & 0xf,
+                    ==, 2);
+    g_assert_true(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_true(qtest_get_irq(dst, 46));
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SRX1), ==, 0x76543210);
+    g_assert_false(qtest_readl(dst, SSI1_BASE + SSI_SISR) & SSI_SISR_RFF1);
+    g_assert_false(qtest_get_irq(dst, 46));
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SRX1), ==, 0xfedcba98);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ssi1_rx0_irq(void)
 {
     const uint32_t rff0 = 1U << 2;
@@ -7190,6 +7489,14 @@ int main(int argc, char **argv)
                    test_came_xts7_ssi1_rx0_migration);
     qtest_add_func("came-xts7/ssi1-rx0-irq",
                    test_came_xts7_ssi1_rx0_irq);
+    qtest_add_func("came-xts7/ssi1-rx1-fifo",
+                   test_came_xts7_ssi1_rx1_fifo);
+    qtest_add_func("came-xts7/ssi1-rx1-irq",
+                   test_came_xts7_ssi1_rx1_irq);
+    qtest_add_func("came-xts7/ssi1-rx1-migration",
+                   test_came_xts7_ssi1_rx1_migration);
+    qtest_add_func("came-xts7/ssi1-rx1-irq-migration",
+                   test_came_xts7_ssi1_rx1_irq_migration);
     qtest_add_func("came-xts7/audmux", test_came_xts7_audmux);
     qtest_add_func("came-xts7/asrc", test_came_xts7_asrc);
     qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);
