@@ -217,6 +217,14 @@ card ``imx6q-icore-sgtl5000``, and emits the configured userspace marker.
 That diagnostic boot does not model the disabled graphics/display path or
 prove audio streaming. Firmware or ROM boot is not modeled.
 
+A one-CPU differential boot with only the supplied DTB's GPU node disabled
+also reads p2, mounts root read-only and reaches the marker; the original DTB
+with that node enabled times out after partition enumeration. This localizes
+the boot gap to the GPU-enabled configuration, but does not identify the
+missing GPU register or behavior. The Came machine currently exposes the GPU
+window as an unimplemented placeholder, so this result is diagnostic only and
+does not validate the supplied boot path.
+
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
 one-CPU machine does not infer active CPU count from DT node presence.
