@@ -285,6 +285,7 @@ imx6_ccm_write(const char *reg, uint32_t value) "reg[%s] <= 0x%" PRIx32
 imx6_ccm_ipu1_di0_clock(uint64_t freq) "IPU1 DI0 = %" PRIu64 " Hz"
 imx6_ccm_ldb_di0_serial_clock(uint64_t freq) "LDB DI0 serializer root = %" PRIu64 " Hz"
 imx6_ccm_pwm_highfreq_clock(uint32_t channel, uint64_t freq) "PWM%u ipg_clk_highfreq = %" PRIu64 " Hz"
+imx6_ccm_ssi1_clock(uint64_t freq) "SSI1 clock root = %" PRIu64 " Hz"
 
 # imx6ul_ccm.c
 ccm_entry(void) ""

@@ -83,11 +83,11 @@ static uint64_t fsl_imx6_anatop_read(void *opaque, hwaddr offset,
     if (offset == FSL_IMX6_ANATOP_PLL2_CTRL && size == 4) {
         return fsl_imx6_anatop_pll_read(s->anatop_pll2_ctrl);
     }
-    if (size == 4 && offset >= CCM_ANALOG_PFD_528 * 4 &&
-        offset <= CCM_ANALOG_PFD_528_TOG * 4 &&
-        memory_region_dispatch_read(&s->ccm.ioanalog, offset, &value,
-                                    size_memop(size) | MO_LE,
-                                    MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
+    /* The ANATOP window overlays the CCM's analog register bank. */
+    if (size == 4 && offset < CCM_ANALOG_MAX * sizeof(uint32_t) &&
+            memory_region_dispatch_read(&s->ccm.ioanalog, offset, &value,
+                                        size_memop(size) | MO_LE,
+                                        MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
         return value;
     }
 
@@ -116,8 +116,8 @@ static void fsl_imx6_anatop_write(void *opaque, hwaddr offset, uint64_t value,
         fsl_imx6_anatop_pll_write(&s->anatop_pll1_ctrl, value);
         return;
     }
-    if (size == 4 && offset >= CCM_ANALOG_PFD_528 * 4 &&
-        offset <= CCM_ANALOG_PFD_528_TOG * 4) {
+    /* Forward the remaining analog registers to the shared CCM model. */
+    if (size == 4 && offset < CCM_ANALOG_MAX * sizeof(uint32_t)) {
         memory_region_dispatch_write(&s->ccm.ioanalog, offset, value,
                                      size_memop(size) | MO_LE,
                                      MEMTXATTRS_UNSPECIFIED);
@@ -344,6 +344,7 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->ccm), 0, FSL_IMX6_CCM_ADDR);
     qdev_connect_clock_in(DEVICE(s->ipu1), "di0", s->ccm.ipu1_di0_clk);
+    qdev_connect_clock_in(DEVICE(s->ssi1), "ssi1", s->ccm.ssi1_clk);
 
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->src), errp)) {
         return;

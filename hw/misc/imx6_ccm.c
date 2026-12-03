@@ -231,8 +231,26 @@ static const char *imx6_analog_reg_name(uint32_t reg)
 }
 
 #define CKIH_FREQ 24000000 /* 24MHz crystal input */
+#define PLL_ENABLE      (1U << 13)
+#define PLL3_POWER      (1U << 12)
+#define PLL_AUDIO_POWERDOWN (1U << 12)
+#define PLL_BYPASS      (1U << 16)
+#define PLL_BYPASS_SRC_SHIFT 14
+#define SSI1_CLK_SEL_SHIFT 10
+#define SSI1_CLK_PRED_SHIFT 6
+#define SSI1_CLK_PODF_SHIFT 0
+#define PFD3_FRAC_SHIFT 24
+#define PFD2_GATE      (1U << 23)
+#define PFD3_GATE      (1U << 31)
+#define PLL_AUDIO_NUM_MASK 0x3fffffff
+#define PLL_AUDIO_DENOM_MASK 0x3fffffff
+#define PLL_AUDIO_DIV_MSB (1U << 23)
+#define PLL_AUDIO_DIV_LSB (1U << 15)
 
 static int imx6_ccm_post_load(void *opaque, int version_id);
+
+static void imx6_ccm_update_ssi1(IMX6CCMState *s, bool propagate);
+static bool imx6_ccm_clock_gate_enabled(uint32_t ccgr, unsigned int shift);
 
 static const VMStateDescription vmstate_imx6_ccm = {
     .name = TYPE_IMX6_CCM,
@@ -270,6 +288,145 @@ static uint64_t imx6_analog_get_pll3_clk(IMX6CCMState *dev)
     trace_imx6_analog_get_pll3_clk(freq);
 
     return freq;
+}
+
+static uint64_t imx6_analog_get_pll3_ssi_parent(IMX6CCMState *s)
+{
+    uint32_t pll3 = s->analog[CCM_ANALOG_PLL_USB1];
+
+    if (!(pll3 & PLL_ENABLE)) {
+        return 0;
+    }
+    if (pll3 & PLL_BYPASS) {
+        return extract32(pll3, PLL_BYPASS_SRC_SHIFT, 2) == 0 ?
+               CKIH_FREQ : 0;
+    }
+    if (!(pll3 & PLL3_POWER)) {
+        return 0;
+    }
+    return imx6_analog_get_pll3_clk(s);
+}
+
+static uint64_t imx6_analog_get_pll3_pfd_ssi(IMX6CCMState *s,
+                                             unsigned int shift,
+                                             uint32_t gate)
+{
+    uint32_t pfd480 = s->analog[CCM_ANALOG_PFD_480];
+    uint32_t frac = extract32(pfd480, shift, 6);
+
+    if ((pfd480 & gate) || frac < 12 || frac > 35) {
+        return 0;
+    }
+    return imx6_analog_get_pll3_ssi_parent(s) * 18 / frac;
+}
+
+static uint64_t imx6_analog_get_pll4_audio_ssi(IMX6CCMState *s)
+{
+    uint32_t pll4 = s->analog[CCM_ANALOG_PLL_AUDIO];
+    uint32_t misc2 = s->analog[CCM_ANALOG_MISC2];
+    uint32_t div_select = extract32(pll4, 0, 7);
+    uint32_t post_div_select = extract32(pll4, 19, 2);
+    uint32_t audio_div_select =
+        ((misc2 & PLL_AUDIO_DIV_MSB) ? 2 : 0) |
+        ((misc2 & PLL_AUDIO_DIV_LSB) ? 1 : 0);
+    uint64_t post_div;
+    uint64_t audio_div;
+    uint64_t pll_freq;
+
+    if (!(pll4 & PLL_ENABLE)) {
+        return 0;
+    }
+    if (!(pll4 & PLL_BYPASS)) {
+        int64_t numerator = sextract64(
+            s->analog[CCM_ANALOG_PLL_AUDIO_NUM] & PLL_AUDIO_NUM_MASK,
+            0, 30);
+        uint64_t denominator = s->analog[CCM_ANALOG_PLL_AUDIO_DENOM] &
+                               PLL_AUDIO_DENOM_MASK;
+
+        if ((pll4 & PLL_AUDIO_POWERDOWN) || div_select < 27 ||
+            div_select > 54 ||
+            !denominator || (uint64_t)llabs(numerator) >= denominator) {
+            return 0;
+        }
+        pll_freq = (CKIH_FREQ * (div_select * denominator + numerator)) /
+                   denominator;
+    } else {
+        /* RM and Linux disagree on PLL4 POST_DIV around BYPASS. */
+        return 0;
+    }
+
+    switch (post_div_select) {
+    case 0:
+        post_div = 4;
+        break;
+    case 1:
+        post_div = 2;
+        break;
+    case 2:
+        post_div = 1;
+        break;
+    default:
+        return 0;
+    }
+    switch (audio_div_select) {
+    case 0:
+    case 2:
+        audio_div = 1;
+        break;
+    case 1:
+        audio_div = 2;
+        break;
+    default:
+        audio_div = 4;
+        break;
+    }
+    return pll_freq / post_div / audio_div;
+}
+
+static uint64_t imx6_ccm_get_ssi1_frequency(IMX6CCMState *s)
+{
+    uint32_t selector = extract32(s->ccm[CCM_CSCMR1], SSI1_CLK_SEL_SHIFT, 2);
+    uint32_t cs1cdr = s->ccm[CCM_CS1CDR];
+    uint32_t ccgr5 = s->ccm[CCM_CCGR5];
+    uint64_t parent_freq;
+    uint64_t pred = extract32(cs1cdr, SSI1_CLK_PRED_SHIFT, 3) + 1;
+    uint64_t podf = extract32(cs1cdr, SSI1_CLK_PODF_SHIFT, 6) + 1;
+
+    if (!imx6_ccm_clock_gate_enabled(ccgr5, 18)) {
+        return 0;
+    }
+
+    switch (selector) {
+    case 0:
+        parent_freq = imx6_analog_get_pll3_pfd_ssi(s, PFD2_FRAC_SHIFT,
+                                                   PFD2_GATE);
+        break;
+    case 1:
+        parent_freq = imx6_analog_get_pll3_pfd_ssi(s, PFD3_FRAC_SHIFT,
+                                                   PFD3_GATE);
+        break;
+    case 2:
+        parent_freq = imx6_analog_get_pll4_audio_ssi(s);
+        break;
+    default:
+        parent_freq = 0;
+        break;
+    }
+
+    return parent_freq / pred / podf;
+}
+
+static void imx6_ccm_update_ssi1(IMX6CCMState *s, bool propagate)
+{
+    uint64_t freq = imx6_ccm_get_ssi1_frequency(s);
+    uint64_t period = freq ? CLOCK_PERIOD_FROM_HZ(freq) : 0;
+
+    if (propagate) {
+        clock_update(s->ssi1_clk, period);
+    } else {
+        clock_set(s->ssi1_clk, period);
+    }
+    trace_imx6_ccm_ssi1_clock(freq);
 }
 
 static uint64_t imx6_analog_get_pll2_pfd0_clk(IMX6CCMState *dev)
@@ -510,6 +667,7 @@ static int imx6_ccm_post_load(void *opaque, int version_id)
     (void)version_id;
     imx6_ccm_update_ipu1_di0(s, false, false);
     imx6_ccm_update_pwm_highfreq(s, false);
+    imx6_ccm_update_ssi1(s, true);
     return 0;
 }
 
@@ -637,6 +795,7 @@ static void imx6_ccm_reset(DeviceState *dev)
 
     imx6_ccm_update_ipu1_di0(s, false, true);
     imx6_ccm_update_pwm_highfreq(s, true);
+    imx6_ccm_update_ssi1(s, true);
 }
 
 static uint64_t imx6_ccm_read(void *opaque, hwaddr offset, unsigned size)
@@ -681,6 +840,10 @@ static void imx6_ccm_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     default:
         break;
+    }
+    if (index == CCM_CSCMR1 || index == CCM_CS1CDR ||
+        index == CCM_CCGR5) {
+        imx6_ccm_update_ssi1(s, true);
     }
 }
 
@@ -879,6 +1042,19 @@ static void imx6_analog_write(void *opaque, hwaddr offset, uint64_t value,
         imx6_ccm_update_ipu1_di0(s, true, true);
         imx6_ccm_update_pwm_highfreq(s, true);
     }
+
+    if ((index >= CCM_ANALOG_PLL_USB1 &&
+         index <= CCM_ANALOG_PLL_USB1_TOG) ||
+        (index >= CCM_ANALOG_PLL_AUDIO &&
+         index <= CCM_ANALOG_PLL_AUDIO_TOG) ||
+        index == CCM_ANALOG_PLL_AUDIO_NUM ||
+        index == CCM_ANALOG_PLL_AUDIO_DENOM ||
+        (index >= CCM_ANALOG_PFD_480 &&
+         index <= CCM_ANALOG_PFD_480_TOG) ||
+        (index >= CCM_ANALOG_MISC2 &&
+         index <= CCM_ANALOG_MISC2_TOG)) {
+        imx6_ccm_update_ssi1(s, true);
+    }
 }
 
 static const struct MemoryRegionOps imx6_ccm_ops = {
@@ -941,6 +1117,7 @@ static void imx6_ccm_init(Object *obj)
 
     s->ldb_di0_serial_clk = qdev_init_clock_out(dev, "ldb-di0-serial");
     s->ipu1_di0_clk = qdev_init_clock_out(dev, "ipu1-di0");
+    s->ssi1_clk = qdev_init_clock_out(dev, "ssi1");
     s->pwm_highfreq_clk[0] = qdev_init_clock_out(dev,
                                                   "pwm1-ipg-highfreq");
     s->pwm_highfreq_clk[1] = qdev_init_clock_out(dev,

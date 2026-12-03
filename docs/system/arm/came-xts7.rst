@@ -133,6 +133,14 @@ FIFO0 count/status, full-input ROE0/W1C behavior, receive IRQ gates, and
 ``rx0-dma-req`` output follow the Rev. 5 manual. Neither DMA-request output is
 connected to SDMA event dispatch or transfers. Serial clocks, frame
 decoding, FIFO1, TX shifting/draining, and codec audio remain unmodeled.
+The CCM now derives and exports the SSI1 clock root from the documented
+PLL3-PFD2, PLL3-PFD3 or PLL4-audio selector, pre/post dividers and CCGR5 gate,
+and the shared SoC connects that clock to SSI1. This clock input establishes
+the documented root frequency only; it does not time FIFO shifts or generate
+serial bit/frame signals. Invalid/reserved sources, unavailable external PLL3
+bypass inputs, and all PLL4 bypass modes produce a stopped QEMU clock. PLL4
+bypass stays disabled because the reference manual and captured Linux clock
+graph place its post-divider on different sides of the bypass mux.
 The same SoC maps a partial ``TYPE_IMX6_ASRC`` child at ``0x02034000`` and
 connects GIC SPI 50. It retains the captured Linux initialization words for
 ASRCTR, ASRIER, ASRPM1–5, ASRTFR1, ASR76K and ASR56K; ASRTFR1 implements the

@@ -67,11 +67,19 @@
 #define CCM_CBCMR (CCM_BASE + 0x18)
 #define CCM_CSCMR1 (CCM_BASE + 0x1c)
 #define CCM_CSCMR2 (CCM_BASE + 0x20)
+#define CCM_CS1CDR (CCM_BASE + 0x28)
 #define CCM_CS2CDR (CCM_BASE + 0x2c)
 #define CCM_CHSCCDR (CCM_BASE + 0x34)
 #define CCM_CCGR3 (CCM_BASE + 0x74)
 #define CCM_CCGR4 (CCM_BASE + 0x78)
+#define CCM_CCGR5 (CCM_BASE + 0x7c)
 #define ANATOP_PLL2_CTRL_ADDR (ANATOP_BASE + 0x30)
+#define ANATOP_PLL3_CTRL (ANATOP_BASE + 0x10)
+#define ANATOP_PLL4_AUDIO (ANATOP_BASE + 0x70)
+#define ANATOP_PLL4_AUDIO_NUM (ANATOP_BASE + 0x80)
+#define ANATOP_PLL4_AUDIO_DENOM (ANATOP_BASE + 0x90)
+#define ANATOP_PFD_480 (ANATOP_BASE + 0xf0)
+#define ANATOP_MISC2 (ANATOP_BASE + 0x170)
 #define ANATOP_PFD_528 (ANATOP_BASE + 0x100)
 #define ANATOP_PFD_528_SET (ANATOP_BASE + 0x104)
 #define ANATOP_PFD_528_CLR (ANATOP_BASE + 0x108)
@@ -79,6 +87,8 @@
 #define IPU1_DI0_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ipu1-di0"
 #define IPU1_DI0_IPU_CLOCK_QOM_PATH "/machine/soc/ipu1/di0"
 #define LDB_DI0_SERIAL_CLOCK_QOM_PATH "/machine/soc/ccm/ldb-di0-serial"
+#define SSI1_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ssi1"
+#define SSI1_INPUT_CLOCK_QOM_PATH "/machine/soc/ssi1/ssi1"
 #define IPU1_BASE 0x02400000
 #define IPU1_CONF (IPU1_BASE + 0x00200000)
 #define IPU1_CONF_MASK 0xfe401fef
@@ -97,6 +107,7 @@
 #define ANATOP_DIGPROG 0x260
 #define IMX6DL_REV1_3_DIGPROG 0x00610003
 #define ANATOP_PLL_LOCK (1U << 31)
+#define ANATOP_PLL3_POWER (1U << 12)
 #define ANATOP_PLL_POWERDOWN (1U << 12)
 #define ANATOP_PLL2_DIV_SELECT (1U << 0)
 #define ANATOP_PLL1_DIV_SELECT 66U
@@ -2509,6 +2520,195 @@ static void test_came_xts7_pwm_clock_migration(void)
     for (unsigned int i = 1; i <= 4; i++) {
         came_xts7_assert_pwm_highfreq(dst, i, i == 3 ? 66000000 : 0);
     }
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
+static void came_xts7_assert_ssi1_clock(QTestState *qts, uint64_t hz)
+{
+    uint64_t period = hz ? CLOCK_PERIOD_FROM_HZ(hz) : 0;
+
+    g_assert_cmpuint(qtest_clock_period(qts, SSI1_CCM_CLOCK_QOM_PATH), ==,
+                     period);
+    g_assert_cmpuint(qtest_clock_period(qts, SSI1_INPUT_CLOCK_QOM_PATH), ==,
+                     period);
+}
+
+static void test_came_xts7_ssi1_clock(void)
+{
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+    uint32_t value;
+
+    /* PLL3's reset bypass selects the 24 MHz oscillator. */
+    came_xts7_assert_ssi1_clock(qts, 3176470);
+
+    /* Exercise PLL3 PFD2/PFD3 and both plus-one dividers. */
+    qtest_writel(qts, ANATOP_PLL3_CTRL, ANATOP_PLL_LOCK | ANATOP_PLL3_POWER);
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL3_CTRL,
+                 ANATOP_PLL_LOCK | (1U << 13));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL3_CTRL,
+                 ANATOP_PLL_LOCK | (1U << 13) | (1U << 16) | (1U << 14));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL3_CTRL,
+                 ANATOP_PLL_LOCK | (1U << 13) | ANATOP_PLL3_POWER);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL3_CTRL), ==,
+                    ANATOP_PLL_LOCK | (1U << 13) | ANATOP_PLL3_POWER);
+    value = qtest_readl(qts, ANATOP_PFD_480);
+    value = (value & ~((0x3fU << 16) | (0x3fU << 24))) |
+            (24U << 16) | (12U << 24);
+    qtest_writel(qts, ANATOP_PFD_480, value);
+    qtest_writel(qts, CCM_CS1CDR, 2U << 6 | 4U);
+    qtest_writel(qts, CCM_CSCMR1,
+                 (qtest_readl(qts, CCM_CSCMR1) & ~(3U << 10)) | (0U << 10));
+    came_xts7_assert_ssi1_clock(qts, 24000000);
+    value = qtest_readl(qts, ANATOP_PFD_480);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 16)) | (35U << 16));
+    came_xts7_assert_ssi1_clock(qts, 16457142);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 16)) | (12U << 16));
+    came_xts7_assert_ssi1_clock(qts, 48000000);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 16)) | (11U << 16));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 16)) | (36U << 16));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 16)) | (24U << 16) | (1U << 23));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 16)) | (24U << 16));
+    came_xts7_assert_ssi1_clock(qts, 24000000);
+    qtest_writel(qts, CCM_CSCMR1,
+                 (qtest_readl(qts, CCM_CSCMR1) & ~(3U << 10)) | (1U << 10));
+    came_xts7_assert_ssi1_clock(qts, 48000000);
+
+    /* Invalid PFD fractions and CLKGATE stop the selected source. */
+    value = qtest_readl(qts, ANATOP_PFD_480);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 24)) | (35U << 24));
+    came_xts7_assert_ssi1_clock(qts, 16457142);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 24)) | (36U << 24));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 24)) | (11U << 24));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 24)) | (24U << 24) | (1U << 31));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PFD_480,
+                 (value & ~(0x3fU << 24)) | (12U << 24));
+    came_xts7_assert_ssi1_clock(qts, 48000000);
+
+    /* PLL4 Audio: fractional numerator, post-divider and AUDIO_DIV. */
+    qtest_writel(qts, CCM_CSCMR1,
+                 (qtest_readl(qts, CCM_CSCMR1) & ~(3U << 10)) | (2U << 10));
+    qtest_writel(qts, CCM_CS1CDR, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (30U << 0) | (2U << 19));
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_NUM, 1);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_DENOM, 2);
+    qtest_writel(qts, ANATOP_MISC2, 0);
+    came_xts7_assert_ssi1_clock(qts, 732000000);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_NUM, 0x3fffffff);
+    came_xts7_assert_ssi1_clock(qts, 708000000);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_NUM, 0x3ffffffe);
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_NUM, 1);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 ANATOP_PLL_POWERDOWN | (30U << 0) | (2U << 19));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK |
+                 (30U << 0) | (2U << 19));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (30U << 0) | (2U << 19));
+    came_xts7_assert_ssi1_clock(qts, 732000000);
+    qtest_writel(qts, ANATOP_MISC2, 1U << 15);
+    came_xts7_assert_ssi1_clock(qts, 366000000);
+    qtest_writel(qts, ANATOP_MISC2, 1U << 23);
+    came_xts7_assert_ssi1_clock(qts, 732000000);
+    qtest_writel(qts, ANATOP_MISC2, (1U << 23) | (1U << 15));
+    came_xts7_assert_ssi1_clock(qts, 183000000);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (30U << 0) | (3U << 19));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (30U << 0) | (2U << 19));
+    came_xts7_assert_ssi1_clock(qts, 183000000);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (30U << 0));
+    came_xts7_assert_ssi1_clock(qts, 45750000);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_DENOM, 0);
+    came_xts7_assert_ssi1_clock(qts, 0);
+
+    /* PLL enable, CCGR5 gate modes and reserved mux input. */
+    qtest_writel(qts, ANATOP_PLL4_AUDIO_DENOM, 2);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (1U << 16) | (30U << 0) | (2U << 19));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (1U << 16) | (1U << 14) | (30U << 0) | (2U << 19));
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, ANATOP_PLL4_AUDIO, ANATOP_PLL_LOCK | (1U << 13) |
+                 (30U << 0) | (2U << 19));
+    qtest_writel(qts, ANATOP_MISC2, 1U << 15);
+    qtest_writel(qts, CCM_CCGR5, 0);
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, CCM_CCGR5, 1U << 18);
+    came_xts7_assert_ssi1_clock(qts, 366000000);
+    qtest_writel(qts, CCM_CCGR5, 2U << 18);
+    came_xts7_assert_ssi1_clock(qts, 0);
+    qtest_writel(qts, CCM_CCGR5, 3U << 18);
+    came_xts7_assert_ssi1_clock(qts, 366000000);
+    qtest_writel(qts, CCM_CSCMR1,
+                 (qtest_readl(qts, CCM_CSCMR1) & ~(3U << 10)) | (3U << 10));
+    came_xts7_assert_ssi1_clock(qts, 0);
+
+    qtest_system_reset(qts);
+    came_xts7_assert_ssi1_clock(qts, 3176470);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ssi1_clock_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ssi1-clock-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, ANATOP_PLL3_CTRL,
+                 ANATOP_PLL_LOCK | (1U << 13) | ANATOP_PLL3_POWER);
+    qtest_writel(src, ANATOP_PFD_480,
+                 (qtest_readl(src, ANATOP_PFD_480) & ~(0x3fU << 16)) |
+                 (24U << 16));
+    qtest_writel(src, CCM_CSCMR1,
+                 qtest_readl(src, CCM_CSCMR1) & ~(3U << 10));
+    qtest_writel(src, CCM_CS1CDR, 0);
+    came_xts7_assert_ssi1_clock(src, 360000000);
+
+    pcf8563_migrate(src, dst, uri);
+    came_xts7_assert_ssi1_clock(dst, 360000000);
+    qtest_writel(dst, CCM_CS1CDR, 1U);
+    came_xts7_assert_ssi1_clock(dst, 180000000);
 
     qtest_quit(dst);
     qtest_quit(src);
@@ -6263,6 +6463,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/pwm-clock", test_came_xts7_pwm_clock);
     qtest_add_func("came-xts7/pwm-clock-migration",
                    test_came_xts7_pwm_clock_migration);
+    qtest_add_func("came-xts7/ssi1-clock", test_came_xts7_ssi1_clock);
+    qtest_add_func("came-xts7/ssi1-clock-migration",
+                   test_came_xts7_ssi1_clock_migration);
     qtest_add_func("came-xts7/pwm-counter",
                    test_came_xts7_pwm_counter);
     qtest_add_func("came-xts7/pwm-counter-migration",

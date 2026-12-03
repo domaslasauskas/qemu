@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "hw/audio/imx6_ssi.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/register.h"
 #include "migration/vmstate.h"
 #include "qapi/qapi-builtin-type-infos.h"
@@ -547,6 +548,7 @@ static void imx6_ssi_init(Object *obj)
                           TYPE_IMX6_SSI, IMX6_SSI_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->mmio);
     sysbus_init_irq(sbd, &s->irq);
+    qdev_init_clock_in(DEVICE(s), "ssi1", NULL, NULL, 0);
     qdev_init_gpio_out_named(DEVICE(s), &s->tx0_dma_req, "tx0-dma-req", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->rx0_dma_req, "rx0-dma-req", 1);
 }
