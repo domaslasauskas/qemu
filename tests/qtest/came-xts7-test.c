@@ -195,6 +195,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SSI_SIER_TFE0IE (1U << 0)
 #define SSI_SIER_TDE0IE (1U << 12)
 #define SSI_SIER_TIE (1U << 19)
+#define SSI_SIER_TDMAE (1U << 20)
 #define MMDC_MDMISC 0x018
 #define MMDC_MAPSR 0x404
 #define MMDC_MAPSR_PSD (1U << 0)
@@ -4032,6 +4033,96 @@ static void test_came_xts7_ssi1_irq_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ssi1_dma_req(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd = g_file_open_tmp("came-xts7-ssi1-dma-trace-XXXXXX",
+                                   &trace_path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=imx6_ssi_dma_req -trace file=%s",
+                      trace_path);
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/ssi1", "tx0-dma-req");
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* Disabled FIFO requests while TDE0 is set; TDMAE is the request gate. */
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STX0, 0x12345678);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* Enabled FIFO requests follow TFE0 and its programmed watermark. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x80);
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 15);
+    qtest_writel(qts, SSI1_BASE + SSI_STX0, 0x87654321);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_SFCSR, 14);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, 0);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* With FIFO0 disabled, clearing SSIEN restores empty TDE0 status. */
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_dma_req tx0 level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_dma_req tx0 level 0"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ssi1_dma_req_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ssi1-dma-migration-XXXXXX", &path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_out_named(src, "/machine/soc/ssi1", "tx0-dma-req");
+    qtest_irq_intercept_out_named(dst, "/machine/soc/ssi1", "tx0-dma-req");
+
+    qtest_writel(src, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
+    g_assert_true(qtest_get_irq(src, 0));
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SIER), ==,
+                    SSI_SIER_TDMAE);
+    g_assert_true(qtest_get_irq(dst, 0));
+    qtest_writel(dst, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(dst, SSI1_BASE + SSI_STX0, 0xabcdef01);
+    g_assert_false(qtest_get_irq(dst, 0));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_audmux(void)
 {
     gchar *trace_path = NULL;
@@ -5970,6 +6061,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ssi1-irq", test_came_xts7_ssi1_irq);
     qtest_add_func("came-xts7/ssi1-irq-migration",
                    test_came_xts7_ssi1_irq_migration);
+    qtest_add_func("came-xts7/ssi1-dma-req", test_came_xts7_ssi1_dma_req);
+    qtest_add_func("came-xts7/ssi1-dma-req-migration",
+                   test_came_xts7_ssi1_dma_req_migration);
     qtest_add_func("came-xts7/audmux", test_came_xts7_audmux);
     qtest_add_func("came-xts7/asrc", test_came_xts7_asrc);
     qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);

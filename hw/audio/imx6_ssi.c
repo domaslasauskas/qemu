@@ -37,6 +37,7 @@
 #define IMX6_SSI_SIER_TFE0IE      (1U << 0)
 #define IMX6_SSI_SIER_TDE0IE      (1U << 12)
 #define IMX6_SSI_SIER_TIE         (1U << 19)
+#define IMX6_SSI_SIER_TDMAE       (1U << 20)
 #define IMX6_SSI_SIER_MASK        0x01ffffff
 #define IMX6_SSI_SFCSR_TFWM0_MASK 0xf
 
@@ -56,6 +57,8 @@ struct IMX6SSIState {
     uint64_t unimp_reads[IMX6_SSI_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_SSI_UNIMP_WORDS];
     qemu_irq irq;
+    qemu_irq tx0_dma_req;
+    bool tx0_dma_req_level;
 };
 
 static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
@@ -83,6 +86,7 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
     uint32_t stcr = s->regs[1];
     uint32_t status = imx6_ssi_sisr_read(s);
     bool irq = false;
+    bool dma_req;
 
     if ((scr & (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE)) ==
         (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE) &&
@@ -98,6 +102,18 @@ static void imx6_ssi_update_irq(IMX6SSIState *s)
 
     qemu_set_irq(s->irq, irq);
     trace_imx6_ssi_irq(irq);
+
+    /* §61.9.5: TDMAE selects FIFO0 TFE0 or disabled-FIFO TDE0. */
+    dma_req = (s->sier & IMX6_SSI_SIER_TDMAE) &&
+              ((stcr & IMX6_SSI_STCR_TFEN0) ?
+               (status & IMX6_SSI_SISR_TFE0) :
+               (status & IMX6_SSI_SISR_TDE0));
+
+    if (s->tx0_dma_req_level != dma_req) {
+        s->tx0_dma_req_level = dma_req;
+        qemu_set_irq(s->tx0_dma_req, dma_req);
+        trace_imx6_ssi_dma_req(dma_req);
+    }
 }
 
 static const RegisterAccessInfo imx6_ssi_reg_access[IMX6_SSI_REG_COUNT] = {
@@ -375,6 +391,7 @@ static void imx6_ssi_init(Object *obj)
                           TYPE_IMX6_SSI, IMX6_SSI_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->mmio);
     sysbus_init_irq(sbd, &s->irq);
+    qdev_init_gpio_out_named(DEVICE(s), &s->tx0_dma_req, "tx0-dma-req", 1);
 }
 
 static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
@@ -383,7 +400,7 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_ssi_reset);
     dc->vmsd = &vmstate_imx6_ssi;
-    dc->desc = "i.MX6 SSI v1 (probe controls and TX FIFO0 status/IRQ)";
+    dc->desc = "i.MX6 SSI v1 (probe controls, TX FIFO0 status/IRQ/DMA request)";
 }
 
 static const TypeInfo imx6_ssi_info = {
