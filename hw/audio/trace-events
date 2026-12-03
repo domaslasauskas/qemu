@@ -10,6 +10,7 @@ imx6_ssi_register_read(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%
 imx6_ssi_register_write(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
 imx6_ssi_unimplemented(uint64_t offset, bool is_write) "offset 0x%" PRIx64 " is_write %d"
 imx6_ssi_invalid_access(uint64_t offset, unsigned size, bool is_write) "offset 0x%" PRIx64 " size %u is_write %d"
+imx6_ssi_tx0_fifo(uint32_t count, bool overflow) "count %u overflow %d"
 imx6_ssi_reset(void) "reset"
 imx6_asrc_register_read(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"
 imx6_asrc_register_write(uint32_t offset, uint32_t value) "offset 0x%08x value 0x%08x"

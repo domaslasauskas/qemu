@@ -366,11 +366,14 @@ Known limitations
   ADV probe line. The board display path is also unmodeled. The ST1633I reports
   one host-injected contact but does not model capacitive sensing, scan timing,
   gestures or multi-contact behavior; reset pulse timing is immediate. The
-  SGTL5000 I2C control interface and SSI1 probe-time register subset are
-  partial, as is the ASRC Linux initialization register subset; analog audio,
-  ASRC conversion, SDMA script execution beyond the bounded channel-0 PM copy,
-  general descriptor scheduling, I2S streaming and the SSI/ASRC FIFO/DMA paths
-  are not modeled.
+  SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
+  initialization register subset. SSI1 models the captured probe controls and
+  bounded TX FIFO0 occupancy: STX0 writes update the SFCSR count up to the
+  documented one-word holding register or 15-word FIFO capacity. It does not
+  shift samples, drain the FIFO, generate status/IRQ or SDMA requests, or route
+  I2S data to the codec. Analog audio, ASRC conversion, SDMA script execution
+  beyond the bounded channel-0 PM copy, and general descriptor scheduling are
+  also not modeled.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
 * eMMC boot partitions and RPMB are not modeled. The supplied-DTB baseline has
   not reached the root filesystem; a diagnostic graphics-disabled-DTB run
@@ -384,7 +387,8 @@ The board qtest checks machine topology, the captured AT24C01 image,
 16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
 ADV7280 I2C defaults/map/reset/power
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
-control transfers, SSI1/AUDMUX/ASRC/SDMA register and channel-0 PM-copy behavior,
+control transfers, SSI1 probe setup and TX FIFO0 occupancy, AUDMUX/ASRC/SDMA
+register and channel-0 PM-copy behavior,
 SNVS LP RTC counter/alarm and IRQ behavior, GPC and MMDC register behavior,
 including the DCD-derived MMDC startup values and MAPSR status transition,
 active-low GPIO key transitions, GPIO LED output traces, SDIO identification,

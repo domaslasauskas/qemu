@@ -3731,6 +3731,7 @@ static void test_came_xts7_ssi1(void)
                       "-trace enable=imx6_ssi_register_write "
                       "-trace enable=imx6_ssi_unimplemented "
                       "-trace enable=imx6_ssi_invalid_access "
+                      "-trace enable=imx6_ssi_tx0_fifo "
                       "-trace enable=imx6_ssi_reset -trace file=%s",
                       trace_path);
 
@@ -3752,7 +3753,7 @@ static void test_came_xts7_ssi1(void)
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
                     0x00dd00dd);
 
-    /* RegisterInfo masks reserved bits and unmodeled FIFO counts. */
+    /* RegisterInfo masks reserved bits and read-only FIFO count fields. */
     qtest_writel(qts, SSI1_BASE + SSI_SCR, 0xffffffff);
     qtest_writel(qts, SSI1_BASE + SSI_STCR, 0xffffffff);
     qtest_writel(qts, SSI1_BASE + SSI_SRCR, 0xffffffff);
@@ -3769,11 +3770,13 @@ static void test_came_xts7_ssi1(void)
     qtest_writel(qts, SSI1_BASE + SSI_SCR + 1, 0x12345678);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0x1dff);
 
-    /* FIFO data and status retain the device's visible placeholder policy. */
+    /* STX0 reads and SISR retain their visible placeholder policy. */
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
     qtest_writel(qts, SSI1_BASE + 0x00, 0xdeadbeef);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
     qtest_writel(qts, SSI1_BASE + 0x00, 0xcafebabe);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00ff02ff);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x14), ==, 0);
     qtest_writel(qts, SSI1_BASE + 0x14, 0xcafebabe);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x14), ==, 0);
@@ -3784,7 +3787,7 @@ static void test_came_xts7_ssi1(void)
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_STCR), ==, 0x3ff);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x7ff);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
-                    0x00ff00ff);
+                    0x00ff02ff);
 
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SCR), ==, 0);
@@ -3792,6 +3795,40 @@ static void test_came_xts7_ssi1(void)
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRCR), ==, 0x200);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
                     0x00810081);
+
+    /* SSI1 Tx FIFO0 holds up to 15 words when enabled, otherwise one. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x80);
+    for (unsigned i = 0; i < 16; i++) {
+        qtest_writel(qts, SSI1_BASE + 0x00, i);
+    }
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810f81);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0);
+    qtest_writel(qts, SSI1_BASE + 0x00, 0xfeedface);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810f81);
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810081);
+
+    /* STX0 supports the manual's 8-, 16-, and 32-bit data accesses. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x80);
+    qtest_writeb(qts, SSI1_BASE + 0x00, 0x5a);
+    qtest_writew(qts, SSI1_BASE + 0x00, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810281);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+
+    /* Without TFEN0, STX0 is a one-word holding register. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    qtest_writel(qts, SSI1_BASE + 0x00, 0x12345678);
+    qtest_writel(qts, SSI1_BASE + 0x00, 0x87654321);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SFCSR), ==,
+                    0x00810181);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
 
     /* Reset clears the once-per-offset/direction diagnostic suppression. */
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + 0x00), ==, 0);
@@ -3806,7 +3843,9 @@ static void test_came_xts7_ssi1(void)
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
     g_assert_cmpuint(count_trace_events(trace,
-                                        "imx6_ssi_unimplemented"), ==, 8);
+                                        "imx6_ssi_unimplemented"), ==, 7);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_ssi_tx0_fifo"), ==, 23);
     g_assert_cmpuint(count_trace_events(trace,
                                         "imx6_ssi_invalid_access"), ==, 3);
     g_assert_nonnull(strstr(trace,
@@ -3824,7 +3863,7 @@ static void test_came_xts7_ssi1(void)
     g_assert_cmpuint(count_trace_events(trace,
                                         "offset 0x0 is_write 0"), ==, 2);
     g_assert_cmpuint(count_trace_events(trace,
-                                        "offset 0x0 is_write 1"), ==, 2);
+                                        "offset 0x0 is_write 1"), ==, 1);
     g_assert_cmpuint(count_trace_events(trace,
                                         "offset 0x14 is_write 0"), ==, 2);
     g_assert_cmpuint(count_trace_events(trace,

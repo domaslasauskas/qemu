@@ -11,7 +11,9 @@
 #define IMX6_SSI_MMIO_SIZE       0x4000
 #define IMX6_SSI_REG_COUNT       4
 #define IMX6_SSI_UNIMP_WORDS     (IMX6_SSI_MMIO_SIZE / 4 / 64)
+#define IMX6_SSI_TX_FIFO_DEPTH   15
 
+#define IMX6_SSI_STX0            0x00
 #define IMX6_SSI_SCR             0x10
 #define IMX6_SSI_STCR            0x1c
 #define IMX6_SSI_SRCR            0x20
@@ -21,6 +23,9 @@
 #define IMX6_SSI_STCR_MASK       0x000003ff
 #define IMX6_SSI_SRCR_MASK       0x000007ff
 #define IMX6_SSI_SFCSR_RO_MASK   0xff00ff00
+#define IMX6_SSI_SFCSR_TFCNT0_SHIFT 8
+#define IMX6_SSI_STCR_TFEN0       (1U << 7)
+#define IMX6_SSI_SCR_SSIEN        (1U << 0)
 
 static uint64_t imx6_ssi_register_read_post(RegisterInfo *reg,
                                              uint64_t value);
@@ -31,6 +36,7 @@ struct IMX6SSIState {
 
     MemoryRegion mmio;
     uint32_t regs[IMX6_SSI_REG_COUNT];
+    uint8_t tx0_count;
     RegisterInfo reg_info[IMX6_SSI_REG_COUNT];
     uint64_t unimp_reads[IMX6_SSI_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_SSI_UNIMP_WORDS];
@@ -100,6 +106,11 @@ static bool imx6_ssi_first_unimp_access(IMX6SSIState *s, hwaddr offset,
 static uint64_t imx6_ssi_register_read_post(RegisterInfo *reg,
                                              uint64_t value)
 {
+    IMX6SSIState *s = reg->opaque;
+
+    if (reg->access->addr == IMX6_SSI_SFCSR) {
+        value |= (uint32_t)s->tx0_count << IMX6_SSI_SFCSR_TFCNT0_SHIFT;
+    }
     trace_imx6_ssi_register_read(reg->access->addr, value);
     return value;
 }
@@ -111,6 +122,12 @@ static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
 
 static bool imx6_ssi_valid_access(hwaddr offset, unsigned size, bool is_write)
 {
+    if (offset == IMX6_SSI_STX0 &&
+        (size == 1 || size == 2 || size == 4) &&
+        !(offset & (size - 1))) {
+        return true;
+    }
+
     if (size == 4 && !(offset & 3)) {
         return true;
     }
@@ -157,6 +174,20 @@ static void imx6_ssi_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
 
+    if (offset == IMX6_SSI_STX0 &&
+        (s->regs[0] & IMX6_SSI_SCR_SSIEN)) {
+        unsigned limit = (s->regs[1] & IMX6_SSI_STCR_TFEN0) ?
+                         IMX6_SSI_TX_FIFO_DEPTH : 1;
+
+        if (s->tx0_count < limit) {
+            s->tx0_count++;
+            trace_imx6_ssi_tx0_fifo((uint32_t)s->tx0_count, false);
+        } else {
+            trace_imx6_ssi_tx0_fifo((uint32_t)s->tx0_count, true);
+        }
+        return;
+    }
+
     index = imx6_ssi_reg_index(offset);
     if (index >= 0) {
         register_write(&s->reg_info[index], value, UINT32_MAX,
@@ -197,6 +228,7 @@ static void imx6_ssi_reset(DeviceState *dev)
     for (i = 0; i < IMX6_SSI_REG_COUNT; i++) {
         register_reset(&s->reg_info[i]);
     }
+    s->tx0_count = 0;
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
     trace_imx6_ssi_reset();
@@ -204,10 +236,11 @@ static void imx6_ssi_reset(DeviceState *dev)
 
 static const VMStateDescription vmstate_imx6_ssi = {
     .name = TYPE_IMX6_SSI,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IMX6SSIState, IMX6_SSI_REG_COUNT),
+        VMSTATE_UINT8_V(tx0_count, IMX6SSIState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -239,7 +272,7 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_ssi_reset);
     dc->vmsd = &vmstate_imx6_ssi;
-    dc->desc = "i.MX6 SSI v1 (probe-time control subset)";
+    dc->desc = "i.MX6 SSI v1 (probe controls and TX FIFO0 occupancy)";
 }
 
 static const TypeInfo imx6_ssi_info = {
