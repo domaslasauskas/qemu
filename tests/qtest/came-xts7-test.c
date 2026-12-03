@@ -2831,6 +2831,35 @@ static void test_came_xts7_sdio_irq(void)
                     ==, SDHC_INT_CARD);
     g_assert_false(qtest_get_irq(qts, USDHC2_GIC_SPI));
 
+    /* Masking function 1 releases DAT1 but leaves INTx pending. */
+    came_xts7_sdio_set_ienx(qts, 0x00);
+    g_assert_cmphex(came_xts7_sdio_read_intx(qts), ==, 0x02);
+    present = qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE);
+    g_assert_cmphex(present & SDHC_PRESENT_DAT1, !=, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+    /* The host masks CARD_INT while its interrupt handler drains the cause. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, 0);
+
+    /* Re-enable the card while host masking is still active. */
+    came_xts7_sdio_set_ienx(qts, 0x03);
+    present = qtest_readl(qts, USDHC2_BASE + SDHC_PRESENT_STATE);
+    g_assert_cmphex(present & SDHC_PRESENT_DAT1, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, 0);
+
+    /* Host status-enable resamples the active card line. */
+    qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_STATUS_ENABLE,
+                 SDHC_INT_CARD);
+    g_assert_cmphex(qtest_readl(qts, USDHC2_BASE +
+                                SDHC_NORMAL_INT_STATUS) & SDHC_INT_CARD,
+                    ==, SDHC_INT_CARD);
+
     /* Signal enable gates the USDHC2 output routed to GIC SPI 23. */
     qtest_writel(qts, USDHC2_BASE + SDHC_NORMAL_INT_SIGNAL_ENABLE,
                  SDHC_INT_CARD);
