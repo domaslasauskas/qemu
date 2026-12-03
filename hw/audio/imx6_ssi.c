@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/audio/imx6_ssi.h"
+#include "hw/core/irq.h"
 #include "hw/core/register.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
@@ -16,6 +17,7 @@
 #define IMX6_SSI_STX0            0x00
 #define IMX6_SSI_SCR             0x10
 #define IMX6_SSI_SISR            0x14
+#define IMX6_SSI_SIER            0x18
 #define IMX6_SSI_STCR            0x1c
 #define IMX6_SSI_SRCR            0x20
 #define IMX6_SSI_SFCSR           0x2c
@@ -27,10 +29,15 @@
 #define IMX6_SSI_SFCSR_TFCNT0_SHIFT 8
 #define IMX6_SSI_STCR_TFEN0       (1U << 7)
 #define IMX6_SSI_SCR_SSIEN        (1U << 0)
+#define IMX6_SSI_SCR_TE           (1U << 1)
 #define IMX6_SSI_SISR_TFE0        (1U << 0)
 #define IMX6_SSI_SISR_TFE1        (1U << 1)
 #define IMX6_SSI_SISR_TDE0        (1U << 12)
 #define IMX6_SSI_SISR_TDE1        (1U << 13)
+#define IMX6_SSI_SIER_TFE0IE      (1U << 0)
+#define IMX6_SSI_SIER_TDE0IE      (1U << 12)
+#define IMX6_SSI_SIER_TIE         (1U << 19)
+#define IMX6_SSI_SIER_MASK        0x01ffffff
 #define IMX6_SSI_SFCSR_TFWM0_MASK 0xf
 
 static uint64_t imx6_ssi_register_read_post(RegisterInfo *reg,
@@ -42,8 +49,10 @@ struct IMX6SSIState {
 
     MemoryRegion mmio;
     uint32_t regs[IMX6_SSI_REG_COUNT];
+    uint32_t sier;
     uint8_t tx0_count;
     RegisterInfo reg_info[IMX6_SSI_REG_COUNT];
+    RegisterInfo sier_reg_info;
     uint64_t unimp_reads[IMX6_SSI_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_SSI_UNIMP_WORDS];
     qemu_irq irq;
@@ -66,6 +75,29 @@ static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
         value |= IMX6_SSI_SISR_TFE0;
     }
     return value;
+}
+
+static void imx6_ssi_update_irq(IMX6SSIState *s)
+{
+    uint32_t scr = s->regs[0];
+    uint32_t stcr = s->regs[1];
+    uint32_t status = imx6_ssi_sisr_read(s);
+    bool irq = false;
+
+    if ((scr & (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE)) ==
+        (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE) &&
+        (s->sier & IMX6_SSI_SIER_TIE)) {
+        if (stcr & IMX6_SSI_STCR_TFEN0) {
+            irq = (status & IMX6_SSI_SISR_TFE0) &&
+                  (s->sier & IMX6_SSI_SIER_TFE0IE);
+        } else {
+            irq = (status & IMX6_SSI_SISR_TDE0) &&
+                  (s->sier & IMX6_SSI_SIER_TDE0IE);
+        }
+    }
+
+    qemu_set_irq(s->irq, irq);
+    trace_imx6_ssi_irq(irq);
 }
 
 static const RegisterAccessInfo imx6_ssi_reg_access[IMX6_SSI_REG_COUNT] = {
@@ -100,6 +132,15 @@ static const RegisterAccessInfo imx6_ssi_reg_access[IMX6_SSI_REG_COUNT] = {
         .post_read = imx6_ssi_register_read_post,
         .post_write = imx6_ssi_register_write_post,
     },
+};
+
+static const RegisterAccessInfo imx6_ssi_sier_reg_access = {
+    .name = "SIER",
+    .addr = IMX6_SSI_SIER,
+    .reset = 0x00003003,
+    .rsvd = ~((uint64_t)IMX6_SSI_SIER_MASK),
+    .post_read = imx6_ssi_register_read_post,
+    .post_write = imx6_ssi_register_write_post,
 };
 
 static int imx6_ssi_reg_index(hwaddr offset)
@@ -149,6 +190,7 @@ static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
         s->tx0_count = 0;
     }
     trace_imx6_ssi_register_write(reg->access->addr, value);
+    imx6_ssi_update_irq(s);
 }
 
 static bool imx6_ssi_valid_access(hwaddr offset, unsigned size, bool is_write)
@@ -183,6 +225,11 @@ static uint64_t imx6_ssi_read(void *opaque, hwaddr offset, unsigned size)
     index = imx6_ssi_reg_index(offset);
     if (index >= 0) {
         return register_read(&s->reg_info[index], UINT32_MAX,
+                             TYPE_IMX6_SSI, false);
+    }
+
+    if (offset == IMX6_SSI_SIER) {
+        return register_read(&s->sier_reg_info, UINT32_MAX,
                              TYPE_IMX6_SSI, false);
     }
 
@@ -223,12 +270,19 @@ static void imx6_ssi_write(void *opaque, hwaddr offset, uint64_t value,
         } else {
             trace_imx6_ssi_tx0_fifo((uint32_t)s->tx0_count, true);
         }
+        imx6_ssi_update_irq(s);
         return;
     }
 
     index = imx6_ssi_reg_index(offset);
     if (index >= 0) {
         register_write(&s->reg_info[index], value, UINT32_MAX,
+                       TYPE_IMX6_SSI, false);
+        return;
+    }
+
+    if (offset == IMX6_SSI_SIER) {
+        register_write(&s->sier_reg_info, value, UINT32_MAX,
                        TYPE_IMX6_SSI, false);
         return;
     }
@@ -266,19 +320,32 @@ static void imx6_ssi_reset(DeviceState *dev)
     for (i = 0; i < IMX6_SSI_REG_COUNT; i++) {
         register_reset(&s->reg_info[i]);
     }
+    register_reset(&s->sier_reg_info);
     s->tx0_count = 0;
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
+    imx6_ssi_update_irq(s);
     trace_imx6_ssi_reset();
+}
+
+static int imx6_ssi_post_load(void *opaque, int version_id)
+{
+    IMX6SSIState *s = opaque;
+
+    (void)version_id;
+    imx6_ssi_update_irq(s);
+    return 0;
 }
 
 static const VMStateDescription vmstate_imx6_ssi = {
     .name = TYPE_IMX6_SSI,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
+    .post_load = imx6_ssi_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IMX6SSIState, IMX6_SSI_REG_COUNT),
         VMSTATE_UINT8_V(tx0_count, IMX6SSIState, 2),
+        VMSTATE_UINT32_V(sier, IMX6SSIState, 3),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -297,6 +364,12 @@ static void imx6_ssi_init(Object *obj)
             .opaque = s,
         };
     }
+    s->sier_reg_info = (RegisterInfo) {
+        .data = &s->sier,
+        .data_size = sizeof(s->sier),
+        .access = &imx6_ssi_sier_reg_access,
+        .opaque = s,
+    };
 
     memory_region_init_io(&s->mmio, OBJECT(s), &imx6_ssi_ops, s,
                           TYPE_IMX6_SSI, IMX6_SSI_MMIO_SIZE);
@@ -310,7 +383,7 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_ssi_reset);
     dc->vmsd = &vmstate_imx6_ssi;
-    dc->desc = "i.MX6 SSI v1 (probe controls and TX FIFO0 occupancy)";
+    dc->desc = "i.MX6 SSI v1 (probe controls and TX FIFO0 status/IRQ)";
 }
 
 static const TypeInfo imx6_ssi_info = {

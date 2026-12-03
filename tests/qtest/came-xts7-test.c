@@ -184,11 +184,17 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
     qtest_writel(qts, SDMA_BASE + SDMA_CHNPRI_0, 7);
 }
 #define SSI1_BASE 0x02028000
+#define SSI_STX0 0x00
 #define SSI_SCR 0x10
 #define SSI_SISR 0x14
+#define SSI_SIER 0x18
 #define SSI_STCR 0x1c
 #define SSI_SRCR 0x20
 #define SSI_SFCSR 0x2c
+#define SSI_IRQ_SPI 46
+#define SSI_SIER_TFE0IE (1U << 0)
+#define SSI_SIER_TDE0IE (1U << 12)
+#define SSI_SIER_TIE (1U << 19)
 #define MMDC_MDMISC 0x018
 #define MMDC_MAPSR 0x404
 #define MMDC_MAPSR_PSD (1U << 0)
@@ -3912,6 +3918,120 @@ static void test_came_xts7_ssi1(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_ssi1_irq(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd;
+    QTestState *qts;
+    uint32_t tie = SSI_SIER_TIE | 0x3003;
+
+    trace_fd = g_file_open_tmp("came-xts7-ssi1-irq-trace-XXXXXX",
+                               &trace_path, NULL);
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=imx6_ssi_irq -trace file=%s",
+                      trace_path);
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SIER), ==, 0x3003);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SIER), ==,
+                    0x01ffffff);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, 0x3003);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 3);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0x80);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, tie & ~SSI_SIER_TFE0IE);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, tie);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, 0x3003);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, tie);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 1);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 3);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    for (unsigned i = 0; i < 15; i++) {
+        qtest_writel(qts, SSI1_BASE + SSI_STX0, i);
+    }
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SIER), ==, 0x3003);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    /* With FIFO0 disabled, TDE0 and TDE0IE select the transmit IRQ. */
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 3);
+    qtest_writel(qts, SSI1_BASE + SSI_STCR, 0);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TDE0IE);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TIE);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SIER,
+                 SSI_SIER_TIE | SSI_SIER_TDE0IE);
+    g_assert_true(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_STX0, 0xdeadbeef);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, 0);
+    g_assert_false(qtest_get_irq(qts, SSI_IRQ_SPI));
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_irq level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_ssi_irq level 0"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ssi1_irq_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    uint32_t tie = SSI_SIER_TIE | 0x3003;
+
+    fd = g_file_open_tmp("came-xts7-ssi1-irq-migration-XXXXXX", &path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, IMX6_GIC_QOM_PATH);
+    qtest_irq_intercept_in(dst, IMX6_GIC_QOM_PATH);
+
+    qtest_writel(src, SSI1_BASE + SSI_SCR, 3);
+    qtest_writel(src, SSI1_BASE + SSI_STCR, 0x80);
+    qtest_writel(src, SSI1_BASE + SSI_SIER, tie);
+    g_assert_true(qtest_get_irq(src, SSI_IRQ_SPI));
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SIER), ==, tie);
+    g_assert_true(qtest_get_irq(dst, SSI_IRQ_SPI));
+
+    for (unsigned i = 0; i < 15; i++) {
+        qtest_writel(dst, SSI1_BASE + SSI_STX0, i);
+    }
+    g_assert_false(qtest_get_irq(dst, SSI_IRQ_SPI));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_audmux(void)
 {
     gchar *trace_path = NULL;
@@ -5847,6 +5967,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/gpc", test_came_xts7_gpc);
     qtest_add_func("came-xts7/mmdc", test_came_xts7_mmdc);
     qtest_add_func("came-xts7/ssi1", test_came_xts7_ssi1);
+    qtest_add_func("came-xts7/ssi1-irq", test_came_xts7_ssi1_irq);
+    qtest_add_func("came-xts7/ssi1-irq-migration",
+                   test_came_xts7_ssi1_irq_migration);
     qtest_add_func("came-xts7/audmux", test_came_xts7_audmux);
     qtest_add_func("came-xts7/asrc", test_came_xts7_asrc);
     qtest_add_func("came-xts7/sdma", test_came_xts7_sdma);
