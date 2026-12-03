@@ -141,6 +141,14 @@ FIFO0 count/status, full-input ROE0/W1C behavior, receive IRQ gates, and
 connected to SDMA event dispatch or transfers. Serial clocks, frame
 decoding, FIFO1 receive, TX shifting/draining, and codec audio remain
 unmodeled.
+The live target reports playback and capture PCM as RUNNING at 8 kHz stereo;
+over timed read-only samples, ALSA hardware pointers advanced and SSI1 FIFO0
+TX/RX counts varied while both FIFO1 counts stayed zero. The SSI IRQ counter
+remained zero and the SDMA IRQ counter advanced during the same interval. This
+shows runtime transfer activity but does not identify sample contents, prove
+which SDMA interrupts came from SSI1, or establish audible/electrical output.
+The SGTL5000 regmap view and ALSA controls are configuration readback, not a
+captured I2S/analog sample stream.
 The CCM now derives and exports the SSI1 clock root from the documented
 PLL3-PFD2, PLL3-PFD3 or PLL4-audio selector, pre/post dividers and CCGR5 gate,
 and the shared SoC connects that clock to SSI1. This clock input establishes
