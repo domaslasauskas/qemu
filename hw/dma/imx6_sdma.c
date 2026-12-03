@@ -35,10 +35,18 @@
 #define IMX6_SDMA_PM_END          0x2000
 #define IMX6_SDMA_PM_SIZE         ((IMX6_SDMA_PM_END - \
                                     IMX6_SDMA_PM_BASE) * 2)
+#define IMX6_SDMA_DM_BASE         0x0800
+#define IMX6_SDMA_DM_END          0x1000
+#define IMX6_SDMA_DM_SIZE         ((IMX6_SDMA_DM_END - \
+                                    IMX6_SDMA_DM_BASE) * 4)
+#define IMX6_SDMA_C0_SET_DM       0x01
+#define IMX6_SDMA_C0_GET_DM       0x02
 #define IMX6_SDMA_C0_SET_PM       0x04
 #define IMX6_SDMA_C0_GET_PM       0x06
 #define IMX6_SDMA_BD_DONE         0x00010000
 #define IMX6_SDMA_BD_INTERRUPT    0x00080000
+
+G_STATIC_ASSERT(IMX6_SDMA_PM_SIZE == IMX6_SDMA_DM_SIZE);
 
 enum IMX6SDMAChannel0Result {
     IMX6_SDMA_C0_OK,
@@ -47,6 +55,7 @@ enum IMX6SDMAChannel0Result {
     IMX6_SDMA_C0_BAD_PM_RANGE,
     IMX6_SDMA_C0_GUEST_MEMORY_ERROR,
     IMX6_SDMA_C0_UNSUPPORTED_COMMAND,
+    IMX6_SDMA_C0_BAD_DM_RANGE,
 };
 
 struct IMX6SDMAState {
@@ -58,6 +67,7 @@ struct IMX6SDMAState {
     uint64_t unimp_reads[IMX6_SDMA_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_SDMA_UNIMP_WORDS];
     uint32_t channel_running;
+    /* Same internal RAM is visible through the instruction and data maps. */
     uint8_t program_memory[IMX6_SDMA_PM_SIZE];
     qemu_irq irq;
 };
@@ -123,9 +133,16 @@ static void imx6_sdma_update_irq(IMX6SDMAState *s)
 
 static void imx6_sdma_channel0_complete(IMX6SDMAState *s, uint32_t command,
                                         uint32_t count, uint32_t buffer_addr,
-                                        uint32_t pm_addr, uint32_t result)
+                                        uint32_t ext_addr, uint32_t result)
 {
-    trace_imx6_sdma_channel0(command, count, buffer_addr, pm_addr, result);
+    if (command == IMX6_SDMA_C0_SET_DM ||
+        command == IMX6_SDMA_C0_GET_DM) {
+        trace_imx6_sdma_channel0_dm(command, count, buffer_addr, ext_addr,
+                                    result);
+    } else {
+        trace_imx6_sdma_channel0(command, count, buffer_addr, ext_addr,
+                                 result);
+    }
 }
 
 /*
@@ -177,9 +194,9 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
     uint32_t status = 0;
     uint32_t command = 0;
     uint32_t buffer_addr = 0;
-    uint32_t pm_addr = 0;
+    uint32_t ext_addr = 0;
     uint32_t bytes;
-    uint32_t pm_end;
+    uint32_t memory_offset;
     uint32_t bd_done;
     MemTxResult tx_result;
 
@@ -215,54 +232,72 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
     status = (mode >> 16) & 0xff;
     command = mode >> 24;
     buffer_addr = ldl_le_p(bd_data + 4);
-    pm_addr = ldl_le_p(bd_data + 8);
-    bytes = count * 2;
+    ext_addr = ldl_le_p(bd_data + 8);
 
     if (!(mode & IMX6_SDMA_BD_DONE) || !count) {
-        imx6_sdma_channel0_complete(s, command, count, buffer_addr, pm_addr,
+        imx6_sdma_channel0_complete(s, command, count, buffer_addr, ext_addr,
                                     IMX6_SDMA_C0_BAD_DESCRIPTOR);
         return IMX6_SDMA_C0_BAD_DESCRIPTOR;
     }
 
-    if ((command != IMX6_SDMA_C0_SET_PM &&
-         command != IMX6_SDMA_C0_GET_PM) ||
-        pm_addr < IMX6_SDMA_PM_BASE || pm_addr >= IMX6_SDMA_PM_END ||
-        count > IMX6_SDMA_PM_END - pm_addr) {
-        uint32_t result = command == IMX6_SDMA_C0_SET_PM ||
-                          command == IMX6_SDMA_C0_GET_PM ?
-                          IMX6_SDMA_C0_BAD_PM_RANGE :
-                          IMX6_SDMA_C0_UNSUPPORTED_COMMAND;
-
-        if (result == IMX6_SDMA_C0_UNSUPPORTED_COMMAND) {
-            qemu_log_mask(LOG_UNIMP,
-                          "%s: unsupported channel-0 command 0x%02x\n",
-                          TYPE_IMX6_SDMA, command);
-        } else {
+    if (command == IMX6_SDMA_C0_SET_DM ||
+        command == IMX6_SDMA_C0_GET_DM) {
+        if (ext_addr < IMX6_SDMA_DM_BASE ||
+            ext_addr >= IMX6_SDMA_DM_END ||
+            count > IMX6_SDMA_DM_END - ext_addr) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "%s: channel-0 DM range 0x%08x + %u words is "
+                          "outside 0x%04x..0x%04x\n", TYPE_IMX6_SDMA,
+                          ext_addr, count, IMX6_SDMA_DM_BASE,
+                          IMX6_SDMA_DM_END);
+            imx6_sdma_channel0_complete(s, command, count, buffer_addr,
+                                        ext_addr,
+                                        IMX6_SDMA_C0_BAD_DM_RANGE);
+            return IMX6_SDMA_C0_BAD_DM_RANGE;
+        }
+        bytes = count * 4;
+        memory_offset = (ext_addr - IMX6_SDMA_DM_BASE) * 4;
+    } else if (command == IMX6_SDMA_C0_SET_PM ||
+               command == IMX6_SDMA_C0_GET_PM) {
+        if (ext_addr < IMX6_SDMA_PM_BASE ||
+            ext_addr >= IMX6_SDMA_PM_END ||
+            count > IMX6_SDMA_PM_END - ext_addr) {
             qemu_log_mask(LOG_GUEST_ERROR,
                           "%s: channel-0 PM range 0x%08x + %u shorts is "
                           "outside 0x%04x..0x%04x\n", TYPE_IMX6_SDMA,
-                          pm_addr, count, IMX6_SDMA_PM_BASE,
+                          ext_addr, count, IMX6_SDMA_PM_BASE,
                           IMX6_SDMA_PM_END);
+            imx6_sdma_channel0_complete(s, command, count, buffer_addr,
+                                        ext_addr,
+                                        IMX6_SDMA_C0_BAD_PM_RANGE);
+            return IMX6_SDMA_C0_BAD_PM_RANGE;
         }
-        imx6_sdma_channel0_complete(s, command, count, buffer_addr, pm_addr,
-                                    result);
-        return result;
+        bytes = count * 2;
+        memory_offset = (ext_addr - IMX6_SDMA_PM_BASE) * 2;
+    } else {
+        qemu_log_mask(LOG_UNIMP,
+                      "%s: unsupported channel-0 command 0x%02x\n",
+                      TYPE_IMX6_SDMA, command);
+        imx6_sdma_channel0_complete(s, command, count, buffer_addr, ext_addr,
+                                    IMX6_SDMA_C0_UNSUPPORTED_COMMAND);
+        return IMX6_SDMA_C0_UNSUPPORTED_COMMAND;
     }
 
-    pm_end = (pm_addr - IMX6_SDMA_PM_BASE) * 2;
     if (!imx6_sdma_guest_range_is_ram(buffer_addr, bytes,
-                                      command == IMX6_SDMA_C0_GET_PM)) {
+                                      command == IMX6_SDMA_C0_GET_PM ||
+                                      command == IMX6_SDMA_C0_GET_DM)) {
         goto guest_memory_error;
     }
 
-    if (command == IMX6_SDMA_C0_SET_PM) {
+    if (command == IMX6_SDMA_C0_SET_PM ||
+        command == IMX6_SDMA_C0_SET_DM) {
         tx_result = address_space_read(&address_space_memory, buffer_addr,
                                        MEMTXATTRS_UNSPECIFIED, copy, bytes);
         if (tx_result == MEMTX_OK) {
-            memcpy(s->program_memory + pm_end, copy, bytes);
+            memcpy(s->program_memory + memory_offset, copy, bytes);
         }
     } else {
-        memcpy(copy, s->program_memory + pm_end, bytes);
+        memcpy(copy, s->program_memory + memory_offset, bytes);
         tx_result = address_space_write(&address_space_memory, buffer_addr,
                                         MEMTXATTRS_UNSPECIFIED, copy, bytes);
     }
@@ -284,7 +319,7 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
         imx6_sdma_update_irq(s);
     }
 
-    imx6_sdma_channel0_complete(s, command, count, buffer_addr, pm_addr,
+    imx6_sdma_channel0_complete(s, command, count, buffer_addr, ext_addr,
                                 IMX6_SDMA_C0_OK);
     return IMX6_SDMA_C0_OK;
 
@@ -292,7 +327,7 @@ guest_memory_error:
     qemu_log_mask(LOG_GUEST_ERROR,
                   "%s: channel-0 guest memory access failed\n",
                   TYPE_IMX6_SDMA);
-    imx6_sdma_channel0_complete(s, command, count, buffer_addr, pm_addr,
+    imx6_sdma_channel0_complete(s, command, count, buffer_addr, ext_addr,
                                 IMX6_SDMA_C0_GUEST_MEMORY_ERROR);
     return IMX6_SDMA_C0_GUEST_MEMORY_ERROR;
 }
@@ -540,7 +575,7 @@ static void imx6_sdma_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_sdma_reset);
     dc->vmsd = &vmstate_imx6_sdma;
-    dc->desc = "i.MX6 SDMA (captured Linux init/control register subset)";
+    dc->desc = "i.MX6 SDMA (captured Linux init and channel-0 copy subset)";
 }
 
 static const TypeInfo imx6_sdma_info = {

@@ -213,11 +213,18 @@ host initialization words, 32 channel priority registers and 48 event-enable
 registers, with source-defined masks and explicit reset-zero policy. A bounded
 synchronous channel-0 helper reads one CCB and buffer descriptor from guest
 memory and implements the ``C0_SET_PM`` program-memory copy and the TRM-defined
-``C0_GET_PM`` inverse used for qtest readback. A successful descriptor clears
-Done; descriptors with their interrupt flag set raise ``H_INTR[0]`` and GIC
-SPI 2, which the guest clears with W1C. This does not execute SDMA scripts,
-load channel contexts, schedule other channels, route peripheral requests or
-provide a general DMA engine. The exact expected firmware file was absent from
+``C0_GET_PM`` inverse used for qtest readback. It also supports the bounded
+``C0_SET_DM`` (``0x01``) and ``C0_GET_DM`` (``0x02``) copies to and from the
+documented 8 KiB data-memory range at word addresses ``0x0800..0x0fff``; these
+commands count 32-bit words. The manual maps the instruction and data views to
+the same RAM; for example PM address ``0x1800`` aliases DM word address
+``0x0c00``. The captured Linux driver uses SET_DM to copy channel contexts,
+which this model stores without applying them to active channels. A successful
+descriptor clears Done; descriptors with their interrupt flag set raise
+``H_INTR[0]`` and GIC SPI 2, which the guest clears with W1C. This does not
+execute SDMA scripts, install contexts, schedule other channels, route
+peripheral requests or provide a general DMA engine. PM/DM reset to zero by
+explicit QEMU policy. The exact expected firmware file was absent from
 the inspected p2 root partition. A diagnostic QEMU boot's 932-short channel-0
 transfer was dumped from guest RAM and exactly matches the RAM-code payload in
 the NXP Linux 3.14.28 branch's version 3.1 firmware candidate. This establishes
