@@ -193,8 +193,13 @@ selector limits and memory extents, firmware download, loader execution,
 HIP/shared-buffer behavior, firmware-generated causes, interrupt-period
 timing, WLAN packets and networking remain unmodeled. The
 ``pending-functions`` QOM property is a host-side stimulus for qtest and
-controlled experiments. The clock/calendar model supports BCD time and date
-registers. Both remain partial models of their corresponding physical devices.
+controlled experiments. A supplied eMMC root-partition image contains six
+CSR UniFi firmware files whose hashes match an earlier live-target inventory.
+The file carrying patch ID 1727 is a strong candidate for the runtime patch,
+but the driver's requested filename and bytes transferred to the card were
+not captured. This provenance does not define additional SDIO behavior. The
+clock/calendar model supports BCD time and date registers. Both remain partial
+models of their corresponding physical devices.
 
 Boot options
 ------------
