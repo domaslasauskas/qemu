@@ -71,9 +71,13 @@ connections are:
   ALSA card. Audio data flow is not modeled.
 * I2C2 address ``0x21``: ADV7280 main User-map control subset, reset and
   power-down controls, with captured GPIO3 pin 19 power-down, GPIO4 pin 11
-  reset, GPIO1 pin 4 INTRQ and GPIO4 pin 15 VST wiring. Interrupt and VST
-  levels can be injected as raw GPIO values for qtest; their decoder-side
-  causes are not modeled. I2C is unavailable during the approximately 2 ms
+  reset, GPIO1 pin 4 INTRQ and GPIO4 pin 15 VST wiring. User STATUS1 lock
+  status and the lock/unlock subset of the Interrupt/VDP map drive the
+  documented mask, clear, polarity and duration behavior on INTRQ. Host
+  ``input-locked`` stimulus supplies digital lock transitions for testing;
+  it does not model analog detection. The raw ``intrq-level-high`` test
+  property overrides the derived output. VST remains a raw GPIO stimulus.
+  I2C is unavailable during the approximately 2 ms
   software reset and while RESET_N is asserted. Tests honor ADI's recommended
   5 ms wait before register access after reset; that recommendation is not
   modeled as an additional hardware NACK interval. Selector values 00, 01,
@@ -390,14 +394,14 @@ Known limitations
   outside the model.
 * The ADV7280 control interface and captured GPIO pins are partial. STATUS1
   has no documented reset value and starts at zero by emulator policy. Its
-  ``IN_LOCK`` and ``FSC_LOCK`` bits can be set through the host QOM properties
-  ``input-locked`` and ``fsc-locked`` for deterministic status testing; this
-  does not simulate the analog lock detector. The data sheet power-up delay
-  after supplies and control pins stabilize is not modeled because board rail
-  sequencing is unavailable. Analog decoding and lock evolution, interrupt
-  causes, BT.656 output and IPU
-  capture are not modeled, and the captured kernel export has no successful
-  ADV probe line. The board display path is also unmodeled. The ST1633I reports
+  ``IN_LOCK`` and ``FSC_LOCK`` bits use host QOM stimuli; unlock sets
+  ``LOST_LOCK`` until STATUS1 is read. The Interrupt/VDP map implements only
+  lock/unlock status, mask and clear, with the documented logical INTRQ
+  polarity and pulse/level timing. The GPIO abstraction cannot represent
+  open-drain impedance; it uses a high inactive level. Analog lock detection,
+  other interrupt causes, VST semantics, BT.656 output and IPU capture remain
+  unmodeled. The captured kernel export has no successful ADV probe line. The
+  board display path is also unmodeled. The ST1633I reports
   one host-injected contact but does not model capacitive sensing, scan timing,
   gestures or multi-contact behavior; reset pulse timing is immediate. The
   SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
@@ -434,7 +438,8 @@ Running tests
 
 The board qtest checks machine topology, the captured AT24C01 image,
 16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
-ADV7280 I2C defaults/map/reset/power
+ADV7280 I2C defaults/map/reset/power and lock/unlock INTRQ status, mask,
+clear, polarity, duration and migration
 and captured GPIO behavior, ST1633I probe/report/reset behavior, SGTL5000 I2C
 control transfers, SSI1 probe setup, TX FIFO0 occupancy, TFE0 watermark
 status, FIFO0 transmit IRQ and DMA-request behavior, AUDMUX/ASRC/SDMA register

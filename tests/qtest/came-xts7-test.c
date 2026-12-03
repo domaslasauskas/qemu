@@ -3230,10 +3230,139 @@ static void test_came_xts7_adv7280(void)
     g_assert_cmphex(value, ==, 0x05);
     qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
     adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x06);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
     g_assert_cmphex(value, ==, 0x04);
     qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "fsc-locked", false);
     adv7280_i2c_read(&i2c, 0x10, &value, 1);
     g_assert_cmphex(value, ==, 0x00);
+
+    /* LOCK_INTERRUPT: captured lock edges feed the documented INTRQ map. */
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x40, 0xd1);
+    adv7280_i2c_write(&i2c, 0x44, 0x03);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x01);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_read(&i2c, 0x42, &value, 1);
+    g_assert_cmphex(value, ==, 0x01);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x02);
+    adv7280_i2c_read(&i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_read(&i2c, 0x42, &value, 1);
+    g_assert_cmphex(value, ==, 0x03);
+    adv7280_i2c_write(&i2c, 0x43, 0x01);
+    adv7280_i2c_read(&i2c, 0x42, &value, 1);
+    g_assert_cmphex(value, ==, 0x02);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    adv7280_i2c_write(&i2c, 0x43, 0x02);
+    adv7280_i2c_read(&i2c, 0x42, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+
+    /* INTRQ_MASK: masked lock is latched; unmasking asserts level mode. */
+    adv7280_i2c_write(&i2c, 0x40, 0xd1);
+    adv7280_i2c_write(&i2c, 0x44, 0xff);
+    adv7280_i2c_read(&i2c, 0x44, &value, 1);
+    g_assert_cmphex(value, ==, 0x63);
+    adv7280_i2c_write(&i2c, 0x44, 0x00);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_read(&i2c, 0x42, &value, 1);
+    g_assert_cmphex(value, ==, 0x01);
+    adv7280_i2c_write(&i2c, 0x44, 0x01);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    adv7280_i2c_write(&i2c, 0x43, 0x01);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+    adv7280_i2c_write(&i2c, 0x44, 0x03);
+
+    /* INTRQ_DURATION: pulse expires after 3, 15 and 63 35 ns periods. */
+    for (i = 0; i < 4; i++) {
+        static const uint8_t config[] = { 0x00, 0x01, 0x41, 0x81 };
+        static const int64_t duration_ns[] = { 105, 105, 525, 2205 };
+
+        adv7280_i2c_write(&i2c, 0x0e, 0x20);
+        adv7280_i2c_write(&i2c, 0x43, 0x03);
+        adv7280_i2c_write(&i2c, 0x40, config[i]);
+        adv7280_i2c_write(&i2c, 0x0e, 0x00);
+        qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+        qtest_clock_step(qts, duration_ns[i] - 1);
+        qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+        g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                        GPIO_ADV7280_INTRQ, ==, 0);
+        qtest_clock_step(qts, duration_ns[i] - 1);
+        g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                        GPIO_ADV7280_INTRQ, ==, 0);
+        qtest_clock_step(qts, 1);
+        g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                        GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+        qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+    }
+    /* Reprogramming output config cancels an active finite pulse by policy. */
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x40, 0x01);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x40, 0x02);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x40, 0xd2);
+    adv7280_i2c_write(&i2c, 0x44, 0x03);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x40, 0xd1);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+
+    /* Reserved output mode 11 fails closed and leaves INTRQ inactive. */
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x40, 0xd3);
+    adv7280_i2c_write(&i2c, 0x44, 0x03);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+    qtest_qom_set_bool(qts, ADV7280_QOM_PATH, "input-locked", false);
+    adv7280_i2c_write(&i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&i2c, 0x43, 0x03);
+    adv7280_i2c_write(&i2c, 0x40, 0xd1);
+    adv7280_i2c_write(&i2c, 0x0e, 0x00);
 
     /* REGISTER_ACCESS and IDENT: storage is writable; identity is read-only. */
     adv7280_i2c_write(&i2c, 0x00, 0x5a);
@@ -3626,6 +3755,89 @@ static void sgtl5000_i2c_read_repeated_start(IMXI2C *i2c, uint16_t reg,
 
     /* The regular receive helper issues the read address without a new STOP. */
     i2c->parent.recv(&i2c->parent, SGTL5000_ADDR, buffer, length);
+}
+
+static void test_came_xts7_adv7280_intrq_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    uint8_t value;
+    uint32_t gpio4_data;
+    uint32_t gpio4_direction;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    IMXI2C src_i2c;
+    IMXI2C dst_i2c;
+
+    fd = g_file_open_tmp("came-xts7-adv7280-intrq-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M -rtc clock=vm");
+    dst = qtest_initf("-machine came-xts7 -m 16M -rtc clock=vm "
+                      "-incoming defer");
+    imx_i2c_init(&src_i2c, src, I2C2_BASE);
+    imx_i2c_init(&dst_i2c, dst, I2C2_BASE);
+
+    gpio4_data = qtest_readl(src, GPIO4_BASE + GPIO_DATA) |
+                 GPIO_ADV7280_RESET_N;
+    qtest_writel(src, GPIO4_BASE + GPIO_DATA, gpio4_data);
+    gpio4_direction = qtest_readl(src, GPIO4_BASE + GPIO_DIRECTION) |
+                      GPIO_ADV7280_RESET_N;
+    qtest_writel(src, GPIO4_BASE + GPIO_DIRECTION, gpio4_direction);
+    qtest_clock_step(src, 5000000);
+
+    adv7280_i2c_write(&src_i2c, 0x0e, 0x20);
+    adv7280_i2c_write(&src_i2c, 0x40, 0x01);
+    adv7280_i2c_write(&src_i2c, 0x44, 0x03);
+    adv7280_i2c_write(&src_i2c, 0x0e, 0x00);
+    qtest_qom_set_bool(src, ADV7280_QOM_PATH, "input-locked", true);
+    g_assert_cmphex(qtest_readl(src, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    qtest_clock_step(src, 50);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    qtest_clock_step(dst, 54);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, 0);
+    qtest_clock_step(dst, 1);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+
+    qtest_qom_set_bool(dst, ADV7280_QOM_PATH, "input-locked", false);
+    adv7280_i2c_read(&dst_i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x02);
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_ADV7280_INTRQ, ==, GPIO_ADV7280_INTRQ);
+    gpio4_data = qtest_readl(dst, GPIO4_BASE + GPIO_DATA) |
+                 GPIO_ADV7280_RESET_N;
+    qtest_writel(dst, GPIO4_BASE + GPIO_DATA, gpio4_data);
+    gpio4_direction = qtest_readl(dst, GPIO4_BASE + GPIO_DIRECTION) |
+                      GPIO_ADV7280_RESET_N;
+    qtest_writel(dst, GPIO4_BASE + GPIO_DIRECTION, gpio4_direction);
+    qtest_clock_step(dst, 5000000);
+    adv7280_i2c_read(&dst_i2c, 0x10, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    adv7280_i2c_write(&dst_i2c, 0x0e, 0x20);
+    adv7280_i2c_read(&dst_i2c, 0x40, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    adv7280_i2c_read(&dst_i2c, 0x42, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+    adv7280_i2c_read(&dst_i2c, 0x44, &value, 1);
+    g_assert_cmphex(value, ==, 0x00);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
 }
 
 static void test_came_xts7_sgtl5000(void)
@@ -6432,6 +6644,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/st1633i-migration",
                    test_came_xts7_st1633i_migration);
     qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);
+    qtest_add_func("came-xts7/adv7280-intrq-migration",
+                   test_came_xts7_adv7280_intrq_migration);
     qtest_add_func("came-xts7/sgtl5000", test_came_xts7_sgtl5000);
     qtest_add_func("came-xts7/gpc", test_came_xts7_gpc);
     qtest_add_func("came-xts7/mmdc", test_came_xts7_mmdc);

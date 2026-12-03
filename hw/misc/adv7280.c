@@ -18,7 +18,20 @@
 #define ADV7280_STATUS1                 0x10
 #define ADV7280_IDENT                   0x11
 #define ADV7280_STATUS1_IN_LOCK         BIT(0)
+#define ADV7280_STATUS1_LOST_LOCK       BIT(1)
 #define ADV7280_STATUS1_FSC_LOCK        BIT(2)
+#define ADV7280_INTRQ_CONFIG1           0x40
+#define ADV7280_INTRQ_STATUS1           0x42
+#define ADV7280_INTRQ_CLEAR1            0x43
+#define ADV7280_INTRQ_MASK1             0x44
+#define ADV7280_INTRQ_SD_LOCK           BIT(0)
+#define ADV7280_INTRQ_SD_UNLOCK         BIT(1)
+#define ADV7280_INTRQ_LOCK_MASK         (ADV7280_INTRQ_SD_LOCK | \
+                                         ADV7280_INTRQ_SD_UNLOCK)
+#define ADV7280_INTRQ_OUTPUT_MASK       0x03
+#define ADV7280_INTRQ_DURATION_MASK     0xc0
+#define ADV7280_INTRQ_RESERVED_OUTPUT   0x03
+#define ADV7280_INTRQ_PERIOD_NS         35
 #define ADV7280_MAP_MASK                0x60
 #define ADV7280_POWERDOWN_BIT           BIT(5)
 #define ADV7280_SOFTWARE_RESET_BIT      BIT(7)
@@ -62,6 +75,9 @@ static const ADV7280RegDef adv7280_reg_defs[] = {
     /* STATUS1 is dynamic; zero is only a deterministic emulator reset value. */
     { ADV7280_STATUS1, "STATUS1", 0x00, 0xff, 0 },
     { ADV7280_IDENT, "IDENT", 0x42, 0xff, 0 },
+    { ADV7280_INTRQ_CONFIG1, "INTRQ_CONFIG1", 0x00, 0, 0x08 },
+    { ADV7280_INTRQ_STATUS1, "INTRQ_STATUS1", 0x00, 0xff, 0 },
+    { ADV7280_INTRQ_MASK1, "INTRQ_MASK1", 0x00, 0, 0x9c },
 };
 
 struct ADV7280State {
@@ -78,11 +94,82 @@ struct ADV7280State {
     bool reset_applied;
     bool software_reset_active;
     bool intrq_level_high;
+    bool intrq_test_override;
+    bool intrq_pulse_active;
+    int64_t intrq_remaining_ns;
     bool vst_level_high;
     qemu_irq gpio_out[ADV7280_GPIO_OUTPUTS];
     QEMUTimer *reset_timer;
     QEMUTimer *software_reset_timer;
+    QEMUTimer *intrq_timer;
 };
+
+static void adv7280_update_intrq(ADV7280State *s);
+
+static uint8_t adv7280_pending_intrq(ADV7280State *s)
+{
+    return s->regs[ADV7280_INTRQ_STATUS1] &
+           s->regs[ADV7280_INTRQ_MASK1] & ADV7280_INTRQ_LOCK_MASK;
+}
+
+static void adv7280_update_intrq(ADV7280State *s)
+{
+    uint8_t output_mode = s->regs[ADV7280_INTRQ_CONFIG1] &
+                          ADV7280_INTRQ_OUTPUT_MASK;
+    bool active;
+    bool level_high;
+
+    if (s->intrq_test_override) {
+        level_high = s->intrq_level_high;
+    } else {
+        if (output_mode == ADV7280_INTRQ_RESERVED_OUTPUT) {
+            active = false;
+        } else if ((s->regs[ADV7280_INTRQ_CONFIG1] &
+                    ADV7280_INTRQ_DURATION_MASK) ==
+                   ADV7280_INTRQ_DURATION_MASK) {
+            active = adv7280_pending_intrq(s) != 0;
+        } else {
+            active = s->intrq_pulse_active;
+        }
+
+        /* GPIO carries a logic level; open drain uses the board pull-up. */
+        level_high = output_mode == 2 ? active : !active;
+    }
+
+    s->intrq_level_high = level_high;
+    qemu_set_irq(s->gpio_out[ADV7280_OUT_INTRQ], level_high);
+    trace_adv7280_gpio("intrq", level_high);
+}
+
+static void adv7280_trigger_intrq(ADV7280State *s)
+{
+    static const uint8_t cycles[] = { 3, 15, 63 };
+    unsigned int duration =
+        (s->regs[ADV7280_INTRQ_CONFIG1] & ADV7280_INTRQ_DURATION_MASK) >> 6;
+
+    if (s->intrq_test_override || !adv7280_pending_intrq(s) ||
+        (s->regs[ADV7280_INTRQ_CONFIG1] & ADV7280_INTRQ_OUTPUT_MASK) ==
+        ADV7280_INTRQ_RESERVED_OUTPUT) {
+        adv7280_update_intrq(s);
+        return;
+    }
+
+    if (duration < ARRAY_SIZE(cycles)) {
+        s->intrq_pulse_active = true;
+        timer_mod_ns(s->intrq_timer,
+                     qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                     cycles[duration] * ADV7280_INTRQ_PERIOD_NS);
+    }
+    adv7280_update_intrq(s);
+}
+
+static void adv7280_intrq_timer(void *opaque)
+{
+    ADV7280State *s = opaque;
+
+    s->intrq_pulse_active = false;
+    adv7280_update_intrq(s);
+}
 
 static void adv7280_update_power_trace(ADV7280State *s)
 {
@@ -97,12 +184,17 @@ static void adv7280_load_defaults(ADV7280State *s)
 {
     unsigned int i;
 
+    timer_del(s->intrq_timer);
+    s->intrq_pulse_active = false;
+    s->intrq_test_override = false;
+    s->active_map = 0;
     for (i = 0; i < ARRAY_SIZE(adv7280_reg_defs); i++) {
         register_reset(&s->reg_info[adv7280_reg_defs[i].addr]);
     }
-    s->active_map = 0;
     s->reg_pointer = 0;
     s->expect_reg_address = true;
+    s->regs[ADV7280_INTRQ_STATUS1] = 0;
+    adv7280_update_intrq(s);
     adv7280_update_power_trace(s);
 }
 
@@ -121,6 +213,13 @@ static void adv7280_map_select_post_write(RegisterInfo *reg, uint64_t value)
 
     s->active_map = (value & ADV7280_MAP_MASK) >> 5;
     trace_adv7280_map_select(s->active_map);
+}
+
+static void adv7280_intrq_mask_post_write(RegisterInfo *reg, uint64_t value)
+{
+    ADV7280State *s = ADV7280(reg->opaque);
+
+    adv7280_trigger_intrq(s);
 }
 
 static void adv7280_power_post_write(RegisterInfo *reg, uint64_t value)
@@ -142,8 +241,19 @@ static void adv7280_power_post_write(RegisterInfo *reg, uint64_t value)
 static void adv7280_register_write(ADV7280State *s, uint8_t addr,
                                    uint8_t value)
 {
-    RegisterInfo *reg = &s->reg_info[addr];
-    uint8_t old_value = s->regs[addr];
+    RegisterInfo *reg;
+    uint8_t old_value;
+
+    if (s->active_map == 1 && addr == ADV7280_INTRQ_CLEAR1) {
+        s->regs[ADV7280_INTRQ_STATUS1] &=
+            ~(value & ADV7280_INTRQ_LOCK_MASK);
+        trace_adv7280_register_write(s->active_map, addr, value);
+        adv7280_update_intrq(s);
+        return;
+    }
+
+    reg = &s->reg_info[addr];
+    old_value = s->regs[addr];
 
     if (reg->access->ro && ((old_value ^ value) & reg->access->ro)) {
         qemu_log_mask(LOG_GUEST_ERROR,
@@ -153,6 +263,11 @@ static void adv7280_register_write(ADV7280State *s, uint8_t addr,
 
     register_write(reg, value, 0xff, TYPE_ADV7280, false);
     trace_adv7280_register_write(s->active_map, addr, s->regs[addr]);
+    if (s->active_map == 1 && addr == ADV7280_INTRQ_CONFIG1) {
+        timer_del(s->intrq_timer);
+        s->intrq_pulse_active = false;
+        adv7280_update_intrq(s);
+    }
 }
 
 static const ADV7280RegDef *adv7280_find_reg(uint8_t addr)
@@ -172,7 +287,22 @@ static bool adv7280_reg_available(ADV7280State *s, uint8_t addr)
     if (addr == ADV7280_MAP_SELECT) {
         return true;
     }
-    return s->active_map == 0 && adv7280_find_reg(addr);
+    if (s->active_map == 0) {
+        return adv7280_find_reg(addr) != NULL;
+    }
+    if (s->active_map == 1) {
+        return addr == ADV7280_INTRQ_CONFIG1 ||
+               addr == ADV7280_INTRQ_STATUS1 ||
+               addr == ADV7280_INTRQ_CLEAR1 ||
+               addr == ADV7280_INTRQ_MASK1;
+    }
+    return false;
+}
+
+static bool adv7280_reg_readable(ADV7280State *s, uint8_t addr)
+{
+    return adv7280_reg_available(s, addr) &&
+           !(s->active_map == 1 && addr == ADV7280_INTRQ_CLEAR1);
 }
 
 static void adv7280_unimplemented(ADV7280State *s, uint8_t addr,
@@ -226,7 +356,7 @@ static uint8_t adv7280_recv(I2CSlave *i2c)
     if (s->reset_pin_asserted || s->software_reset_active) {
         return 0xff;
     }
-    if (!adv7280_reg_available(s, s->reg_pointer)) {
+    if (!adv7280_reg_readable(s, s->reg_pointer)) {
         adv7280_unimplemented(s, s->reg_pointer, false, 0);
         return 0xff;
     }
@@ -250,7 +380,7 @@ static int adv7280_event(I2CSlave *i2c, enum i2c_event event)
         s->expect_reg_address = true;
         break;
     case I2C_START_RECV:
-        if (!adv7280_reg_available(s, s->reg_pointer)) {
+        if (!adv7280_reg_readable(s, s->reg_pointer)) {
             adv7280_unimplemented(s, s->reg_pointer, false, 0);
             return 1;
         }
@@ -322,6 +452,7 @@ static void adv7280_set_intrq_level_high(Object *obj, bool level,
     ADV7280State *s = ADV7280(obj);
 
     s->intrq_level_high = level;
+    s->intrq_test_override = true;
     qemu_set_irq(s->gpio_out[ADV7280_OUT_INTRQ], level);
     trace_adv7280_gpio("intrq", level);
 }
@@ -334,11 +465,17 @@ static bool adv7280_get_intrq_level_high(Object *obj, Error **errp)
 static void adv7280_set_input_locked(Object *obj, bool level, Error **errp)
 {
     ADV7280State *s = ADV7280(obj);
+    bool was_locked = s->regs[ADV7280_STATUS1] & ADV7280_STATUS1_IN_LOCK;
 
-    if (level) {
+    if (level && !was_locked) {
         s->regs[ADV7280_STATUS1] |= ADV7280_STATUS1_IN_LOCK;
-    } else {
+        s->regs[ADV7280_INTRQ_STATUS1] |= ADV7280_INTRQ_SD_LOCK;
+        adv7280_trigger_intrq(s);
+    } else if (!level && was_locked) {
         s->regs[ADV7280_STATUS1] &= ~ADV7280_STATUS1_IN_LOCK;
+        s->regs[ADV7280_STATUS1] |= ADV7280_STATUS1_LOST_LOCK;
+        s->regs[ADV7280_INTRQ_STATUS1] |= ADV7280_INTRQ_SD_UNLOCK;
+        adv7280_trigger_intrq(s);
     }
     trace_adv7280_status1_lock(s->regs[ADV7280_STATUS1] &
                                ADV7280_STATUS1_IN_LOCK,
@@ -396,19 +533,43 @@ static void adv7280_reset_hold(Object *obj, ResetType type)
     s->reset_applied = true;
     s->software_reset_active = false;
     s->pwrdown_pin_level = false;
-    s->intrq_level_high = false;
+    s->intrq_level_high = true;
     s->vst_level_high = false;
     adv7280_load_defaults(s);
-    qemu_set_irq(s->gpio_out[ADV7280_OUT_INTRQ], false);
     qemu_set_irq(s->gpio_out[ADV7280_OUT_VST], false);
     trace_adv7280_reset("device", true, true);
+}
+
+static int adv7280_pre_save(void *opaque)
+{
+    ADV7280State *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    s->intrq_remaining_ns = timer_pending(s->intrq_timer) ?
+        MAX((int64_t)timer_expire_time_ns(s->intrq_timer) - now, 0) : 0;
+    return 0;
 }
 
 static int adv7280_post_load(void *opaque, int version_id)
 {
     ADV7280State *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    qemu_set_irq(s->gpio_out[ADV7280_OUT_INTRQ], s->intrq_level_high);
+    if (version_id < 2) {
+        s->intrq_test_override = false;
+        s->intrq_pulse_active = false;
+    }
+    if (version_id >= 3) {
+        timer_del(s->intrq_timer);
+        if (s->intrq_pulse_active &&
+            (s->regs[ADV7280_INTRQ_CONFIG1] &
+             ADV7280_INTRQ_DURATION_MASK) != ADV7280_INTRQ_DURATION_MASK) {
+            timer_mod_ns(s->intrq_timer,
+                         now + MAX(s->intrq_remaining_ns, 0));
+        }
+    }
+
+    adv7280_update_intrq(s);
     qemu_set_irq(s->gpio_out[ADV7280_OUT_VST], s->vst_level_high);
     adv7280_update_power_trace(s);
     return 0;
@@ -416,8 +577,9 @@ static int adv7280_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_adv7280 = {
     .name = TYPE_ADV7280,
-    .version_id = 1,
+    .version_id = 3,
     .minimum_version_id = 1,
+    .pre_save = adv7280_pre_save,
     .post_load = adv7280_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_I2C_SLAVE(parent_obj, ADV7280State),
@@ -430,9 +592,13 @@ static const VMStateDescription vmstate_adv7280 = {
         VMSTATE_BOOL(reset_applied, ADV7280State),
         VMSTATE_BOOL(software_reset_active, ADV7280State),
         VMSTATE_BOOL(intrq_level_high, ADV7280State),
+        VMSTATE_BOOL_V(intrq_test_override, ADV7280State, 2),
+        VMSTATE_BOOL_V(intrq_pulse_active, ADV7280State, 2),
         VMSTATE_BOOL(vst_level_high, ADV7280State),
         VMSTATE_TIMER_PTR(reset_timer, ADV7280State),
         VMSTATE_TIMER_PTR(software_reset_timer, ADV7280State),
+        VMSTATE_TIMER_PTR_V(intrq_timer, ADV7280State, 2),
+        VMSTATE_INT64_V(intrq_remaining_ns, ADV7280State, 3),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -474,14 +640,20 @@ static void adv7280_instance_init(Object *obj)
     s->reg_access[ADV7280_MAP_SELECT].post_write =
         adv7280_map_select_post_write;
     s->reg_access[ADV7280_POWER].post_write = adv7280_power_post_write;
+    s->reg_access[ADV7280_STATUS1].cor = ADV7280_STATUS1_LOST_LOCK;
+    s->reg_access[ADV7280_INTRQ_MASK1].post_write =
+        adv7280_intrq_mask_post_write;
     s->expect_reg_address = true;
     s->reset_pin_asserted = true;
     s->reset_applied = true;
     s->pwrdown_pin_level = false;
+    s->intrq_level_high = true;
     s->reset_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                   adv7280_reset_timer, s);
     s->software_reset_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                           adv7280_software_reset_timer, s);
+    s->intrq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                  adv7280_intrq_timer, s);
 }
 
 static void adv7280_instance_finalize(Object *obj)
@@ -490,6 +662,7 @@ static void adv7280_instance_finalize(Object *obj)
 
     timer_free(s->reset_timer);
     timer_free(s->software_reset_timer);
+    timer_free(s->intrq_timer);
 }
 
 static void adv7280_class_init(ObjectClass *klass, const void *data)
@@ -510,7 +683,7 @@ static void adv7280_class_init(ObjectClass *klass, const void *data)
                                    adv7280_get_intrq_level_high,
                                    adv7280_set_intrq_level_high);
     object_class_property_set_description(klass, "intrq-level-high",
-        "Inject the raw electrical level on the captured INTRQ GPIO");
+        "Override the modeled INTRQ output with a raw logic-level test stimulus");
     object_class_property_add_bool(klass, "input-locked",
                                    adv7280_get_input_locked,
                                    adv7280_set_input_locked);
