@@ -244,6 +244,11 @@ reserved bits 31:29 and 15:13. The captured Linux read-modify-write setup and
 read-only target samples are covered by qtests. The model does not execute the
 mapping tables or produce display data. Words outside this register subset,
 including other DC event words, remain unimplemented and trace-visible. The
+four ``IPU_DC_DISP_CONF1`` words at ``0x026580d8`` through ``0x026580e4``
+store their documented low-byte fields and read reserved bits as zero. Each
+resets to ``0x00000042``, matching read-only target samples; the captured
+synchronous LDB path does not write these words. This model does not implement
+display access-mode validation or DC transaction behavior. The
 ``IPU_DC_DISP_CONF2_0`` register at ``0x026580e8`` stores the documented
 29-bit stride-line field, resets to zero and reads reserved bits as zero. The
 captured framebuffer driver writes the configured horizontal resolution here;
