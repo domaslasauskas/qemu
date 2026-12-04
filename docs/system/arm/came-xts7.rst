@@ -257,6 +257,13 @@ resets to zero and reads bits 31:27 as zero. A prior read-only target sample
 reads ``0x10``; the captured Linux driver updates this register using
 read-modify-write operations. Stored polarity bits do not drive output pins,
 and the following ``DI0_AW0`` word remains an unimplemented placeholder.
+``DI0_SYNC_AS_GEN`` at ``0x02640054`` stores its documented sync-start,
+VSYNC-select and sync-start-enable fields, resets to zero, and reads reserved
+bits as zero. The target reads ``0x00004002``; the captured Linux framebuffer
+path calls the sync-panel setup, which writes this value from its configured
+mode. This register storage does not generate synchronization signals or
+display timing; the adjacent ``DI0_DW_GEN_0`` word remains an unimplemented
+placeholder.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -448,6 +455,8 @@ Known limitations
   a modeled IPU1 DI0 input clock. DI0 base clock-generator words 0 and 1 and
   ``DI0_GENERAL`` and ``DI0_POL`` also store their documented fields without
   controlling a modeled pixel clock, synchronization signal or pin.
+  ``DI0_SYNC_AS_GEN`` stores the driver-used sync-assistance controls, but
+  does not generate a sync signal or establish panel timing.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal

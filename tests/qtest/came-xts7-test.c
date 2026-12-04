@@ -115,6 +115,8 @@
 #define IPU1_DI0_GENERAL_RESET 0x00200000
 #define IPU1_DI0_POL (IPU1_BASE + 0x00240164)
 #define IPU1_DI0_POL_MASK 0x07ffffff
+#define IPU1_DI0_SYNC_AS_GEN (IPU1_BASE + 0x00240054)
+#define IPU1_DI0_SYNC_AS_GEN_MASK 0x1000efff
 #define IOMUXC_GPR_BASE 0x020e0000
 #define IOMUXC_GPR2 (IOMUXC_GPR_BASE + 0x08)
 #define IOMUXC_GPR3 (IOMUXC_GPR_BASE + 0x0c)
@@ -8013,6 +8015,79 @@ static void test_came_xts7_ipu_di0_pol_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_di0_sync_as_gen(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-sync-as-gen-XXXXXX",
+                         &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M -d unimp,guest_errors "
+                      "-trace enable=imx6_ipu_register_write "
+                      "-trace enable=imx6_ipu_unimplemented "
+                      "-trace file=%s", trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SYNC_AS_GEN), ==, 0);
+    qtest_writel(qts, IPU1_DI0_SYNC_AS_GEN, 0x00004002);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SYNC_AS_GEN), ==, 0x00004002);
+    qtest_writel(qts, IPU1_DI0_SYNC_AS_GEN, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SYNC_AS_GEN), ==,
+                    IPU1_DI0_SYNC_AS_GEN_MASK);
+    qtest_readl(qts, IPU1_BASE + 0x00240058);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SYNC_AS_GEN), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240054 value "
+                            "0x4002"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240054 value "
+                            "0x1000efff"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented read at offset 0x240058 size 4"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ipu_di0_sync_as_gen_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-sync-as-gen-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IPU1_DI0_SYNC_AS_GEN, 0x00004002);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DI0_SYNC_AS_GEN), ==, 0x00004002);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_di0_clockgen_migration(void)
 {
     gchar *path = NULL;
@@ -8473,6 +8548,10 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ipu-di0-pol", test_came_xts7_ipu_di0_pol);
     qtest_add_func("came-xts7/ipu-di0-pol-migration",
                    test_came_xts7_ipu_di0_pol_migration);
+    qtest_add_func("came-xts7/ipu-di0-sync-as-gen",
+                   test_came_xts7_ipu_di0_sync_as_gen);
+    qtest_add_func("came-xts7/ipu-di0-sync-as-gen-migration",
+                   test_came_xts7_ipu_di0_sync_as_gen_migration);
     qtest_add_func("came-xts7/display-clock",
                    test_came_xts7_display_clock);
     qtest_add_func("came-xts7/display-clock-migration",
