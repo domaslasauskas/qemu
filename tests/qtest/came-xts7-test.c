@@ -106,6 +106,10 @@
 #define IPU1_DC_UGDE0_0 (IPU1_BASE + 0x00258174)
 #define IPU1_DC_UGDE1_0 (IPU1_BASE + 0x00258184)
 #define IPU1_DC_UGDE_RW_MASK 0x1effff7f
+#define IPU1_DI0_BS_CLKGEN0 (IPU1_BASE + 0x00240004)
+#define IPU1_DI0_BS_CLKGEN0_MASK 0x01ff0fff
+#define IPU1_DI0_BS_CLKGEN1 (IPU1_BASE + 0x00240008)
+#define IPU1_DI0_BS_CLKGEN1_MASK 0x01ff01ff
 #define IOMUXC_GPR_BASE 0x020e0000
 #define IOMUXC_GPR2 (IOMUXC_GPR_BASE + 0x08)
 #define IOMUXC_GPR3 (IOMUXC_GPR_BASE + 0x0c)
@@ -7829,6 +7833,104 @@ static void test_came_xts7_ipu_dc_ugde(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_ipu_di0_clockgen(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-clockgen-XXXXXX",
+                         &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-d unimp,guest_errors "
+                      "-trace enable=imx6_ipu_register_write "
+                      "-trace enable=imx6_ipu_unimplemented -trace file=%s",
+                      trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN1), ==, 0);
+    qtest_writel(qts, IPU1_DI0_BS_CLKGEN0, 0x10);
+    qtest_writel(qts, IPU1_DI0_BS_CLKGEN1, 0x10000);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN0), ==, 0x10);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN1), ==, 0x10000);
+
+    qtest_writel(qts, IPU1_DI0_BS_CLKGEN0, UINT32_MAX);
+    qtest_writel(qts, IPU1_DI0_BS_CLKGEN1, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN0), ==,
+                    IPU1_DI0_BS_CLKGEN0_MASK);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN1), ==,
+                    IPU1_DI0_BS_CLKGEN1_MASK);
+
+    /* DI0_GENERAL and the following word remain visible placeholders. */
+    qtest_readl(qts, IPU1_BASE + 0x00240000);
+    qtest_writel(qts, IPU1_BASE + 0x00240000, 0x12345678);
+    qtest_readl(qts, IPU1_BASE + 0x0024000c);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN1), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240004 value 0x10"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240008 value "
+                            "0x10000"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240004 value "
+                            "0x1ff0fff"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240008 value "
+                            "0x1ff01ff"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented read at offset 0x240000 size 4"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented write at offset 0x240000 size "
+                            "4"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented read at offset 0x24000c size 4"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ipu_di0_clockgen_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-clockgen-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IPU1_DI0_BS_CLKGEN0, 0x10);
+    qtest_writel(src, IPU1_DI0_BS_CLKGEN1, 0x10000);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DI0_BS_CLKGEN0), ==, 0x10);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DI0_BS_CLKGEN1), ==, 0x10000);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_display_clock(void)
 {
     QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
@@ -8249,6 +8351,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_dc_map_migration);
     qtest_add_func("came-xts7/ipu-dc-ugde",
                    test_came_xts7_ipu_dc_ugde);
+    qtest_add_func("came-xts7/ipu-di0-clockgen",
+                   test_came_xts7_ipu_di0_clockgen);
+    qtest_add_func("came-xts7/ipu-di0-clockgen-migration",
+                   test_came_xts7_ipu_di0_clockgen_migration);
     qtest_add_func("came-xts7/display-clock",
                    test_came_xts7_display_clock);
     qtest_add_func("came-xts7/display-clock-migration",

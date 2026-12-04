@@ -241,6 +241,11 @@ two target-observed user general event register-0 words for events 0 and 1,
 documented control fields with reserved bits read as zero. The live target
 reads ``0x7`` from each register. UGDE counters, event timing, priority
 arbitration and DC microcode execution are not modeled.
+The DI0 base clock-generator words at ``0x02640004`` and ``0x02640008``
+store their documented clock-offset/period and falling/rising-edge fields;
+reserved bits read as zero. The target reads ``0x10`` and ``0x10000`` from
+these words. This is register storage only: the model does not derive a pixel
+clock output or generate a display waveform from these values.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -429,7 +434,9 @@ Known limitations
 * IPUv3H has stored ``IPU_CONF``, ``IPU_DISP_GEN`` and ``IPU_MEM_RST`` register
   subsets plus DC map configuration words ``0..26`` and register-0 words for
   UGDE events 0 and 1, and accepts
-  a modeled IPU1 DI0 input clock. IPU registers beyond these subsets, DMA,
+  a modeled IPU1 DI0 input clock. DI0 base clock-generator words 0 and 1 also
+  store their documented fields; they do not emit a modeled pixel clock.
+  IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
   IPU memories exist in this model. DC map words store configuration fields
@@ -566,6 +573,7 @@ changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
 reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
 DC map pointer/data and target-observed UGDE register-0 storage/migration,
+DI0 base clock-generator field masks/reset/storage/migration,
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, the
 separate LDB DI0 serializer-root clock and its independent IPU/LDB gates,
 parent/divider changes, reset and migration, and IOMUXC GPR2/GPR3 reset, masks,
@@ -590,8 +598,9 @@ References
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
-  38.5.334–360 (DC map configuration), 38.5.361 and 38.5.365 (UGDE event-
-  register-0 control words); Linux IPUv3 Common Module and display drivers.
+  38.5.194–195 (DI0 base clock generator), 38.5.334–360 (DC map
+  configuration), 38.5.361 and 38.5.365 (UGDE event-register-0 control
+  words); Linux IPUv3 Common Module and display drivers.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.

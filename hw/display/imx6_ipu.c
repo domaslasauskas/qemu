@@ -29,6 +29,10 @@
 #define IPU_DC_UGDE0_0          (IPU_CM_BASE + 0x00058174)
 #define IPU_DC_UGDE1_0          (IPU_CM_BASE + 0x00058184)
 #define IPU_DC_UGDE_RW_MASK     0x1effff7f
+#define IPU_DI0_BS_CLKGEN0      (IPU_CM_BASE + 0x00040004)
+#define IPU_DI0_BS_CLKGEN0_RW_MASK 0x01ff0fff
+#define IPU_DI0_BS_CLKGEN1      (IPU_CM_BASE + 0x00040008)
+#define IPU_DI0_BS_CLKGEN1_RW_MASK 0x01ff01ff
 #define IPU_UNIMP_WORDS         (FSL_IMX6_IPU_1_SIZE / 4 / 64)
 
 struct IMX6IPUState {
@@ -50,6 +54,10 @@ struct IMX6IPUState {
     uint32_t ugde0;
     RegisterInfo ugde1_reg_info;
     uint32_t ugde1;
+    RegisterInfo di0_clkgen0_reg_info;
+    uint32_t di0_clkgen0;
+    RegisterInfo di0_clkgen1_reg_info;
+    uint32_t di0_clkgen1;
     uint64_t *unimp_reads;
     uint64_t *unimp_writes;
     qemu_irq sync_irq;
@@ -90,6 +98,10 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
         offset = IPU_DC_UGDE0_0;
     } else if (data == &s->ugde1) {
         offset = IPU_DC_UGDE1_0;
+    } else if (data == &s->di0_clkgen0) {
+        offset = IPU_DI0_BS_CLKGEN0;
+    } else if (data == &s->di0_clkgen1) {
+        offset = IPU_DI0_BS_CLKGEN1;
     } else if (data_addr >= ptr_start &&
                data_addr < ptr_start + sizeof(s->dc_map_ptr)) {
         offset = IPU_DC_MAP_PTR + (data_addr - ptr_start);
@@ -211,6 +223,26 @@ static const RegisterAccessInfo imx6_ipu_ugde1_access[] = {
     },
 };
 
+static const RegisterAccessInfo imx6_ipu_di0_clkgen0_access[] = {
+    {
+        .name = "IPU_DI0_BS_CLKGEN0",
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_DI0_BS_CLKGEN0_RW_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_di0_clkgen1_access[] = {
+    {
+        .name = "IPU_DI0_BS_CLKGEN1",
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_DI0_BS_CLKGEN1_RW_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
 static bool imx6_ipu_first_unimplemented(IMX6IPUState *s, hwaddr offset,
                                          bool is_write)
 {
@@ -284,6 +316,8 @@ static void imx6_ipu_reset(DeviceState *dev)
     }
     register_reset(&s->ugde0_reg_info);
     register_reset(&s->ugde1_reg_info);
+    register_reset(&s->di0_clkgen0_reg_info);
+    register_reset(&s->di0_clkgen1_reg_info);
     memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     trace_imx6_ipu_reset();
@@ -310,6 +344,11 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
         /* Older streams treated these event registers as unimplemented. */
         s->ugde0 = 0;
         s->ugde1 = 0;
+    }
+    if (version_id < 7) {
+        /* Older streams treated these DI registers as unimplemented. */
+        s->di0_clkgen0 = 0;
+        s->di0_clkgen1 = 0;
     }
     return 0;
 }
@@ -386,6 +425,24 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(s->ugde1));
     memory_region_add_subregion_overlap(&s->container, IPU_DC_UGDE1_0,
                                         &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_di0_clkgen0_access,
+                                      ARRAY_SIZE(imx6_ipu_di0_clkgen0_access),
+                                      &s->di0_clkgen0_reg_info,
+                                      &s->di0_clkgen0,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container, IPU_DI0_BS_CLKGEN0,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_di0_clkgen1_access,
+                                      ARRAY_SIZE(imx6_ipu_di0_clkgen1_access),
+                                      &s->di0_clkgen1_reg_info,
+                                      &s->di0_clkgen1,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container, IPU_DI0_BS_CLKGEN1,
+                                        &reg_array->mem, 1);
     sysbus_init_mmio(sbd, &s->container);
     sysbus_init_irq(sbd, &s->sync_irq);
     sysbus_init_irq(sbd, &s->error_irq);
@@ -401,7 +458,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 6,
+    .version_id = 7,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -415,6 +472,8 @@ static const VMStateDescription vmstate_imx6_ipu = {
                                IPU_DC_MAP_DATA_COUNT, 5),
         VMSTATE_UINT32_V(ugde0, IMX6IPUState, 6),
         VMSTATE_UINT32_V(ugde1, IMX6IPUState, 6),
+        VMSTATE_UINT32_V(di0_clkgen0, IMX6IPUState, 7),
+        VMSTATE_UINT32_V(di0_clkgen1, IMX6IPUState, 7),
         VMSTATE_END_OF_LIST()
     },
 };
