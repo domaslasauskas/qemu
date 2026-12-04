@@ -36,6 +36,8 @@
 #include "target/arm/cpu-qom.h"
 
 #define IMX6_ESDHC_CAPABILITIES     0x057834b4
+#define FSL_IMX6_SDMA_EVENT_SSI1_RX0 37
+#define FSL_IMX6_SDMA_EVENT_SSI1_TX0 38
 
 #define NAME_SIZE 20
 
@@ -376,6 +378,15 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(s->sdma), 0, FSL_IMX6_SDMA_ADDR);
     sysbus_connect_irq(SYS_BUS_DEVICE(s->sdma), 0,
                        qdev_get_gpio_in(gic, FSL_IMX6_SDMA_IRQ));
+
+    qdev_connect_gpio_out_named(
+        DEVICE(s->ssi1), "rx0-dma-req", 0,
+        qdev_get_gpio_in_named(DEVICE(s->sdma), "event",
+                               FSL_IMX6_SDMA_EVENT_SSI1_RX0));
+    qdev_connect_gpio_out_named(
+        DEVICE(s->ssi1), "tx0-dma-req", 0,
+        qdev_get_gpio_in_named(DEVICE(s->sdma), "event",
+                               FSL_IMX6_SDMA_EVENT_SSI1_TX0));
 
     if (!sysbus_realize(SYS_BUS_DEVICE(s->gpc), errp)) {
         return;

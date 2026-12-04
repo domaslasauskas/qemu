@@ -72,6 +72,16 @@ struct IMX6SDMAState {
     qemu_irq irq;
 };
 
+static void imx6_sdma_event(void *opaque, int event, int level)
+{
+    (void)opaque;
+    if (event < 0 || event >= IMX6_SDMA_EVENT_COUNT) {
+        return;
+    }
+
+    trace_imx6_sdma_event(event, !!level);
+}
+
 static bool imx6_sdma_is_known(hwaddr offset)
 {
     if (offset >= IMX6_SDMA_CHNPRI_0 &&
@@ -545,6 +555,8 @@ static void imx6_sdma_init(Object *obj)
     sysbus_init_mmio(sbd, &reg_array->mem);
     /* SPI 2 is routed by the shared i.MX6 GIC; this subset never asserts it. */
     sysbus_init_irq(sbd, &s->irq);
+    qdev_init_gpio_in_named(DEVICE(s), imx6_sdma_event, "event",
+                            IMX6_SDMA_EVENT_COUNT);
 }
 
 static void imx6_sdma_finalize(Object *obj)

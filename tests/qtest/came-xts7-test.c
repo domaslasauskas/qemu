@@ -221,6 +221,9 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SSI_SIER_RDR1IE (1U << 15)
 #define SSI_SIER_RLSIE (1U << 4)
 #define SSI_SIER_TLSIE (1U << 5)
+#define SSI_SCR_SSIEN (1U << 0)
+#define SSI_SCR_TE (1U << 1)
+#define SSI_SCR_RE (1U << 2)
 #define SSI_SCR_TCH_EN (1U << 8)
 #define SSI_SRCR_RFEN0 (1U << 7)
 #define SSI_SRCR_RFEN1 (1U << 8)
@@ -4792,6 +4795,44 @@ static void test_came_xts7_ssi1_dma_req(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_ssi1_sdma_event_wiring(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int trace_fd = g_file_open_tmp("came-xts7-ssi1-sdma-event-XXXXXX",
+                                   &trace_path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(trace_fd, >=, 0);
+    close(trace_fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 "
+                      "-trace enable=imx6_sdma_event -trace file=%s",
+                      trace_path);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, SSI_SCR_SSIEN | SSI_SCR_TE);
+    qtest_writel(qts, SSI1_BASE + SSI_STX0, 0x12345678);
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, 0);
+
+    qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RDMAE);
+    qtest_writel(qts, SSI1_BASE + SSI_SCR, SSI_SCR_SSIEN | SSI_SCR_RE);
+    qtest_qom_set_uint32(qts, "/machine/soc/ssi1", "rx0-input-word",
+                         0x89abcdef);
+    g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX0), ==,
+                    0x89abcdef);
+
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace, "imx6_sdma_event event 38 level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_sdma_event event 38 level 0"));
+    g_assert_nonnull(strstr(trace, "imx6_sdma_event event 37 level 1"));
+    g_assert_nonnull(strstr(trace, "imx6_sdma_event event 37 level 0"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
 static void test_came_xts7_ssi1_dma_req_migration(void)
 {
     gchar *path = NULL;
@@ -7622,6 +7663,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ssi1-last-slot-migration",
                    test_came_xts7_ssi1_last_slot_migration);
     qtest_add_func("came-xts7/ssi1-dma-req", test_came_xts7_ssi1_dma_req);
+    qtest_add_func("came-xts7/ssi1-sdma-event-wiring",
+                   test_came_xts7_ssi1_sdma_event_wiring);
     qtest_add_func("came-xts7/ssi1-dma-req-migration",
                    test_came_xts7_ssi1_dma_req_migration);
     qtest_add_func("came-xts7/ssi1-tx1-fifo",
