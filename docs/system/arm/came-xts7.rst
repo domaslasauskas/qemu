@@ -280,6 +280,12 @@ execute waveforms or configure physical pins. ``DI0_SW_GEN0_2`` at
 documented generator-2 fields with reserved bits masked; the live target reads
 ``0x2bb90001`` and ``0x31601000``. This extends register configuration
 storage only. ``DI0_DW_GEN_1`` remains an unimplemented placeholder.
+``DI0_DW_SET3_0`` at ``0x02640118`` stores the documented rising- and
+falling-edge positions in bits 8:0 and 24:16, with reserved bits reading zero
+and reset value zero. The live target reads ``0x00020000``; the captured
+Linux display setup writes ``(down << 16) | up`` to waveform set 3. This is
+configuration storage only: it does not execute the waveform or drive panel
+signals. Other data-wave set registers remain unimplemented.
 ``DI0_STP_REP_1`` at ``0x02640148`` stores both documented 12-bit repeat
 fields, with reserved bits masked; the target sample reads zero. The captured
 driver reads and updates the selected half while configuring sync generators.

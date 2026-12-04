@@ -42,6 +42,8 @@
 #define IPU_DI0_SYNC_AS_GEN_RW_MASK 0x1000efff
 #define IPU_DI0_DW_GEN0         (IPU_CM_BASE + 0x00040058)
 #define IPU_DI0_DW_GEN0_RW_MASK 0xffffffff
+#define IPU_DI0_DW_SET3_0       (IPU_CM_BASE + 0x00040118)
+#define IPU_DI0_DW_SET3_0_RW_MASK 0x01ff01ff
 #define IPU_DI0_SW_GEN0_1       (IPU_CM_BASE + 0x0004000c)
 #define IPU_DI0_SW_GEN0_1_RW_MASK 0x7fff7fff
 #define IPU_DI0_SW_GEN0_2       (IPU_CM_BASE + 0x00040010)
@@ -95,6 +97,8 @@ struct IMX6IPUState {
     uint32_t di0_sync_as_gen;
     RegisterInfo di0_dw_gen0_reg_info;
     uint32_t di0_dw_gen0;
+    RegisterInfo di0_dw_set3_0_reg_info;
+    uint32_t di0_dw_set3_0;
     RegisterInfo di0_sw_gen0_1_reg_info;
     uint32_t di0_sw_gen0_1;
     RegisterInfo di0_sw_gen0_2_reg_info;
@@ -167,6 +171,8 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
         offset = IPU_DI0_SYNC_AS_GEN;
     } else if (data == &s->di0_dw_gen0) {
         offset = IPU_DI0_DW_GEN0;
+    } else if (data == &s->di0_dw_set3_0) {
+        offset = IPU_DI0_DW_SET3_0;
     } else if (data == &s->di0_sw_gen0_1) {
         offset = IPU_DI0_SW_GEN0_1;
     } else if (data == &s->di0_sw_gen0_2) {
@@ -368,6 +374,16 @@ static const RegisterAccessInfo imx6_ipu_di0_dw_gen0_access[] = {
     },
 };
 
+static const RegisterAccessInfo imx6_ipu_di0_dw_set3_0_access[] = {
+    {
+        .name = "IPU_DI0_DW_SET3_0",
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_DI0_DW_SET3_0_RW_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
 static const RegisterAccessInfo imx6_ipu_di0_sw_gen0_1_access[] = {
     {
         .name = "IPU_DI0_SW_GEN0_1",
@@ -547,6 +563,7 @@ static void imx6_ipu_reset(DeviceState *dev)
     register_reset(&s->di0_pol_reg_info);
     register_reset(&s->di0_sync_as_gen_reg_info);
     register_reset(&s->di0_dw_gen0_reg_info);
+    register_reset(&s->di0_dw_set3_0_reg_info);
     register_reset(&s->di0_sw_gen0_1_reg_info);
     register_reset(&s->di0_sw_gen0_2_reg_info);
     register_reset(&s->di0_sw_gen1_1_reg_info);
@@ -632,6 +649,10 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
         /* Older streams treated these sync-wave words as unimplemented. */
         s->di0_sw_gen0_2 = 0;
         s->di0_sw_gen1_2 = 0;
+    }
+    if (version_id < 18) {
+        /* Older streams treated this data-wave word as unimplemented. */
+        s->di0_dw_set3_0 = 0;
     }
     return 0;
 }
@@ -763,6 +784,16 @@ static void imx6_ipu_init(Object *obj)
     memory_region_add_subregion_overlap(&s->container, IPU_DI0_DW_GEN0,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_di0_dw_set3_0_access,
+                                      ARRAY_SIZE(
+                                          imx6_ipu_di0_dw_set3_0_access),
+                                      &s->di0_dw_set3_0_reg_info,
+                                      &s->di0_dw_set3_0,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container, IPU_DI0_DW_SET3_0,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
                                       imx6_ipu_di0_sw_gen0_1_access,
                                       ARRAY_SIZE(
                                           imx6_ipu_di0_sw_gen0_1_access),
@@ -877,7 +908,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 17,
+    .version_id = 18,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -901,6 +932,7 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_V(di0_sw_gen1_1, IMX6IPUState, 12),
         VMSTATE_UINT32_V(di0_sw_gen0_2, IMX6IPUState, 17),
         VMSTATE_UINT32_V(di0_sw_gen1_2, IMX6IPUState, 17),
+        VMSTATE_UINT32_V(di0_dw_set3_0, IMX6IPUState, 18),
         VMSTATE_UINT32_V(di0_stp_rep1, IMX6IPUState, 13),
         VMSTATE_UINT32_V(di0_stp_rep2, IMX6IPUState, 14),
         VMSTATE_UINT32_V(di0_stp_rep3, IMX6IPUState, 14),
