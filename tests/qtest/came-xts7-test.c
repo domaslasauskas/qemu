@@ -103,6 +103,9 @@
 #define IPU1_DC_MAP_DATA (IPU1_BASE + 0x00258144)
 #define IPU1_DC_MAP_PTR_MASK 0x7fff7fff
 #define IPU1_DC_MAP_DATA_MASK 0x1fff1fff
+#define IPU1_DC_UGDE0_0 (IPU1_BASE + 0x00258174)
+#define IPU1_DC_UGDE1_0 (IPU1_BASE + 0x00258184)
+#define IPU1_DC_UGDE_RW_MASK 0x1effff7f
 #define IOMUXC_GPR_BASE 0x020e0000
 #define IOMUXC_GPR2 (IOMUXC_GPR_BASE + 0x08)
 #define IOMUXC_GPR3 (IOMUXC_GPR_BASE + 0x0c)
@@ -7689,13 +7692,13 @@ static void test_came_xts7_ipu_dc_map(void)
     g_assert_cmphex(qtest_readl(qts, IPU1_DC_MAP_DATA + 11 * 4), ==,
                     IPU1_DC_MAP_DATA_MASK);
 
-    /* Adjacent DC event words remain visible on the unimplemented fallback. */
-    qtest_readl(qts, IPU1_BASE + 0x00258174);
-    qtest_readl(qts, IPU1_BASE + 0x00258174);
-    qtest_writel(qts, IPU1_BASE + 0x00258174, 0x12345678);
-    qtest_writel(qts, IPU1_BASE + 0x00258174, 0x87654321);
-    g_assert_cmphex(qtest_readl(qts, IPU1_BASE + 0x00258174), ==, 0);
-    qtest_readl(qts, IPU1_BASE + 0x00258184);
+    /* Other UGDE words remain visible on the unimplemented fallback. */
+    qtest_readl(qts, IPU1_BASE + 0x00258178);
+    qtest_readl(qts, IPU1_BASE + 0x00258178);
+    qtest_writel(qts, IPU1_BASE + 0x00258178, 0x12345678);
+    qtest_writel(qts, IPU1_BASE + 0x00258178, 0x87654321);
+    g_assert_cmphex(qtest_readl(qts, IPU1_BASE + 0x00258178), ==, 0);
+    qtest_readl(qts, IPU1_BASE + 0x00258188);
 
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, IPU1_DC_MAP_PTR), ==, 0);
@@ -7716,9 +7719,9 @@ static void test_came_xts7_ipu_dc_map(void)
                             "IPU register write offset 0x258144 value "
                             "0xfff07ff"));
     g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x258174 size 4"));
+                            "unimplemented read at offset 0x258178 size 4"));
     g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x258184 size 4"));
+                            "unimplemented read at offset 0x258188 size 4"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -7746,6 +7749,8 @@ static void test_came_xts7_ipu_dc_map_migration(void)
     qtest_writel(src, IPU1_DC_MAP_DATA, 0x0fff07ff);
     qtest_writel(src, IPU1_DC_MAP_DATA + 6 * 4, 0x1abc1234);
     qtest_writel(src, IPU1_DC_MAP_DATA + 11 * 4, 7);
+    qtest_writel(src, IPU1_DC_UGDE0_0, 7);
+    qtest_writel(src, IPU1_DC_UGDE1_0, 0x14830820);
 
     pcf8563_migrate(src, dst, uri);
     g_assert_cmphex(qtest_readl(dst, IPU1_DC_MAP_PTR), ==, 0x14830820);
@@ -7755,12 +7760,73 @@ static void test_came_xts7_ipu_dc_map_migration(void)
     g_assert_cmphex(qtest_readl(dst, IPU1_DC_MAP_DATA + 6 * 4), ==,
                     0x1abc1234 & IPU1_DC_MAP_DATA_MASK);
     g_assert_cmphex(qtest_readl(dst, IPU1_DC_MAP_DATA + 11 * 4), ==, 7);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DC_UGDE0_0), ==, 7);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DC_UGDE1_0), ==,
+                    0x14830820 & IPU1_DC_UGDE_RW_MASK);
 
     qtest_quit(dst);
     qtest_quit(src);
     unlink(path);
     g_free(path);
     g_free(uri);
+}
+
+static void test_came_xts7_ipu_dc_ugde(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-dc-ugde-XXXXXX", &trace_path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-d unimp,guest_errors "
+                      "-trace enable=imx6_ipu_register_write "
+                      "-trace enable=imx6_ipu_unimplemented -trace file=%s",
+                      trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE0_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE1_0), ==, 0);
+    qtest_writel(qts, IPU1_DC_UGDE0_0, 7);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE0_0), ==, 7);
+
+    /* Exercise each documented writable field and all reserved bits. */
+    qtest_writel(qts, IPU1_DC_UGDE0_0, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE0_0), ==,
+                    IPU1_DC_UGDE_RW_MASK);
+    qtest_writel(qts, IPU1_DC_UGDE1_0, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE1_0), ==,
+                    IPU1_DC_UGDE_RW_MASK);
+
+    /* UGDE register words 1-3 stay on the unimplemented fallback. */
+    qtest_readl(qts, IPU1_BASE + 0x00258178);
+    qtest_readl(qts, IPU1_BASE + 0x00258188);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE0_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DC_UGDE1_0), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x258174 value 0x7"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x258184 value "
+                            "0x1effff7f"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x258174 value "
+                            "0x1effff7f"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented read at offset 0x258178 size 4"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented read at offset 0x258188 size 4"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
 }
 
 static void test_came_xts7_display_clock(void)
@@ -8181,6 +8247,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ipu-dc-map", test_came_xts7_ipu_dc_map);
     qtest_add_func("came-xts7/ipu-dc-map-migration",
                    test_came_xts7_ipu_dc_map_migration);
+    qtest_add_func("came-xts7/ipu-dc-ugde",
+                   test_came_xts7_ipu_dc_ugde);
     qtest_add_func("came-xts7/display-clock",
                    test_came_xts7_display_clock);
     qtest_add_func("came-xts7/display-clock-migration",

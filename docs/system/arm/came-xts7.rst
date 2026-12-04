@@ -234,7 +234,13 @@ Pointer words filter reserved bits 31 and 15; mapping-data words filter
 reserved bits 31:29 and 15:13. The captured Linux read-modify-write setup and
 read-only target samples are covered by qtests. The model does not execute the
 mapping tables or produce display data. Words outside this register subset,
-including DC event words, remain unimplemented and trace-visible.
+including other DC event words, remain unimplemented and trace-visible. The
+two target-observed user general event register-0 words for events 0 and 1,
+``IPU_DC_UGDE0_0`` at
+``0x02658174`` and ``IPU_DC_UGDE1_0`` at ``0x02658184``, store their
+documented control fields with reserved bits read as zero. The live target
+reads ``0x7`` from each register. UGDE counters, event timing, priority
+arbitration and DC microcode execution are not modeled.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -421,12 +427,14 @@ Known limitations
 -----------------
 
 * IPUv3H has stored ``IPU_CONF``, ``IPU_DISP_GEN`` and ``IPU_MEM_RST`` register
-  subsets plus the DC map configuration register words ``0..26``, and accepts
+  subsets plus DC map configuration words ``0..26`` and register-0 words for
+  UGDE events 0 and 1, and accepts
   a modeled IPU1 DI0 input clock. IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
   IPU memories exist in this model. DC map words store configuration fields
-  only and do not perform pixel mapping.
+  only and do not perform pixel mapping. UGDE words store controls only; event
+  counters, triggers, priority arbitration and DC microcode remain unsupported.
 * IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
   plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
   the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
@@ -557,6 +565,7 @@ selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
 changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
 reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
+DC map pointer/data and target-observed UGDE register-0 storage/migration,
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, the
 separate LDB DI0 serializer-root clock and its independent IPU/LDB gates,
 parent/divider changes, reset and migration, and IOMUXC GPR2/GPR3 reset, masks,
@@ -581,8 +590,8 @@ References
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
-  38.5.334–360 (DC map configuration); Linux IPUv3 Common Module and display
-  drivers.
+  38.5.334–360 (DC map configuration), 38.5.361 and 38.5.365 (UGDE event-
+  register-0 control words); Linux IPUv3 Common Module and display drivers.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.
