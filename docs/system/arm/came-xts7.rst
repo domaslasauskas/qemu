@@ -252,6 +252,11 @@ to ``0x00200000`` and reads the reserved bit 16 as zero. A captured target
 sample reads ``0x00300000``. These settings are not connected to clock muxes,
 sync signals, pins or display timing. The following ``DI0_SW_GEN0_1`` word
 remains an unimplemented placeholder.
+``DI0_POL`` at ``0x02640164`` stores its documented polarity-control fields,
+resets to zero and reads bits 31:27 as zero. A prior read-only target sample
+reads ``0x10``; the captured Linux driver updates this register using
+read-modify-write operations. Stored polarity bits do not drive output pins,
+and the following ``DI0_AW0`` word remains an unimplemented placeholder.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -441,8 +446,8 @@ Known limitations
   subsets plus DC map configuration words ``0..26`` and register-0 words for
   UGDE events 0 and 1, and accepts
   a modeled IPU1 DI0 input clock. DI0 base clock-generator words 0 and 1 and
-  ``DI0_GENERAL`` also store their documented fields without controlling a
-  modeled pixel clock, synchronization signal or pin.
+  ``DI0_GENERAL`` and ``DI0_POL`` also store their documented fields without
+  controlling a modeled pixel clock, synchronization signal or pin.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
