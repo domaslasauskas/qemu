@@ -262,8 +262,10 @@ VSYNC-select and sync-start-enable fields, resets to zero, and reads reserved
 bits as zero. The target reads ``0x00004002``; the captured Linux framebuffer
 path calls the sync-panel setup, which writes this value from its configured
 mode. This register storage does not generate synchronization signals or
-display timing; the adjacent ``DI0_DW_GEN_0`` word remains an unimplemented
-placeholder.
+display timing. ``DI0_DW_GEN_0`` at ``0x02640058`` stores the documented
+access/component sizes and waveform selectors with reset zero; the target
+reads ``0x00000300``. Stored selectors do not execute waveforms or configure
+physical pins, and ``DI0_DW_GEN_1`` remains an unimplemented placeholder.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -456,7 +458,9 @@ Known limitations
   ``DI0_GENERAL`` and ``DI0_POL`` also store their documented fields without
   controlling a modeled pixel clock, synchronization signal or pin.
   ``DI0_SYNC_AS_GEN`` stores the driver-used sync-assistance controls, but
-  does not generate a sync signal or establish panel timing.
+  does not generate a sync signal or establish panel timing. ``DI0_DW_GEN_0``
+  stores its documented data-wave control word, but selectors do not execute
+  or drive a pin.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
