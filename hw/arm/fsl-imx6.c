@@ -38,6 +38,10 @@
 #define IMX6_ESDHC_CAPABILITIES     0x057834b4
 #define FSL_IMX6_SDMA_EVENT_SSI1_RX0 37
 #define FSL_IMX6_SDMA_EVENT_SSI1_TX0 38
+#define FSL_IMX6_ANATOP_PLL3_CTRL 0x010
+#define FSL_IMX6_ANATOP_PLL7_CTRL 0x020
+#define FSL_IMX6_ANATOP_USB_PLL_POWER (1U << 12)
+#define FSL_IMX6_ANATOP_USB_PLL_WRITABLE 0x0001f043
 
 #define NAME_SIZE 20
 
@@ -70,6 +74,22 @@ static void fsl_imx6_anatop_pll_write(uint32_t *reg, uint32_t value)
     *reg = value & ~FSL_IMX6_ANATOP_PLL_LOCK;
 }
 
+static uint32_t fsl_imx6_anatop_usb_pll_read(uint32_t value)
+{
+    /* USB PLL POWER is active-high; LOCK is modeled immediately on power-up. */
+    value &= ~FSL_IMX6_ANATOP_PLL_LOCK;
+    if (value & FSL_IMX6_ANATOP_USB_PLL_POWER) {
+        value |= FSL_IMX6_ANATOP_PLL_LOCK;
+    }
+    return value;
+}
+
+static void fsl_imx6_anatop_usb_pll_write(uint32_t *reg, uint32_t value)
+{
+    /* Preserve documented writable fields; LOCK and reserved bits read zero. */
+    *reg = value & FSL_IMX6_ANATOP_USB_PLL_WRITABLE;
+}
+
 static uint64_t fsl_imx6_anatop_read(void *opaque, hwaddr offset,
                                     unsigned size)
 {
@@ -84,6 +104,14 @@ static uint64_t fsl_imx6_anatop_read(void *opaque, hwaddr offset,
     }
     if (offset == FSL_IMX6_ANATOP_PLL2_CTRL && size == 4) {
         return fsl_imx6_anatop_pll_read(s->anatop_pll2_ctrl);
+    }
+    if ((offset == FSL_IMX6_ANATOP_PLL3_CTRL ||
+         offset == FSL_IMX6_ANATOP_PLL7_CTRL) && size == 4) {
+        if (memory_region_dispatch_read(&s->ccm.ioanalog, offset, &value,
+                                        size_memop(size) | MO_LE,
+                                        MEMTXATTRS_UNSPECIFIED) == MEMTX_OK) {
+            return fsl_imx6_anatop_usb_pll_read(value);
+        }
     }
     /* The ANATOP window overlays the CCM's analog register bank. */
     if (size == 4 && offset < CCM_ANALOG_MAX * sizeof(uint32_t) &&
@@ -116,6 +144,26 @@ static void fsl_imx6_anatop_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (offset == FSL_IMX6_ANATOP_PLL1_CTRL && size == 4) {
         fsl_imx6_anatop_pll_write(&s->anatop_pll1_ctrl, value);
+        return;
+    }
+    if (offset == FSL_IMX6_ANATOP_PLL3_CTRL && size == 4) {
+        uint32_t pll = value & FSL_IMX6_ANATOP_USB_PLL_WRITABLE;
+
+        fsl_imx6_anatop_usb_pll_write(&pll, value);
+        memory_region_dispatch_write(&s->ccm.ioanalog, offset,
+                                     pll,
+                                     size_memop(size) | MO_LE,
+                                     MEMTXATTRS_UNSPECIFIED);
+        return;
+    }
+    if (offset == FSL_IMX6_ANATOP_PLL7_CTRL && size == 4) {
+        uint32_t pll = value & FSL_IMX6_ANATOP_USB_PLL_WRITABLE;
+
+        fsl_imx6_anatop_usb_pll_write(&pll, value);
+        memory_region_dispatch_write(&s->ccm.ioanalog, offset,
+                                     pll,
+                                     size_memop(size) | MO_LE,
+                                     MEMTXATTRS_UNSPECIFIED);
         return;
     }
     /* Forward the remaining analog registers to the shared CCM model. */

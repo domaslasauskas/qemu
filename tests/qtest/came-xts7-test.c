@@ -75,6 +75,7 @@
 #define CCM_CCGR5 (CCM_BASE + 0x7c)
 #define ANATOP_PLL2_CTRL_ADDR (ANATOP_BASE + 0x30)
 #define ANATOP_PLL3_CTRL (ANATOP_BASE + 0x10)
+#define ANATOP_PLL7_CTRL (ANATOP_BASE + 0x20)
 #define ANATOP_PLL4_AUDIO (ANATOP_BASE + 0x70)
 #define ANATOP_PLL4_AUDIO_NUM (ANATOP_BASE + 0x80)
 #define ANATOP_PLL4_AUDIO_DENOM (ANATOP_BASE + 0x90)
@@ -147,6 +148,8 @@
 #define IMX6DL_REV1_3_DIGPROG 0x00610003
 #define ANATOP_PLL_LOCK (1U << 31)
 #define ANATOP_PLL3_POWER (1U << 12)
+#define ANATOP_USB_PLL_RESET 0x00012000
+#define ANATOP_USB_PLL_WRITABLE 0x0001f043
 #define ANATOP_PLL_POWERDOWN (1U << 12)
 #define ANATOP_PLL2_DIV_SELECT (1U << 0)
 #define ANATOP_PLL1_DIV_SELECT 66U
@@ -1781,6 +1784,77 @@ static void pcf8563_migrate(QTestState *src, QTestState *dst,
                              "{ 'execute': 'migrate-incoming',"
                              " 'arguments': { 'uri': %s } }", uri);
     qtest_qmp_eventwait(dst, "RESUME");
+}
+
+static void test_came_xts7_anatop_usb_plls(void)
+{
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+    uint32_t powered = (1U << 13) | ANATOP_PLL3_POWER | (1U << 6);
+
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL3_CTRL), ==,
+                    ANATOP_USB_PLL_RESET);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL7_CTRL), ==,
+                    ANATOP_USB_PLL_RESET);
+
+    /* USB PLL POWER is active high and LOCK is read-only synthesized state. */
+    qtest_writel(qts, ANATOP_PLL3_CTRL, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL3_CTRL), ==,
+                    ANATOP_PLL_LOCK | ANATOP_USB_PLL_WRITABLE);
+    qtest_writel(qts, ANATOP_PLL3_CTRL, 1U << 13);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL3_CTRL), ==, 1U << 13);
+    qtest_writel(qts, ANATOP_PLL3_CTRL, powered);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL3_CTRL), ==,
+                    ANATOP_PLL_LOCK | powered);
+
+    /* The second USB PLL has independent state. */
+    qtest_writel(qts, ANATOP_PLL7_CTRL, 1U << 6);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL7_CTRL), ==, 1U << 6);
+    qtest_writel(qts, ANATOP_PLL7_CTRL,
+                 ANATOP_PLL3_POWER | (1U << 6));
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL7_CTRL), ==,
+                    ANATOP_PLL_LOCK | ANATOP_PLL3_POWER | (1U << 6));
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL3_CTRL), ==,
+                    ANATOP_USB_PLL_RESET);
+    g_assert_cmphex(qtest_readl(qts, ANATOP_PLL7_CTRL), ==,
+                    ANATOP_USB_PLL_RESET);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_anatop_usb_plls_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-anatop-usb-pll-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, ANATOP_PLL3_CTRL,
+                 (1U << 13) | ANATOP_PLL3_POWER | (1U << 6));
+    qtest_writel(src, ANATOP_PLL7_CTRL, (1U << 13) | (1U << 6));
+    pcf8563_migrate(src, dst, uri);
+
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PLL3_CTRL), ==,
+                    ANATOP_PLL_LOCK | (1U << 13) |
+                    ANATOP_PLL3_POWER | (1U << 6));
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PLL7_CTRL), ==,
+                    (1U << 13) | (1U << 6));
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
 }
 
 static uint64_t pcf8563_clkout_period(QTestState *qts)
@@ -8938,6 +9012,10 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
+    qtest_add_func("came-xts7/anatop-usb-plls",
+                   test_came_xts7_anatop_usb_plls);
+    qtest_add_func("came-xts7/anatop-usb-plls-migration",
+                   test_came_xts7_anatop_usb_plls_migration);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
     qtest_add_func("came-xts7/sdio-window", test_came_xts7_sdio_window);
     qtest_add_func("came-xts7/sdio-block", test_came_xts7_sdio_block);

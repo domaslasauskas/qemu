@@ -17,8 +17,16 @@ Supported devices
 
 The machine reuses the devices instantiated by ``TYPE_FSL_IMX6`` in
 ``hw/arm/fsl-imx6.c``. These include the Cortex-A9 CPUs, GIC, UARTs, I2C,
-USDHC, FEC, GPIO, timers, SPI, and USB controllers. The machine-specific
-connections are:
+USDHC, FEC, GPIO, timers, SPI, and USB controllers.
+
+The shared ANATOP model retains the captured ``DIGPROG=0x00610003`` family
+identity. Its USB PLL3 and PLL7 control words at ``0x020c8010`` and
+``0x020c8020`` implement the documented writable fields and reset value
+``0x00012000``. Their active-high POWER bit projects LOCK immediately while
+powered, matching the captured Linux driver's lock poll. This stores control
+and status state only; it does not generate PLL clocks or model lock time.
+
+The machine-specific connections are:
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
 * USDHC2: partial CSR UniFi SDIO discovery, function-1 page selectors and
