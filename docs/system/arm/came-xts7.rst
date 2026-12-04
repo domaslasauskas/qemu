@@ -363,9 +363,12 @@ timing, WLAN packets and networking remain unmodeled. The
 ``pending-functions`` QOM property is a host-side stimulus for qtest and
 controlled experiments. A supplied eMMC root-partition image contains six
 CSR UniFi firmware files whose hashes match an earlier live-target inventory.
-The file carrying patch ID 1727 is a strong candidate for the runtime patch,
-but the driver's requested filename and bytes transferred to the card were
-not captured. This provenance does not define additional SDIO behavior. The
+Static analysis of the exact target ``unifi_sdio`` module identifies
+``unifi-sdio/ap.xbv`` and ``unifi-sdio/staonly.xbv`` as firmware request
+paths, selected by a private mode byte. The file carrying patch ID 1727,
+``staonly.xbv``, is a strong candidate for the runtime patch, but the live
+branch selection, request, and bytes transferred to the card were not
+observed. This provenance does not define additional SDIO behavior. The
 current physical target is bound to Linux driver ``unifi`` on SDIO function
 ``032a:0007``. Its initialization log reports chip version ``0x3a22``,
 firmware protocol 9.1, build 1089 (2010-10-05), and patch 1727. A read-only
@@ -374,7 +377,7 @@ receive/transmit counters; the available tools do not establish association,
 packet contents or successful forwarding. The driver log also reports
 malformatted SNAP headers and discarded unknown frames. These observations
 confirm that the archived patch-1727 file is consistent with the live firmware
-identity, but do not prove which filename was requested or which bytes were
+identity, but do not prove which path was selected or which bytes were
 downloaded. These runtime observations do not add firmware, HIP or packet
 behavior to the model. The
 clock/calendar model supports BCD time and date registers. Both remain partial
