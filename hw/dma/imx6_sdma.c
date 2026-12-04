@@ -25,6 +25,7 @@
 #define IMX6_SDMA_H_INTRMSK       0x02c
 #define IMX6_SDMA_H_CONFIG        0x038
 #define IMX6_SDMA_CHN0ADDR        0x05c
+#define IMX6_SDMA_CHN0ADDR_SMSZ   (1u << 14)
 #define IMX6_SDMA_CHNPRI_0        0x100
 #define IMX6_SDMA_CHNPRI_COUNT    32
 #define IMX6_SDMA_CHNENBL0        0x200
@@ -43,6 +44,12 @@
 #define IMX6_SDMA_C0_GET_DM       0x02
 #define IMX6_SDMA_C0_SET_PM       0x04
 #define IMX6_SDMA_C0_GET_PM       0x06
+#define IMX6_SDMA_C0_GET_CTX      0x03
+#define IMX6_SDMA_C0_SET_CTX      0x07
+#define IMX6_SDMA_C0_CTX_CMD_MASK 0x07
+#define IMX6_SDMA_C0_CTX_CH_SHIFT 3
+#define IMX6_SDMA_CONTEXT_WORDS_24 24
+#define IMX6_SDMA_CONTEXT_WORDS_32 32
 #define IMX6_SDMA_BD_DONE         0x00010000
 #define IMX6_SDMA_BD_INTERRUPT    0x00080000
 
@@ -145,7 +152,22 @@ static void imx6_sdma_channel0_complete(IMX6SDMAState *s, uint32_t command,
                                         uint32_t count, uint32_t buffer_addr,
                                         uint32_t ext_addr, uint32_t result)
 {
-    if (command == IMX6_SDMA_C0_SET_DM ||
+    uint32_t context_channel;
+    uint32_t context_stride;
+
+    if ((command & IMX6_SDMA_C0_CTX_CMD_MASK) ==
+            IMX6_SDMA_C0_SET_CTX ||
+        (command & IMX6_SDMA_C0_CTX_CMD_MASK) ==
+            IMX6_SDMA_C0_GET_CTX) {
+        context_channel = command >> IMX6_SDMA_C0_CTX_CH_SHIFT;
+        context_stride = (s->regs[IMX6_SDMA_CHN0ADDR / 4] &
+                          IMX6_SDMA_CHN0ADDR_SMSZ) ?
+                         IMX6_SDMA_CONTEXT_WORDS_32 :
+                         IMX6_SDMA_CONTEXT_WORDS_24;
+        trace_imx6_sdma_context(command, context_channel, count, buffer_addr,
+                                IMX6_SDMA_DM_BASE +
+                                context_stride * context_channel, result);
+    } else if (command == IMX6_SDMA_C0_SET_DM ||
         command == IMX6_SDMA_C0_GET_DM) {
         trace_imx6_sdma_channel0_dm(command, count, buffer_addr, ext_addr,
                                     result);
@@ -207,8 +229,12 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
     uint32_t ext_addr = 0;
     uint32_t bytes;
     uint32_t memory_offset;
+    uint32_t context_channel;
+    uint32_t context_stride;
+    uint64_t context_word_addr;
     uint32_t bd_done;
     MemTxResult tx_result;
+    bool copy_from_guest;
 
     if (!ccb_addr || !(s->regs[IMX6_SDMA_CHNPRI_0 / 4] &
                        IMX6_SDMA_CHNPRI_MASK) ||
@@ -252,6 +278,7 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
 
     if (command == IMX6_SDMA_C0_SET_DM ||
         command == IMX6_SDMA_C0_GET_DM) {
+        copy_from_guest = command == IMX6_SDMA_C0_SET_DM;
         if (ext_addr < IMX6_SDMA_DM_BASE ||
             ext_addr >= IMX6_SDMA_DM_END ||
             count > IMX6_SDMA_DM_END - ext_addr) {
@@ -267,8 +294,36 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
         }
         bytes = count * 4;
         memory_offset = (ext_addr - IMX6_SDMA_DM_BASE) * 4;
+    } else if ((command & IMX6_SDMA_C0_CTX_CMD_MASK) ==
+                   IMX6_SDMA_C0_SET_CTX ||
+               (command & IMX6_SDMA_C0_CTX_CMD_MASK) ==
+                   IMX6_SDMA_C0_GET_CTX) {
+        copy_from_guest = (command & IMX6_SDMA_C0_CTX_CMD_MASK) ==
+                          IMX6_SDMA_C0_SET_CTX;
+        context_channel = command >> IMX6_SDMA_C0_CTX_CH_SHIFT;
+        context_stride = (s->regs[IMX6_SDMA_CHN0ADDR / 4] &
+                          IMX6_SDMA_CHN0ADDR_SMSZ) ?
+                         IMX6_SDMA_CONTEXT_WORDS_32 :
+                         IMX6_SDMA_CONTEXT_WORDS_24;
+        context_word_addr = IMX6_SDMA_DM_BASE +
+                            (uint64_t)context_stride * context_channel;
+        if (context_word_addr >= IMX6_SDMA_DM_END ||
+            count > context_stride ||
+            count > IMX6_SDMA_DM_END - context_word_addr) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "%s: context range channel %u + %u words "
+                          "exceeds %u-word context page\n", TYPE_IMX6_SDMA,
+                          context_channel, count, context_stride);
+            imx6_sdma_channel0_complete(s, command, count, buffer_addr,
+                                        ext_addr,
+                                        IMX6_SDMA_C0_BAD_DM_RANGE);
+            return IMX6_SDMA_C0_BAD_DM_RANGE;
+        }
+        bytes = count * 4;
+        memory_offset = (context_word_addr - IMX6_SDMA_DM_BASE) * 4;
     } else if (command == IMX6_SDMA_C0_SET_PM ||
                command == IMX6_SDMA_C0_GET_PM) {
+        copy_from_guest = command == IMX6_SDMA_C0_SET_PM;
         if (ext_addr < IMX6_SDMA_PM_BASE ||
             ext_addr >= IMX6_SDMA_PM_END ||
             count > IMX6_SDMA_PM_END - ext_addr) {
@@ -294,13 +349,11 @@ static uint32_t imx6_sdma_run_channel0(IMX6SDMAState *s)
     }
 
     if (!imx6_sdma_guest_range_is_ram(buffer_addr, bytes,
-                                      command == IMX6_SDMA_C0_GET_PM ||
-                                      command == IMX6_SDMA_C0_GET_DM)) {
+                                      !copy_from_guest)) {
         goto guest_memory_error;
     }
 
-    if (command == IMX6_SDMA_C0_SET_PM ||
-        command == IMX6_SDMA_C0_SET_DM) {
+    if (copy_from_guest) {
         tx_result = address_space_read(&address_space_memory, buffer_addr,
                                        MEMTXATTRS_UNSPECIFIED, copy, bytes);
         if (tx_result == MEMTX_OK) {

@@ -5725,7 +5725,8 @@ static void test_came_xts7_sdma(void)
                       "-trace enable=imx6_sdma_invalid_access "
                       "-trace enable=imx6_sdma_reset "
                       "-trace enable=imx6_sdma_channel0 "
-                      "-trace enable=imx6_sdma_channel0_dm -trace file=%s",
+                      "-trace enable=imx6_sdma_channel0_dm "
+                      "-trace enable=imx6_sdma_context -trace file=%s",
                       trace_path);
     qtest_irq_intercept_out_named(qts, "/machine/soc/sdma", "sysbus-irq");
 
@@ -6033,6 +6034,95 @@ static void test_came_xts7_sdma(void)
             g_assert_false(qtest_get_irq(qts, 0));
         }
 
+        /* Context commands select a channel page from command/count. */
+        {
+            const uint8_t context_source[] = {
+                0xde, 0xad, 0xbe, 0xef, 0x12, 0x34, 0x56, 0x78,
+            };
+            const uint8_t boundary_sentinel[] = { 0x5a, 0xa5, 0xc3, 0x3c };
+            uint8_t context_destination[sizeof(context_source)] = { 0 };
+            uint8_t boundary_readback[sizeof(boundary_sentinel)] = { 0 };
+
+            qtest_memwrite(qts, SDMA_TEST_SOURCE, context_source,
+                           sizeof(context_source));
+            /* SMSZ=0 reserves 24 words per channel context page. */
+            came_xts7_sdma_channel0_prepare(qts, 0x0f, done_we, 2,
+                                             SDMA_TEST_SOURCE, 0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            came_xts7_sdma_channel0_prepare(qts, 0x0b, done_we, 2,
+                                             SDMA_TEST_DEST, 0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            qtest_memread(qts, SDMA_TEST_DEST, context_destination,
+                          sizeof(context_destination));
+            g_assert_cmpmem(context_destination, sizeof(context_destination),
+                            context_source, sizeof(context_source));
+
+            /* Captured CHN0ADDR=0x4050 sets SMSZ, reserving 32 words. */
+            qtest_writel(qts, SDMA_BASE + SDMA_CHN0ADDR, 0x4050);
+            /* C0_SETCTX channel 1 is (1 << 3) | 7; ext_addr is unused. */
+            came_xts7_sdma_channel0_prepare(qts, 0x0f, done_iwe, 2,
+                                             SDMA_TEST_SOURCE, 0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                            0x0f8a0002);
+            g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 1);
+            g_assert_true(qtest_get_irq(qts, 0));
+            qtest_writel(qts, SDMA_BASE + SDMA_H_INTR, 1);
+            g_assert_false(qtest_get_irq(qts, 0));
+
+            /* GETCTX channel 1 reads the same two-word context. */
+            came_xts7_sdma_channel0_prepare(qts, 0x0b, done_we, 2,
+                                             SDMA_TEST_DEST, 0xffffffff);
+            qtest_memwrite(qts, SDMA_TEST_DEST, context_destination,
+                           sizeof(context_destination));
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            qtest_memread(qts, SDMA_TEST_DEST, context_destination,
+                          sizeof(context_destination));
+            g_assert_cmpmem(context_destination, sizeof(context_destination),
+                            context_source, sizeof(context_source));
+            g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                            0x0b820002);
+            g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+            g_assert_false(qtest_get_irq(qts, 0));
+
+            /* Channel 31's 32-word context page starts at DM 0x0be0. */
+            came_xts7_sdma_channel0_prepare(qts, 0xff, done_we, 2,
+                                             SDMA_TEST_SOURCE, 0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                            0xff820002);
+            came_xts7_sdma_channel0_prepare(qts, 0xfb, done_we, 2,
+                                             SDMA_TEST_DEST, 0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            qtest_memread(qts, SDMA_TEST_DEST, context_destination,
+                          sizeof(context_destination));
+            g_assert_cmpmem(context_destination, sizeof(context_destination),
+                            context_source, sizeof(context_source));
+
+            /* More than 32 words crosses the selected context page. */
+            qtest_memwrite(qts, SDMA_TEST_SOURCE, boundary_sentinel,
+                           sizeof(boundary_sentinel));
+            came_xts7_sdma_channel0_prepare(qts, 0x01, done_we, 1,
+                                             SDMA_TEST_SOURCE, 0x0be0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            came_xts7_sdma_channel0_prepare(qts, 0xff, done_iwe, 33,
+                                             SDMA_TEST_SOURCE, 0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            g_assert_cmphex(qtest_readl(qts, SDMA_TEST_BD), ==,
+                            0xff8b0021);
+            g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+            g_assert_false(qtest_get_irq(qts, 0));
+
+            /* The valid prefix remains unchanged after the rejected copy. */
+            came_xts7_sdma_channel0_prepare(qts, 0x02, done_we, 1,
+                                             SDMA_TEST_DEST, 0x0be0);
+            qtest_writel(qts, SDMA_BASE + SDMA_H_START, 1);
+            qtest_memread(qts, SDMA_TEST_DEST, boundary_readback,
+                          sizeof(boundary_readback));
+            g_assert_cmpmem(boundary_readback, sizeof(boundary_readback),
+                            boundary_sentinel, sizeof(boundary_sentinel));
+        }
+
         /* Reset clears loaded DM words under the explicit QEMU zero policy. */
         memset(destination, 0xa5, sizeof(destination));
         qtest_memwrite(qts, SDMA_TEST_DEST, destination, sizeof(destination));
@@ -6171,7 +6261,8 @@ static void test_came_xts7_sdma(void)
     g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_reset"), >=, 2);
     g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_channel0"), >=, 17);
     g_assert_cmpuint(count_trace_events(trace,
-                                        "imx6_sdma_channel0_dm"), ==, 12);
+                                        "imx6_sdma_channel0_dm"), ==, 14);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_sdma_context"), ==, 7);
     g_assert_nonnull(strstr(trace, "offset 0x00000000 value 0x22000000"));
     g_assert_nonnull(strstr(trace, "offset 0x00000010 value 0x00000001"));
     g_assert_nonnull(strstr(trace, "offset 0x0000005c value 0x00004050"));
@@ -6209,6 +6300,18 @@ static void test_came_xts7_sdma(void)
     g_assert_nonnull(strstr(trace,
                             "command 0x02 count 1 buffer 0x10001300 "
                             "dm 0x1000 result 6"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x0f channel 1 count 2 "
+                            "buffer 0x10001200 dm 0x0818 result 0"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x0f channel 1 count 2 "
+                            "buffer 0x10001200 dm 0x0820 result 0"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0x0b channel 1 count 2 "
+                            "buffer 0x10001300 dm 0x0820 result 0"));
+    g_assert_nonnull(strstr(trace,
+                            "command 0xff channel 31 count 33 "
+                            "buffer 0x10001200 dm 0x0be0 result 6"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
