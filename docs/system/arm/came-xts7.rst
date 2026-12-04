@@ -264,8 +264,12 @@ path calls the sync-panel setup, which writes this value from its configured
 mode. This register storage does not generate synchronization signals or
 display timing. ``DI0_DW_GEN_0`` at ``0x02640058`` stores the documented
 access/component sizes and waveform selectors with reset zero; the target
-reads ``0x00000300``. Stored selectors do not execute waveforms or configure
-physical pins, and ``DI0_DW_GEN_1`` remains an unimplemented placeholder.
+reads ``0x00000300``. ``DI0_SW_GEN0_1`` and ``DI0_SW_GEN1_1`` at
+``0x0264000c`` and ``0x02640030`` store the documented first sync-wave
+generator fields with reserved bits masked; the target reads
+``0x2bb90000`` and ``0x10000000``. Stored selectors and counters do not
+execute waveforms or configure physical pins. ``DI0_SW_GEN0_2``,
+``DI0_SW_GEN1_2`` and ``DI0_DW_GEN_1`` remain unimplemented placeholders.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
