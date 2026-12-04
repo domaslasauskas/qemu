@@ -277,7 +277,12 @@ driver reads and updates the selected half while configuring sync generators.
 target reads ``0x02580000`` and ``0x00000400``, matching the captured
 progressive 1024x600 mode's 600-line and 1024-pixel repeat counts. Stored
 repeat values do not advance counters or produce timing. ``DI0_STP_REP_4``
-and other step-repeat registers remain unimplemented.
+at ``0x02640154`` stores the two documented 12-bit repeat fields for counters
+7 and 8; ``DI0_STP_REP_9`` at ``0x02640158`` stores counter 9's 12-bit
+repeat field. The captured Linux driver clears these words during display
+cleanup. Their reset is zero and reserved bits read zero. They remain storage
+only and do not advance counters or produce timing. Other step-repeat
+registers remain unimplemented.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -473,10 +478,10 @@ Known limitations
   does not generate a sync signal or establish panel timing. ``DI0_DW_GEN_0``
   stores its documented data-wave control word, but selectors do not execute
   or drive a pin. ``DI0_SW_GEN0_1``/``DI0_SW_GEN1_1`` and
-  ``DI0_STP_REP_1``/``DI0_STP_REP_2``/``DI0_STP_REP_3`` store
+  ``DI0_STP_REP_1`` through ``DI0_STP_REP_4`` and ``DI0_STP_REP_9`` store
   manual-defined sync-generator configuration and repeat fields only; counters
-  do not advance and no waveform is produced. ``DI0_STP_REP_4`` and the other
-  step-repeat words remain unimplemented.
+  do not advance and no waveform is produced. Other step-repeat words remain
+  unimplemented.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
