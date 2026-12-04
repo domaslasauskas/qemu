@@ -46,6 +46,8 @@
 #define IPU_DI0_SW_GEN0_1_RW_MASK 0x7fff7fff
 #define IPU_DI0_SW_GEN1_1       (IPU_CM_BASE + 0x00040030)
 #define IPU_DI0_SW_GEN1_1_RW_MASK 0x7fff7fff
+#define IPU_DI0_STP_REP1        (IPU_CM_BASE + 0x00040148)
+#define IPU_DI0_STP_REP1_RW_MASK 0x0fff0fff
 #define IPU_UNIMP_WORDS         (FSL_IMX6_IPU_1_SIZE / 4 / 64)
 
 struct IMX6IPUState {
@@ -83,6 +85,8 @@ struct IMX6IPUState {
     uint32_t di0_sw_gen0_1;
     RegisterInfo di0_sw_gen1_1_reg_info;
     uint32_t di0_sw_gen1_1;
+    RegisterInfo di0_stp_rep1_reg_info;
+    uint32_t di0_stp_rep1;
     uint64_t *unimp_reads;
     uint64_t *unimp_writes;
     qemu_irq sync_irq;
@@ -139,6 +143,8 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
         offset = IPU_DI0_SW_GEN0_1;
     } else if (data == &s->di0_sw_gen1_1) {
         offset = IPU_DI0_SW_GEN1_1;
+    } else if (data == &s->di0_stp_rep1) {
+        offset = IPU_DI0_STP_REP1;
     } else if (data_addr >= ptr_start &&
                data_addr < ptr_start + sizeof(s->dc_map_ptr)) {
         offset = IPU_DC_MAP_PTR + (data_addr - ptr_start);
@@ -340,6 +346,16 @@ static const RegisterAccessInfo imx6_ipu_di0_sw_gen1_1_access[] = {
     },
 };
 
+static const RegisterAccessInfo imx6_ipu_di0_stp_rep1_access[] = {
+    {
+        .name = "IPU_DI0_STP_REP_1",
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_DI0_STP_REP1_RW_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
 static bool imx6_ipu_first_unimplemented(IMX6IPUState *s, hwaddr offset,
                                          bool is_write)
 {
@@ -421,6 +437,7 @@ static void imx6_ipu_reset(DeviceState *dev)
     register_reset(&s->di0_dw_gen0_reg_info);
     register_reset(&s->di0_sw_gen0_1_reg_info);
     register_reset(&s->di0_sw_gen1_1_reg_info);
+    register_reset(&s->di0_stp_rep1_reg_info);
     memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     trace_imx6_ipu_reset();
@@ -473,6 +490,10 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
         /* Older streams treated these sync-wave registers as unimplemented. */
         s->di0_sw_gen0_1 = 0;
         s->di0_sw_gen1_1 = 0;
+    }
+    if (version_id < 13) {
+        /* Older streams treated this step-repeat word as unimplemented. */
+        s->di0_stp_rep1 = 0;
     }
     return 0;
 }
@@ -623,6 +644,16 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(uint32_t));
     memory_region_add_subregion_overlap(&s->container, IPU_DI0_SW_GEN1_1,
                                         &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_di0_stp_rep1_access,
+                                      ARRAY_SIZE(
+                                          imx6_ipu_di0_stp_rep1_access),
+                                      &s->di0_stp_rep1_reg_info,
+                                      &s->di0_stp_rep1,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container, IPU_DI0_STP_REP1,
+                                        &reg_array->mem, 1);
     sysbus_init_mmio(sbd, &s->container);
     sysbus_init_irq(sbd, &s->sync_irq);
     sysbus_init_irq(sbd, &s->error_irq);
@@ -638,7 +669,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 12,
+    .version_id = 13,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -660,6 +691,7 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_V(di0_dw_gen0, IMX6IPUState, 11),
         VMSTATE_UINT32_V(di0_sw_gen0_1, IMX6IPUState, 12),
         VMSTATE_UINT32_V(di0_sw_gen1_1, IMX6IPUState, 12),
+        VMSTATE_UINT32_V(di0_stp_rep1, IMX6IPUState, 13),
         VMSTATE_END_OF_LIST()
     },
 };

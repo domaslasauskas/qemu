@@ -250,8 +250,7 @@ clock output or generate a display waveform from these values.
 ``DI0_GENERAL`` at ``0x02640000`` stores its documented control fields, resets
 to ``0x00200000`` and reads the reserved bit 16 as zero. A captured target
 sample reads ``0x00300000``. These settings are not connected to clock muxes,
-sync signals, pins or display timing. The following ``DI0_SW_GEN0_1`` word
-remains an unimplemented placeholder.
+sync signals, pins or display timing.
 ``DI0_POL`` at ``0x02640164`` stores its documented polarity-control fields,
 resets to zero and reads bits 31:27 as zero. A prior read-only target sample
 reads ``0x10``; the captured Linux driver updates this register using
@@ -270,6 +269,11 @@ generator fields with reserved bits masked; the target reads
 ``0x2bb90000`` and ``0x10000000``. Stored selectors and counters do not
 execute waveforms or configure physical pins. ``DI0_SW_GEN0_2``,
 ``DI0_SW_GEN1_2`` and ``DI0_DW_GEN_1`` remain unimplemented placeholders.
+``DI0_STP_REP_1`` at ``0x02640148`` stores both documented 12-bit repeat
+fields, with reserved bits masked; the target sample reads zero. The captured
+driver reads and updates the selected half while configuring sync generators.
+Stored repeat values do not advance counters or produce timing. The adjacent
+``DI0_STP_REP_2`` word and other step-repeat registers remain unimplemented.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -464,7 +468,10 @@ Known limitations
   ``DI0_SYNC_AS_GEN`` stores the driver-used sync-assistance controls, but
   does not generate a sync signal or establish panel timing. ``DI0_DW_GEN_0``
   stores its documented data-wave control word, but selectors do not execute
-  or drive a pin.
+  or drive a pin. ``DI0_SW_GEN0_1``/``DI0_SW_GEN1_1`` and
+  ``DI0_STP_REP_1`` store manual-defined sync-generator configuration and
+  repeat fields only; counters do not advance and no waveform is produced.
+  ``DI0_STP_REP_2`` and the other step-repeat words remain unimplemented.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
