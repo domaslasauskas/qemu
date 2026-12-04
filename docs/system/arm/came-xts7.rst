@@ -153,8 +153,13 @@ requires SSIEN, RE and two-channel mode. FIFO1 models SRX1, RFCNT1, RDR1/RFF1/RO
 its single-word or 15-word capacity, W1C overrun, receive IRQ selection and its
 contribution to the aggregate ``rx0-dma-req`` output. Both receive queues use
 already-decoded host words; serial clocks, frame decoding, TX shifting/draining
-and codec audio remain unmodeled. Actual target snapshots show FIFO1 RX count
-zero, so this is manual-backed behavior rather than observed target traffic.
+and codec audio remain unmodeled. The target's captured ``SCR=0x105f`` selects
+synchronous I2S slave mode and leaves ``TCH_EN`` clear; ``STCR/SRCR=0x28d``
+select external bit clock and frame sync. ``SYNC_TX_FS`` is set, so TE is
+latched on an external frame-sync edge. The measured CCM SSI1 root rate does
+not establish incoming pin-edge timing, so the model does not generate
+periodic frame or last-slot events. FIFO1 paths are conditional, manual-backed
+shared SSI behavior; target snapshots show no FIFO1 activity.
 Neither DMA-request output is connected to SDMA event dispatch or transfers.
 The live target reports playback and capture PCM as RUNNING at 8 kHz stereo;
 over timed read-only samples, ALSA hardware pointers advanced and SSI1 FIFO0
