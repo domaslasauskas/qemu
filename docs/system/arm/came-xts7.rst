@@ -227,8 +227,16 @@ processor pipe. Other IPU offsets are logged as unimplemented. ``IPU_MEM_RST``
 at ``0x026000dc`` retains the 23 memory-enable bits and completes the
 documented START command synchronously. None of the IPU memories
 are modeled or cleared by that command. A read-only target probe after Linux
-initialization returned ``0x007fffff``. The shared CCM derives the target-used
-LDB DI0 serializer-root clock separately from the divided IPU1 DI0
+initialization returned ``0x007fffff``. The shared IPU child stores the
+documented DC map configuration words
+``IPU_DC_MAP_CONF_0..26`` at IPU-relative offsets ``0x258108..0x258170``.
+Pointer words filter reserved bits 31 and 15; mapping-data words filter
+reserved bits 31:29 and 15:13. The captured Linux read-modify-write setup and
+read-only target samples are covered by qtests. The model does not execute the
+mapping tables or produce display data. Words outside this register subset,
+including DC event words, remain unimplemented and trace-visible.
+The shared CCM derives the target-used LDB DI0 serializer-root clock
+separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
 352 MHz at the serializer root and 50,285,714 Hz at IPU1 DI0. These clock
 outputs do not configure or execute a display pipeline. IPU DMA, IDMAC, DMFC,
@@ -413,10 +421,12 @@ Known limitations
 -----------------
 
 * IPUv3H has stored ``IPU_CONF``, ``IPU_DISP_GEN`` and ``IPU_MEM_RST`` register
-  subsets and accepts a modeled IPU1 DI0 input clock. IPU registers beyond
-  those subsets, DMA, IDMAC, DMFC, DC/DI, interrupt causes and display output
-  are not modeled. ``IPU_MEM_RST`` does not clear modeled memory because no
-  internal IPU memories exist in this model.
+  subsets plus the DC map configuration register words ``0..26``, and accepts
+  a modeled IPU1 DI0 input clock. IPU registers beyond these subsets, DMA,
+  IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
+  modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
+  IPU memories exist in this model. DC map words store configuration fields
+  only and do not perform pixel mapping.
 * IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
   plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
   the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
@@ -570,8 +580,9 @@ References
 * Shared SoC: ``hw/arm/fsl-imx6.c`` and ``include/hw/arm/fsl-imx6.h``.
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
-  §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN) and 38.5.44 (IPU_MEM_RST);
-  Linux IPUv3 Common Module driver.
+  §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
+  38.5.334–360 (DC map configuration); Linux IPUv3 Common Module and display
+  drivers.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.
