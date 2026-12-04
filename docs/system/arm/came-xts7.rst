@@ -223,7 +223,8 @@ reference-manual-defined writable fields and reads reserved bits as zero;
 ``IPU_DISP_GEN`` at ``0x026000c4`` stores the documented control bits with
 reset value ``0x00400000``, reserved bits read as zero, and the ``DP_PIPE_CLR``
 write bit self-clearing. Its register state does not clear or model a display
-processor pipe. Other IPU offsets are logged as unimplemented. ``IPU_MEM_RST``
+processor pipe. Offsets outside the documented subsets below are logged as
+unimplemented. ``IPU_MEM_RST``
 at ``0x026000dc`` retains the 23 memory-enable bits and completes the
 documented START command synchronously. None of the IPU memories
 are modeled or cleared by that command. A read-only target probe after Linux
@@ -246,6 +247,11 @@ store their documented clock-offset/period and falling/rising-edge fields;
 reserved bits read as zero. The target reads ``0x10`` and ``0x10000`` from
 these words. This is register storage only: the model does not derive a pixel
 clock output or generate a display waveform from these values.
+``DI0_GENERAL`` at ``0x02640000`` stores its documented control fields, resets
+to ``0x00200000`` and reads the reserved bit 16 as zero. A captured target
+sample reads ``0x00300000``. These settings are not connected to clock muxes,
+sync signals, pins or display timing. The following ``DI0_SW_GEN0_1`` word
+remains an unimplemented placeholder.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -434,8 +440,9 @@ Known limitations
 * IPUv3H has stored ``IPU_CONF``, ``IPU_DISP_GEN`` and ``IPU_MEM_RST`` register
   subsets plus DC map configuration words ``0..26`` and register-0 words for
   UGDE events 0 and 1, and accepts
-  a modeled IPU1 DI0 input clock. DI0 base clock-generator words 0 and 1 also
-  store their documented fields; they do not emit a modeled pixel clock.
+  a modeled IPU1 DI0 input clock. DI0 base clock-generator words 0 and 1 and
+  ``DI0_GENERAL`` also store their documented fields without controlling a
+  modeled pixel clock, synchronization signal or pin.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
