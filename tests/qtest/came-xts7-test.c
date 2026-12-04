@@ -164,7 +164,10 @@
 #define SDMA_H_EVTOVR 0x010
 #define SDMA_H_DSPOVR 0x014
 #define SDMA_H_HOSTOVR 0x018
+#define SDMA_H_EVTPEND 0x01c
 #define SDMA_H_CONFIG 0x038
+#define SDMA_H_EVT_MIRROR 0x060
+#define SDMA_H_EVT_MIRROR2 0x064
 #define SDMA_CHN0ADDR 0x05c
 #define SDMA_CHNPRI_0 0x100
 #define SDMA_CHNENBL0 0x200
@@ -4807,18 +4810,37 @@ static void test_came_xts7_ssi1_sdma_event_wiring(void)
     close(trace_fd);
     unlink(trace_path);
     qts = qtest_initf("-machine came-xts7 "
-                      "-trace enable=imx6_sdma_event -trace file=%s",
+                      "-trace enable=imx6_sdma_event "
+                      "-trace enable=imx6_sdma_event_pending -trace file=%s",
                       trace_path);
+
+    /* SSI1 TX0/RX0 events 38/37 select the captured channels 1/2. */
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNENBL0 + 37 * 4, 1U << 2);
+    qtest_writel(qts, SDMA_BASE + SDMA_CHNENBL0 + 38 * 4, 1U << 1);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTPEND), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==, 0);
 
     qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
     qtest_writel(qts, SSI1_BASE + SSI_SCR, SSI_SCR_SSIEN | SSI_SCR_TE);
     qtest_writel(qts, SSI1_BASE + SSI_STX0, 0x12345678);
     qtest_writel(qts, SSI1_BASE + SSI_SIER, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTPEND), ==,
+                    1U << 1);
 
     qtest_writel(qts, SSI1_BASE + SSI_SIER, SSI_SIER_RDMAE);
     qtest_writel(qts, SSI1_BASE + SSI_SCR, SSI_SCR_SSIEN | SSI_SCR_RE);
     qtest_qom_set_uint32(qts, "/machine/soc/ssi1", "rx0-input-word",
                          0x89abcdef);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTPEND), ==,
+                    (1U << 1) | (1U << 2));
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==,
+                    (1U << (37 - 32)) | (1U << (38 - 32)));
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==, 0);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_EVTPEND, 1U << 1);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTPEND), ==,
+                    1U << 2);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_EVTPEND, 1U << 2);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTPEND), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SSI1_BASE + SSI_SRX0), ==,
                     0x89abcdef);
 
@@ -4828,6 +4850,12 @@ static void test_came_xts7_ssi1_sdma_event_wiring(void)
     g_assert_nonnull(strstr(trace, "imx6_sdma_event event 38 level 0"));
     g_assert_nonnull(strstr(trace, "imx6_sdma_event event 37 level 1"));
     g_assert_nonnull(strstr(trace, "imx6_sdma_event event 37 level 0"));
+    g_assert_nonnull(strstr(trace,
+                            "imx6_sdma_event_pending event 38 "
+                            "channels 0x00000002 pending 0x00000002"));
+    g_assert_nonnull(strstr(trace,
+                            "imx6_sdma_event_pending event 37 "
+                            "channels 0x00000004 pending 0x00000006"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -4849,18 +4877,23 @@ static void test_came_xts7_ssi1_dma_req_migration(void)
     uri = g_strdup_printf("file:%s", path);
     src = qtest_init("-machine came-xts7 -m 16M");
     dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
-    qtest_irq_intercept_out_named(src, "/machine/soc/ssi1", "tx0-dma-req");
-    qtest_irq_intercept_out_named(dst, "/machine/soc/ssi1", "tx0-dma-req");
 
+    qtest_writel(src, SDMA_BASE + SDMA_CHNENBL0 + 38 * 4, 1U << 1);
     qtest_writel(src, SSI1_BASE + SSI_SIER, SSI_SIER_TDMAE);
-    g_assert_true(qtest_get_irq(src, 0));
+    g_assert_cmphex(qtest_readl(src, SDMA_BASE + SDMA_H_EVTPEND), ==,
+                    1U << 1);
     pcf8563_migrate(src, dst, uri);
     g_assert_cmphex(qtest_readl(dst, SSI1_BASE + SSI_SIER), ==,
                     SSI_SIER_TDMAE);
-    g_assert_true(qtest_get_irq(dst, 0));
+    g_assert_cmphex(qtest_readl(dst, SDMA_BASE + SDMA_H_EVTPEND), ==,
+                    1U << 1);
+    g_assert_cmphex(qtest_readl(dst, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==,
+                    1U << (38 - 32));
+    g_assert_cmphex(qtest_readl(dst, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==, 0);
+    qtest_writel(dst, SDMA_BASE + SDMA_H_EVTPEND, 1U << 1);
+    g_assert_cmphex(qtest_readl(dst, SDMA_BASE + SDMA_H_EVTPEND), ==, 0);
     qtest_writel(dst, SSI1_BASE + SSI_SCR, 1);
     qtest_writel(dst, SSI1_BASE + SSI_STX0, 0xabcdef01);
-    g_assert_false(qtest_get_irq(dst, 0));
 
     qtest_quit(dst);
     qtest_quit(src);
@@ -5734,6 +5767,9 @@ static void test_came_xts7_sdma(void)
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_C0PTR), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_STATSTOP), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVTPEND), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_CONFIG), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNPRI_0), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_CHNENBL0), ==, 0);
@@ -5775,6 +5811,10 @@ static void test_came_xts7_sdma(void)
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_STATSTOP), ==, 0);
     qtest_writel(qts, SDMA_BASE + SDMA_H_INTR, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_INTR), ==, 0);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_EVT_MIRROR2, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR2), ==, 0);
+    qtest_writel(qts, SDMA_BASE + SDMA_H_EVT_MIRROR, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SDMA_BASE + SDMA_H_EVT_MIRROR), ==, 0);
 
     /* SDMA_INVALID: reject byte, halfword and unaligned accesses. */
     qtest_writeb(qts, SDMA_BASE + SDMA_H_C0PTR, 0x5a);

@@ -22,8 +22,11 @@
 #define IMX6_SDMA_H_EVTOVR        0x010
 #define IMX6_SDMA_H_DSPOVR        0x014
 #define IMX6_SDMA_H_HOSTOVR       0x018
+#define IMX6_SDMA_H_EVTPEND       0x01c
 #define IMX6_SDMA_H_INTRMSK       0x02c
 #define IMX6_SDMA_H_CONFIG        0x038
+#define IMX6_SDMA_H_EVT_MIRROR    0x060
+#define IMX6_SDMA_H_EVT_MIRROR2   0x064
 #define IMX6_SDMA_CHN0ADDR        0x05c
 #define IMX6_SDMA_CHN0ADDR_SMSZ   (1u << 14)
 #define IMX6_SDMA_CHNPRI_0        0x100
@@ -73,6 +76,7 @@ struct IMX6SDMAState {
     uint32_t regs[IMX6_SDMA_REG_COUNT];
     uint64_t unimp_reads[IMX6_SDMA_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_SDMA_UNIMP_WORDS];
+    uint32_t event_mirror[2];
     uint32_t channel_running;
     /* Same internal RAM is visible through the instruction and data maps. */
     uint8_t program_memory[IMX6_SDMA_PM_SIZE];
@@ -81,12 +85,23 @@ struct IMX6SDMAState {
 
 static void imx6_sdma_event(void *opaque, int event, int level)
 {
-    (void)opaque;
+    IMX6SDMAState *s = IMX6_SDMA(opaque);
+    uint32_t channel_mask;
+
     if (event < 0 || event >= IMX6_SDMA_EVENT_COUNT) {
         return;
     }
 
     trace_imx6_sdma_event(event, !!level);
+    if (!level) {
+        return;
+    }
+
+    s->event_mirror[event / 32] |= 1U << (event % 32);
+    channel_mask = s->regs[(IMX6_SDMA_CHNENBL0 + event * 4) / 4];
+    s->regs[IMX6_SDMA_H_EVTPEND / 4] |= channel_mask;
+    trace_imx6_sdma_event_pending(event, channel_mask,
+                                  s->regs[IMX6_SDMA_H_EVTPEND / 4]);
 }
 
 static bool imx6_sdma_is_known(hwaddr offset)
@@ -108,9 +123,12 @@ static bool imx6_sdma_is_known(hwaddr offset)
     case IMX6_SDMA_H_EVTOVR:
     case IMX6_SDMA_H_DSPOVR:
     case IMX6_SDMA_H_HOSTOVR:
+    case IMX6_SDMA_H_EVTPEND:
     case IMX6_SDMA_H_INTRMSK:
     case IMX6_SDMA_H_CONFIG:
     case IMX6_SDMA_CHN0ADDR:
+    case IMX6_SDMA_H_EVT_MIRROR:
+    case IMX6_SDMA_H_EVT_MIRROR2:
         return true;
     default:
         return false;
@@ -424,6 +442,17 @@ static uint64_t imx6_sdma_status_read_post(RegisterInfo *reg,
     return imx6_sdma_register_read_post(reg, value);
 }
 
+static uint64_t imx6_sdma_event_mirror_read_post(RegisterInfo *reg,
+                                                 uint64_t value)
+{
+    IMX6SDMAState *s = IMX6_SDMA(reg->opaque);
+    unsigned int bank = reg->access->addr == IMX6_SDMA_H_EVT_MIRROR ? 0 : 1;
+
+    value = s->event_mirror[bank];
+    s->event_mirror[bank] = 0;
+    return imx6_sdma_register_read_post(reg, value);
+}
+
 static void imx6_sdma_statusstop_write_post(RegisterInfo *reg,
                                              uint64_t value)
 {
@@ -519,6 +548,19 @@ static const RegisterAccessInfo imx6_sdma_h_intr = {
     .post_write = imx6_sdma_h_intr_write_post,
 };
 
+static const RegisterAccessInfo imx6_sdma_h_evtpend = {
+    .name = "H_EVTPEND",
+    .w1c = UINT32_MAX,
+    .post_read = imx6_sdma_register_read_post,
+    .post_write = imx6_sdma_register_write_post,
+};
+
+static const RegisterAccessInfo imx6_sdma_h_evt_mirror = {
+    .name = "H_EVT_MIRROR",
+    .ro = UINT32_MAX,
+    .post_read = imx6_sdma_event_mirror_read_post,
+};
+
 static const RegisterAccessInfo imx6_sdma_command = {
     .name = "SDMA_COMMAND",
     .post_read = imx6_sdma_status_read_post,
@@ -544,6 +586,7 @@ static void imx6_sdma_reset(DeviceState *dev)
     memset(s->regs, 0, sizeof(s->regs));
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
+    memset(s->event_mirror, 0, sizeof(s->event_mirror));
     memset(s->program_memory, 0, sizeof(s->program_memory));
     s->channel_running = 0;
     qemu_set_irq(s->irq, 0);
@@ -580,10 +623,16 @@ static void imx6_sdma_init(Object *obj)
     imx6_sdma_set_access(s, IMX6_SDMA_H_EVTOVR, &imx6_sdma_rw);
     imx6_sdma_set_access(s, IMX6_SDMA_H_DSPOVR, &imx6_sdma_rw);
     imx6_sdma_set_access(s, IMX6_SDMA_H_HOSTOVR, &imx6_sdma_rw);
+    imx6_sdma_set_access(s, IMX6_SDMA_H_EVTPEND, &imx6_sdma_h_evtpend);
     imx6_sdma_set_access(s, IMX6_SDMA_H_INTRMSK, &imx6_sdma_rw);
     imx6_sdma_set_access(s, IMX6_SDMA_H_CONFIG, &imx6_sdma_rw);
     s->regs_access[IMX6_SDMA_H_CONFIG / 4].rsvd = ~((uint64_t)IMX6_SDMA_H_CONFIG_MASK);
     imx6_sdma_set_access(s, IMX6_SDMA_CHN0ADDR, &imx6_sdma_rw);
+    imx6_sdma_set_access(s, IMX6_SDMA_H_EVT_MIRROR,
+                         &imx6_sdma_h_evt_mirror);
+    imx6_sdma_set_access(s, IMX6_SDMA_H_EVT_MIRROR2,
+                         &imx6_sdma_h_evt_mirror);
+    s->regs_access[IMX6_SDMA_H_EVT_MIRROR2 / 4].rsvd = 0xffff0000;
 
     for (i = 0; i < IMX6_SDMA_CHNPRI_COUNT; i++) {
         hwaddr offset = IMX6_SDMA_CHNPRI_0 + i * 4;
@@ -622,12 +671,13 @@ static void imx6_sdma_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_sdma = {
     .name = TYPE_IMX6_SDMA,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .post_load = imx6_sdma_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IMX6SDMAState, IMX6_SDMA_REG_COUNT),
         VMSTATE_UINT32(channel_running, IMX6SDMAState),
+        VMSTATE_UINT32_ARRAY_V(event_mirror, IMX6SDMAState, 2, 3),
         VMSTATE_UINT8_ARRAY_V(program_memory, IMX6SDMAState,
                               IMX6_SDMA_PM_SIZE, 2),
         VMSTATE_END_OF_LIST()

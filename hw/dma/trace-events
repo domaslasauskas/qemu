@@ -64,3 +64,4 @@ imx6_sdma_channel0(uint32_t command, uint32_t count, uint32_t buffer_addr, uint3
 imx6_sdma_channel0_dm(uint32_t command, uint32_t count, uint32_t buffer_addr, uint32_t dm_addr, uint32_t result) "command 0x%02x count %u buffer 0x%08x dm 0x%04x result %u"
 imx6_sdma_context(uint32_t command, uint32_t channel, uint32_t count, uint32_t buffer_addr, uint32_t dm_addr, uint32_t result) "command 0x%02x channel %u count %u buffer 0x%08x dm 0x%04x result %u"
 imx6_sdma_event(unsigned int event, bool level) "event %u level %d"
+imx6_sdma_event_pending(unsigned int event, uint32_t channels, uint32_t pending) "event %u channels 0x%08x pending 0x%08x"

@@ -146,8 +146,10 @@ from either active transmitter FIFO onto SSI1's legacy-named ``tx0-dma-req``
 output. The captured
 ``dmas`` entries identify RX0 as SDMA event 37 and TX0 as event 38; the
 ``fsl,ssi-dma-events`` tuple is ordered TX0,RX0. The request outputs connect
-to the board SDMA event inputs, whose callbacks record level transitions only.
-Event-to-channel scheduling and transfers are not implemented. RX0 and RX1
+to the board SDMA event inputs. For asserted events, SDMA reads the matching
+CHNENBL word, latches enabled channels in the host-visible W1C EVTPEND register,
+and records the request in the read-clear event mirror. This models pending
+state only; scheduling and transfers are not implemented. RX0 and RX1
 accept decoded words through the host-side QOM properties ``rx0-input-word`` and
 ``rx1-input-word``; neither is a connection to the board codec. FIFO1 input
 requires SSIEN, RE and two-channel mode. FIFO1 models SRX1, RFCNT1, RDR1/RFF1/ROE1,
@@ -161,9 +163,10 @@ latched on an external frame-sync edge. The measured CCM SSI1 root rate does
 not establish incoming pin-edge timing, so the model does not generate
 periodic frame or last-slot events. FIFO1 paths are conditional, manual-backed
 shared SSI behavior; target snapshots show no FIFO1 activity.
-The SSI request outputs reach SDMA event inputs 38 (TX0) and 37 (RX0), where
-the current model records level transitions. The callback does not update
-guest-visible SDMA pending state or schedule a channel.
+The SSI request outputs reach SDMA event inputs 38 (TX0) and 37 (RX0). The
+captured CHNENBL words select channels 1 and 2 respectively. The SDMA model
+latches those enabled channels in EVTPEND and exposes the request through
+EVT_MIRROR2. It does not schedule a channel.
 The live target reports playback and capture PCM as RUNNING at 8 kHz stereo;
 over timed read-only samples, ALSA hardware pointers advanced and SSI1 FIFO0
 TX/RX counts varied while both FIFO1 counts stayed zero. The SSI IRQ counter
@@ -261,8 +264,9 @@ snapshots show its count at zero. The
 captured ``dmas`` list maps RX0 to SDMA event 37 and TX0 to event 38; the
 separate ``fsl,ssi-dma-events`` tuple lists TX0 then RX0. Neither request output
 is consumed by SDMA scheduling: the board connects each output to the matching
-event input, whose callback records transitions only. The model does not update
-the SDMA's internal pending-channel state, dispatch a channel, or move a payload.
+event input. The captured CHNENBL mapping sets the selected channel bits in
+guest-visible EVTPEND, and EVT_MIRROR2 reports events 37/38 until read. The
+model does not schedule a channel or move a payload.
 Serial framing, TX FIFO shifting/draining, other IRQ/DMA sources, and codec audio
 also remain unmodeled. The live target has both ALSA PCM directions in
 ``RUNNING`` state, but the queried procfs/debugfs paths expose no SDMA debugfs tree,
@@ -474,9 +478,10 @@ Known limitations
   RDMAE projects selected RX status onto
   ``rx0-dma-req``. Captured ``dmas`` maps RX0 to event 37 and TX0
   to event 38; ``fsl,ssi-dma-events`` is ordered TX0,RX0. The request outputs
-  are delivered to the matching SDMA event inputs, whose callbacks currently
-  trace transitions only. SDMA's internal event-pending state, channel
-  scheduling and transfers remain unmodeled. Read-only checks on the target
+  are delivered to the matching SDMA event inputs. The captured CHNENBL mapping
+  sets the selected channel bits in guest-visible EVTPEND, and EVT_MIRROR2
+  reports events 37/38 until read. SDMA channel scheduling and transfers remain
+  unmodeled. Read-only checks on the target
   show SSI1 RX event 37 enabled
   for SDMA channel 2 and TX event 38 for channel 1, both with nonzero priority,
   while playback and capture are active and FIFO0 counts vary. The SDMA IRQ
