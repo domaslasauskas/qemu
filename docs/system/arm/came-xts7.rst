@@ -283,6 +283,11 @@ repeat field. The captured Linux driver clears these words during display
 cleanup. Their reset is zero and reserved bits read zero. They remain storage
 only and do not advance counters or produce timing. Other step-repeat
 registers remain unimplemented.
+``DI0_SCR_CONF`` at ``0x02640170`` stores the documented 12-bit screen-height
+field, with zero reset and reserved bits reading as zero. The target reads
+``0x0000031f``. The captured Linux display path writes this word during sync
+setup. Stored values do not calculate VSYNC, perform anti-tearing, or affect
+display timing.
 The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
@@ -482,6 +487,8 @@ Known limitations
   manual-defined sync-generator configuration and repeat fields only; counters
   do not advance and no waveform is produced. Other step-repeat words remain
   unimplemented.
+  ``DI0_SCR_CONF`` stores its documented screen-height field, but VSYNC
+  calculation and anti-tearing behavior remain unsupported.
   IPU registers beyond these subsets, DMA,
   IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
   modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
