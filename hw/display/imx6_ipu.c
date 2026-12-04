@@ -13,6 +13,10 @@
 #define IPU_CM_BASE             0x00200000
 #define IPU_CONF                0x00000000
 #define IPU_CONF_RW_MASK        0xfe401fef
+#define IPU_DISP_GEN            0x000000c4
+#define IPU_DISP_GEN_RW_MASK    0x03ff007f
+#define IPU_DISP_GEN_PIPE_CLR   (1U << 6)
+#define IPU_DISP_GEN_RESET      0x00400000
 #define IPU_UNIMP_WORDS         (FSL_IMX6_IPU_1_SIZE / 4 / 64)
 
 struct IMX6IPUState {
@@ -22,6 +26,8 @@ struct IMX6IPUState {
     MemoryRegion unimplemented;
     RegisterInfo conf_reg_info;
     uint32_t conf;
+    RegisterInfo disp_gen_reg_info;
+    uint32_t disp_gen;
     uint64_t *unimp_reads;
     uint64_t *unimp_writes;
     qemu_irq sync_irq;
@@ -45,9 +51,18 @@ static const MemoryRegionOps imx6_ipu_register_ops = {
     },
 };
 
-static void imx6_ipu_conf_write_post(RegisterInfo *reg, uint64_t value)
+static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
 {
-    trace_imx6_ipu_register_write(reg->access->addr, value);
+    IMX6IPUState *s = IMX6_IPU(reg->opaque);
+    hwaddr offset = reg->data == &s->disp_gen ? IPU_DISP_GEN :
+                    reg->access->addr;
+
+    trace_imx6_ipu_register_write(offset, value);
+
+    if (reg->data && offset == IPU_DISP_GEN) {
+        /* Model the documented self-clear, not an IPU display-pipe effect. */
+        *(uint32_t *)reg->data &= ~IPU_DISP_GEN_PIPE_CLR;
+    }
 }
 
 static const RegisterAccessInfo imx6_ipu_conf_access[] = {
@@ -56,7 +71,18 @@ static const RegisterAccessInfo imx6_ipu_conf_access[] = {
         .addr = IPU_CONF,
         .rsvd = ~((uint64_t)IPU_CONF_RW_MASK),
         .reset = 0,
-        .post_write = imx6_ipu_conf_write_post,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_disp_gen_access[] = {
+    {
+        .name = "IPU_DISP_GEN",
+        /* This register array is mapped at IPU_CM_BASE + IPU_DISP_GEN. */
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_DISP_GEN_RW_MASK),
+        .reset = IPU_DISP_GEN_RESET,
+        .post_write = imx6_ipu_register_write_post,
     },
 };
 
@@ -123,9 +149,21 @@ static void imx6_ipu_reset(DeviceState *dev)
     IMX6IPUState *s = IMX6_IPU(dev);
 
     register_reset(&s->conf_reg_info);
+    register_reset(&s->disp_gen_reg_info);
     memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     trace_imx6_ipu_reset();
+}
+
+static int imx6_ipu_post_load(void *opaque, int version_id)
+{
+    IMX6IPUState *s = opaque;
+
+    if (version_id < 3) {
+        /* Older streams treated this offset as unimplemented and read as 0. */
+        s->disp_gen = 0;
+    }
+    return 0;
 }
 
 static void imx6_ipu_init(Object *obj)
@@ -154,6 +192,14 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(uint32_t));
     memory_region_add_subregion_overlap(&s->container, IPU_CM_BASE,
                                         &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj), imx6_ipu_disp_gen_access,
+                                      ARRAY_SIZE(imx6_ipu_disp_gen_access),
+                                      &s->disp_gen_reg_info, &s->disp_gen,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_CM_BASE + IPU_DISP_GEN,
+                                        &reg_array->mem, 1);
     sysbus_init_mmio(sbd, &s->container);
     sysbus_init_irq(sbd, &s->sync_irq);
     sysbus_init_irq(sbd, &s->error_irq);
@@ -169,11 +215,13 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
+    .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(conf, IMX6IPUState),
         VMSTATE_CLOCK_V(di0_clk, IMX6IPUState, 2),
+        VMSTATE_UINT32_V(disp_gen, IMX6IPUState, 3),
         VMSTATE_END_OF_LIST()
     },
 };

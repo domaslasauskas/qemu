@@ -220,8 +220,11 @@ The shared SoC maps a partial IPUv3H instance at ``0x02400000`` and connects
 its captured sync/error interrupt inputs to GIC SPIs 6 and 5. The Common
 Module ``IPU_CONF`` register at ``0x02600000`` stores the Solo/DualLite
 reference-manual-defined writable fields and reads reserved bits as zero;
-other IPU offsets are logged as unimplemented. The shared CCM derives the
-target-used LDB DI0 serializer-root clock separately from the divided IPU1 DI0
+``IPU_DISP_GEN`` at ``0x026000c4`` stores the documented control bits with
+reset value ``0x00400000``, reserved bits read as zero, and the ``DP_PIPE_CLR``
+write bit self-clearing. Its register state does not clear or model a display
+processor pipe. Other IPU offsets are logged as unimplemented. The shared CCM
+derives the target-used LDB DI0 serializer-root clock separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
 352 MHz at the serializer root and 50,285,714 Hz at IPU1 DI0. These clock
 outputs do not configure or execute a display pipeline. IPU DMA, IDMAC, DMFC,
@@ -405,9 +408,10 @@ load address is imposed.
 Known limitations
 -----------------
 
-* IPUv3H has only a stored ``IPU_CONF`` register subset and accepts a modeled
-  IPU1 DI0 input clock. IPU registers beyond ``IPU_CONF``, DMA, IDMAC, DMFC,
-  DC/DI, interrupt causes and display output are not modeled. The register
+* IPUv3H has stored ``IPU_CONF`` and ``IPU_DISP_GEN`` register subsets and
+  accepts a modeled IPU1 DI0 input clock. IPU registers beyond those subsets,
+  DMA, IDMAC, DMFC, DC/DI, interrupt causes and display output are not modeled.
+  The register
   enable bits do not implement their hardware effects.
 * IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
   plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
@@ -562,7 +566,8 @@ References
 * Shared SoC: ``hw/arm/fsl-imx6.c`` and ``include/hw/arm/fsl-imx6.h``.
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
-  §38.5.1 (IPU_CONF); Linux IPUv3 Common Module driver.
+  §§38.5.1 (IPU_CONF) and 38.5.39 (IPU_DISP_GEN); Linux IPUv3 Common Module
+  driver.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.
