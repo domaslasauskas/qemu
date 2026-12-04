@@ -275,8 +275,11 @@ reads ``0x00000300``. ``DI0_SW_GEN0_1`` and ``DI0_SW_GEN1_1`` at
 ``0x0264000c`` and ``0x02640030`` store the documented first sync-wave
 generator fields with reserved bits masked; the target reads
 ``0x2bb90000`` and ``0x10000000``. Stored selectors and counters do not
-execute waveforms or configure physical pins. ``DI0_SW_GEN0_2``,
-``DI0_SW_GEN1_2`` and ``DI0_DW_GEN_1`` remain unimplemented placeholders.
+execute waveforms or configure physical pins. ``DI0_SW_GEN0_2`` at
+``0x02640010`` and ``DI0_SW_GEN1_2`` at ``0x02640034`` now store the
+documented generator-2 fields with reserved bits masked; the live target reads
+``0x2bb90001`` and ``0x31601000``. This extends register configuration
+storage only. ``DI0_DW_GEN_1`` remains an unimplemented placeholder.
 ``DI0_STP_REP_1`` at ``0x02640148`` stores both documented 12-bit repeat
 fields, with reserved bits masked; the target sample reads zero. The captured
 driver reads and updates the selected half while configuring sync generators.
@@ -493,8 +496,9 @@ Known limitations
   ``DI0_SYNC_AS_GEN`` stores the driver-used sync-assistance controls, but
   does not generate a sync signal or establish panel timing. ``DI0_DW_GEN_0``
   stores its documented data-wave control word, but selectors do not execute
-  or drive a pin. ``DI0_SW_GEN0_1``/``DI0_SW_GEN1_1`` and
-  ``DI0_STP_REP_1`` through ``DI0_STP_REP_4`` and ``DI0_STP_REP_9`` store
+  or drive a pin. ``DI0_SW_GEN0_1``/``DI0_SW_GEN1_1``,
+  ``DI0_SW_GEN0_2``/``DI0_SW_GEN1_2`` and ``DI0_STP_REP_1`` through
+  ``DI0_STP_REP_4`` and ``DI0_STP_REP_9`` store
   manual-defined sync-generator configuration and repeat fields only; counters
   do not advance and no waveform is produced. Other step-repeat words remain
   unimplemented.
@@ -662,8 +666,9 @@ References
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
-  38.5.194–195 (DI0 base clock generator), 38.5.334–360 (DC map
-  configuration), 38.5.361 and 38.5.365 (UGDE event-register-0 control
+  38.5.194–195 (DI0 base clock generator), 38.5.197/206
+  (DI0 sync-wave generator 2), 38.5.334–360 (DC map configuration),
+  38.5.361 and 38.5.365 (UGDE event-register-0 control
   words); Linux IPUv3 Common Module and display drivers.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28

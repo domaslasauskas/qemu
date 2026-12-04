@@ -120,7 +120,9 @@
 #define IPU1_DI0_SYNC_AS_GEN_MASK 0x1000efff
 #define IPU1_DI0_DW_GEN0 (IPU1_BASE + 0x00240058)
 #define IPU1_DI0_SW_GEN0_1 (IPU1_BASE + 0x0024000c)
+#define IPU1_DI0_SW_GEN0_2 (IPU1_BASE + 0x00240010)
 #define IPU1_DI0_SW_GEN1_1 (IPU1_BASE + 0x00240030)
+#define IPU1_DI0_SW_GEN1_2 (IPU1_BASE + 0x00240034)
 #define IPU1_DI0_SW_GEN_RW_MASK 0x7fff7fff
 #define IPU1_DI0_STP_REP1 (IPU1_BASE + 0x00240148)
 #define IPU1_DI0_STP_REP1_RW_MASK 0x0fff0fff
@@ -7961,7 +7963,7 @@ static void test_came_xts7_ipu_di0_clockgen(void)
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN1), ==,
                     IPU1_DI0_BS_CLKGEN1_MASK);
 
-    /* Sync-wave generator 2 stays a placeholder. */
+    /* DI0_DW_GEN_1 remains an unimplemented word. */
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_GENERAL), ==,
                     IPU1_DI0_GENERAL_RESET);
     qtest_writel(qts, IPU1_DI0_GENERAL, 0x00300000);
@@ -7969,7 +7971,7 @@ static void test_came_xts7_ipu_di0_clockgen(void)
     qtest_writel(qts, IPU1_DI0_GENERAL, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_GENERAL), ==,
                     IPU1_DI0_GENERAL_MASK);
-    qtest_readl(qts, IPU1_BASE + 0x00240010);
+    qtest_readl(qts, IPU1_BASE + 0x0024005c);
 
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_BS_CLKGEN0), ==, 0);
@@ -7997,7 +7999,7 @@ static void test_came_xts7_ipu_di0_clockgen(void)
                             "IPU register write offset 0x240000 value "
                             "0xfffeffff"));
     g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x240010 size 4"));
+                            "unimplemented read at offset 0x24005c size 4"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -8281,8 +8283,7 @@ static void test_came_xts7_ipu_di0_sync_wave1(void)
                     IPU1_DI0_SW_GEN_RW_MASK);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN1_1), ==,
                     IPU1_DI0_SW_GEN_RW_MASK);
-    qtest_readl(qts, IPU1_BASE + 0x00240010);
-    qtest_readl(qts, IPU1_BASE + 0x00240034);
+    qtest_readl(qts, IPU1_BASE + 0x0024005c);
 
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN0_1), ==, 0);
@@ -8303,9 +8304,7 @@ static void test_came_xts7_ipu_di0_sync_wave1(void)
                             "IPU register write offset 0x240030 value "
                             "0x7fff7fff"));
     g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x240010 size 4"));
-    g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x240034 size 4"));
+                            "unimplemented read at offset 0x24005c size 4"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -8344,6 +8343,95 @@ static void test_came_xts7_ipu_di0_sync_wave1_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_di0_sync_wave2(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-sync-wave2-XXXXXX",
+                         &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M -d unimp,guest_errors "
+                      "-trace enable=imx6_ipu_register_write "
+                      "-trace enable=imx6_ipu_unimplemented "
+                      "-trace file=%s", trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN0_2), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN1_2), ==, 0);
+    qtest_writel(qts, IPU1_DI0_SW_GEN0_2, 0x2bb90001);
+    qtest_writel(qts, IPU1_DI0_SW_GEN1_2, 0x31601000);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN0_2), ==, 0x2bb90001);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN1_2), ==, 0x31601000);
+
+    qtest_writel(qts, IPU1_DI0_SW_GEN0_2, UINT32_MAX);
+    qtest_writel(qts, IPU1_DI0_SW_GEN1_2, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN0_2), ==,
+                    IPU1_DI0_SW_GEN_RW_MASK);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN1_2), ==,
+                    IPU1_DI0_SW_GEN_RW_MASK);
+    qtest_readl(qts, IPU1_BASE + 0x0024005c);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN0_2), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_DI0_SW_GEN1_2), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240010 value "
+                            "0x2bb90001"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240034 value "
+                            "0x31601000"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240010 value "
+                            "0x7fff7fff"));
+    g_assert_nonnull(strstr(trace,
+                            "IPU register write offset 0x240034 value "
+                            "0x7fff7fff"));
+    g_assert_nonnull(strstr(trace,
+                            "unimplemented read at offset 0x24005c size 4"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ipu_di0_sync_wave2_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-sync-wave2-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IPU1_DI0_SW_GEN0_2, 0x2bb90001);
+    qtest_writel(src, IPU1_DI0_SW_GEN1_2, 0x31601000);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DI0_SW_GEN0_2), ==, 0x2bb90001);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DI0_SW_GEN1_2), ==, 0x31601000);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_di0_stp_rep1(void)
 {
     gchar *trace_path = NULL;
@@ -8370,7 +8458,7 @@ static void test_came_xts7_ipu_di0_stp_rep1(void)
     qtest_writel(qts, IPU1_DI0_STP_REP1, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_STP_REP1), ==,
                     IPU1_DI0_STP_REP1_RW_MASK);
-    qtest_readl(qts, IPU1_BASE + 0x00240010);
+    qtest_readl(qts, IPU1_BASE + 0x0024005c);
 
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_STP_REP1), ==, 0);
@@ -8387,7 +8475,7 @@ static void test_came_xts7_ipu_di0_stp_rep1(void)
                             "IPU register write offset 0x240148 value "
                             "0xfff0fff"));
     g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x240010 size 4"));
+                            "unimplemented read at offset 0x24005c size 4"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -8462,7 +8550,7 @@ static void test_came_xts7_ipu_di0_stp_rep23(void)
                     IPU1_DI0_STP_REP_RW_MASK);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_STP_REP3), ==,
                     IPU1_DI0_STP_REP_RW_MASK);
-    qtest_readl(qts, IPU1_BASE + 0x00240010);
+    qtest_readl(qts, IPU1_BASE + 0x0024005c);
 
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, IPU1_DI0_STP_REP2), ==, 0);
@@ -8483,7 +8571,7 @@ static void test_came_xts7_ipu_di0_stp_rep23(void)
                             "IPU register write offset 0x240150 value "
                             "0xfff0fff"));
     g_assert_nonnull(strstr(trace,
-                            "unimplemented read at offset 0x240010 size 4"));
+                            "unimplemented read at offset 0x24005c size 4"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -9146,6 +9234,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_di0_sync_wave1);
     qtest_add_func("came-xts7/ipu-di0-sync-wave1-migration",
                    test_came_xts7_ipu_di0_sync_wave1_migration);
+    qtest_add_func("came-xts7/ipu-di0-sync-wave2",
+                   test_came_xts7_ipu_di0_sync_wave2);
+    qtest_add_func("came-xts7/ipu-di0-sync-wave2-migration",
+                   test_came_xts7_ipu_di0_sync_wave2_migration);
     qtest_add_func("came-xts7/ipu-di0-stp-rep1",
                    test_came_xts7_ipu_di0_stp_rep1);
     qtest_add_func("came-xts7/ipu-di0-stp-rep1-migration",
