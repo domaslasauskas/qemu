@@ -244,6 +244,12 @@ reserved bits 31:29 and 15:13. The captured Linux read-modify-write setup and
 read-only target samples are covered by qtests. The model does not execute the
 mapping tables or produce display data. Words outside this register subset,
 including other DC event words, remain unimplemented and trace-visible. The
+``IPU_DC_DISP_CONF2_0`` register at ``0x026580e8`` stores the documented
+29-bit stride-line field, resets to zero and reads reserved bits as zero. The
+captured framebuffer driver writes the configured horizontal resolution here;
+the target reads ``0x00000400`` with fb0 at 1024x600. This is configuration
+storage only and does not schedule DC events or display pixels. Other
+``DC_DISP_CONF2`` instances remain unimplemented. The
 two target-observed user general event register-0 words for events 0 and 1,
 ``IPU_DC_UGDE0_0`` at
 ``0x02658174`` and ``IPU_DC_UGDE1_0`` at ``0x02658184``, store their
