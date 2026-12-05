@@ -290,7 +290,12 @@ execute waveforms or configure physical pins. ``DI0_SW_GEN0_2`` at
 ``0x02640010`` and ``DI0_SW_GEN1_2`` at ``0x02640034`` now store the
 documented generator-2 fields with reserved bits masked; the live target reads
 ``0x2bb90001`` and ``0x31601000``. This extends register configuration
-storage only. ``DI0_DW_GEN_1`` remains an unimplemented placeholder.
+storage only. ``DI0_DW_GEN_1`` at ``0x0264005c`` stores its documented
+access/component size and waveform selector fields, resets to zero, and
+reads back the live target value zero. The captured Linux helper supports
+this register index, though the synchronous display setup configures waveform
+generator 0. Both registers are configuration storage only; waveform
+execution, pin timing and pixels remain unsupported.
 ``DI0_DW_SET3_0`` at ``0x02640118`` stores the documented rising- and
 falling-edge positions in bits 8:0 and 24:16, with reserved bits reading zero
 and reset value zero. The live target reads ``0x00020000``; the captured
@@ -684,7 +689,8 @@ References
 * IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
   38.5.194–195 (DI0 base clock generator), 38.5.197/206
-  (DI0 sync-wave generator 2), 38.5.334–360 (DC map configuration),
+  (DI0 sync-wave generator 2), 38.5.215 (DI0 data-wave generator),
+  §§38.5.322–325 (DC_DISP_CONF1), 38.5.334–360 (DC map configuration),
   38.5.361 and 38.5.365 (UGDE event-register-0 control
   words); Linux IPUv3 Common Module and display drivers.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
