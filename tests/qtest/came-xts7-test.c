@@ -33,6 +33,7 @@
 #define SGTL5000_CHIP_DIG_POWER 0x0002
 #define SGTL5000_CHIP_CLK_CTRL 0x0004
 #define SGTL5000_CHIP_I2S_CTRL 0x0006
+#define SGTL5000_CHIP_SSS_CTRL 0x000a
 #define SGTL5000_CHIP_ADCDAC_CTRL 0x000e
 #define SGTL5000_CHIP_DAC_VOL 0x0010
 #define SGTL5000_CHIP_ANA_ADC_CTRL 0x0020
@@ -4464,6 +4465,7 @@ static void test_came_xts7_sgtl5000(void)
     const uint16_t target_dig_power[] = { 0x0063 };
     const uint16_t target_clock_ctrl[] = { 0x0023 };
     const uint16_t target_i2s_ctrl[] = { 0x01b0 };
+    const uint16_t target_sss_ctrl[] = { 0x0010 };
     const uint16_t power_value[] = { 0x57fb };
     const uint16_t all_ones[] = { 0xffff };
     const uint16_t target_dac_volume[] = { 0x5a5e };
@@ -4481,6 +4483,7 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_DIG_POWER, 0x0000, 0xff80 },
         { SGTL5000_CHIP_CLK_CTRL, 0x0008, 0xffc0 },
         { SGTL5000_CHIP_I2S_CTRL, 0x0010, 0xfe00 },
+        { SGTL5000_CHIP_SSS_CTRL, 0x0010, 0x0000 },
         { SGTL5000_CHIP_ADCDAC_CTRL, 0x020c, 0xfc00 },
         { SGTL5000_CHIP_DAC_VOL, 0x3c3c, 0x0000 },
         { SGTL5000_CHIP_ANA_ADC_CTRL, 0x0000, 0xfe00 },
@@ -4528,12 +4531,26 @@ static void test_came_xts7_sgtl5000(void)
                           sizeof(readback));
         expected = (uint16_t)(UINT16_MAX & ~active_registers[i].ro) |
                    (active_registers[i].reset & active_registers[i].ro);
+        if (active_registers[i].offset == SGTL5000_CHIP_SSS_CTRL) {
+            expected &= ~0x0003;
+        }
         g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
                         expected);
     }
 
     /* Start the ALSA control translation from documented reset defaults. */
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+
+    /* CHIP_SSS_CTRL.I2S_SELECT is write-only and reads back as zero. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_SSS_CTRL, all_ones, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_SSS_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0xfffc);
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_SSS_CTRL,
+                       target_sss_ctrl, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_SSS_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0010);
 
     /* The target regmap reports CHIP_DIG_POWER=0x0063 during active streams. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_DIG_POWER,
@@ -4668,6 +4685,8 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x0023"));
     g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x0034"));
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0x01b0"));
+    g_assert_nonnull(strstr(trace, "reg=0x000a value=0xfffc"));
+    g_assert_nonnull(strstr(trace, "reg=0x000a value=0x0010"));
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0x01cd"));
     g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x57fb"));
     g_assert_cmpuint(count_trace_events(trace,

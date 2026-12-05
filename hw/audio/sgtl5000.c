@@ -13,6 +13,7 @@
 #define SGTL5000_CHIP_DIG_POWER      0x0002
 #define SGTL5000_CHIP_CLK_CTRL       0x0004
 #define SGTL5000_CHIP_I2S_CTRL       0x0006
+#define SGTL5000_CHIP_SSS_CTRL       0x000a
 #define SGTL5000_CHIP_ADCDAC_CTRL    0x000e
 #define SGTL5000_CHIP_DAC_VOL        0x0010
 #define SGTL5000_CHIP_ANA_ADC_CTRL   0x0020
@@ -27,7 +28,7 @@
 static void sgtl5000_register_reset_access(unsigned int offset,
                                            uint16_t *reset, uint16_t *ro)
 {
-    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-19, 21-33. */
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-33. */
     *reset = 0;
     *ro = 0;
 
@@ -42,6 +43,9 @@ static void sgtl5000_register_reset_access(unsigned int offset,
     case SGTL5000_CHIP_I2S_CTRL:
         *reset = 0x0010;
         *ro = 0xfe00;
+        break;
+    case SGTL5000_CHIP_SSS_CTRL:
+        *reset = 0x0010;
         break;
     case SGTL5000_CHIP_ADCDAC_CTRL:
         *reset = 0x020c;
@@ -104,6 +108,10 @@ static uint16_t sgtl5000_reg_read(SGTL5000State *s, uint16_t addr)
     index = addr / 2;
     value = register_read(&s->reg_info[index], UINT16_MAX, TYPE_SGTL5000,
                           false);
+    if (addr == SGTL5000_CHIP_SSS_CTRL) {
+        /* CHIP_SSS_CTRL.I2S_SELECT (bits 1:0) is write-only. */
+        value &= ~0x0003;
+    }
     trace_sgtl5000_register_read(addr, value);
     return value;
 }
