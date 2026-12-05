@@ -79,9 +79,13 @@ The machine-specific connections are:
   virtual busy interval. Source and destination must use matching EEPROM size,
   page size, write-cycle profile, writable mode and backing-drive presence; any
   optional backend must use consistent contents and storage semantics.
-* I2C2 address ``0x0a``: SGTL5000 read-only chip ID and generic 16-bit control
-  register access. The captured-kernel diagnostic boot registers the codec and
-  ALSA card. Audio data flow is not modeled.
+* I2C2 address ``0x0a``: SGTL5000 read-only chip ID and a register-accurate
+  control subset for ``CHIP_ADCDAC_CTRL``, DAC volume, analog ADC/headphone
+  controls, analog routing/zero-cross control and microphone gain. Reset values
+  and documented read-only masks are modeled for those registers. The captured
+  Linux controls map to these words, but analog gain/routing, clocks, conversion
+  and I2S audio data flow are not modeled; the target ALSA control snapshot does
+  not prove raw register values or signal output.
 * I2C2 address ``0x21``: ADV7280 main User-map control subset, reset and
   power-down controls, with captured GPIO3 pin 19 power-down, GPIO4 pin 11
   reset, GPIO1 pin 4 INTRQ and GPIO4 pin 15 VST wiring. User STATUS1 lock

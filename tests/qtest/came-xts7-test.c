@@ -31,6 +31,12 @@
 #define ST1633I_ADDR 0x55
 #define SGTL5000_CHIP_ID 0x0000
 #define SGTL5000_CHIP_CLK_CTRL 0x0004
+#define SGTL5000_CHIP_ADCDAC_CTRL 0x000e
+#define SGTL5000_CHIP_DAC_VOL 0x0010
+#define SGTL5000_CHIP_ANA_ADC_CTRL 0x0020
+#define SGTL5000_CHIP_ANA_HP_CTRL 0x0022
+#define SGTL5000_CHIP_ANA_CTRL 0x0024
+#define SGTL5000_CHIP_MIC_CTRL 0x002a
 #define SGTL5000_CHIP_ANA_POWER 0x0030
 #define SGTL5000_MAX_REG_OFFSET 0x013a
 #define GPIO5_BASE 0x020ac000
@@ -4454,12 +4460,31 @@ static void test_came_xts7_sgtl5000(void)
     IMXI2C i2c;
     const uint16_t control_words[] = { 0x1234, 0xabcd };
     const uint16_t power_value[] = { 0x7260 };
+    const uint16_t all_ones[] = { 0xffff };
+    const uint16_t target_dac_volume[] = { 0x5a5e };
+    const uint16_t target_adc_volume[] = { 0x00a0 };
+    const uint16_t target_hp_volume[] = { 0x4040 };
+    const uint16_t target_analog_ctrl[] = { 0x0131, 0x0135, 0x0137 };
+    const uint16_t target_mic_ctrl[] = { 0x0002 };
     const uint16_t alternate_id[] = { 0xdead };
     const uint16_t outside_value[] = { 0xbeef };
+    static const struct {
+        uint16_t offset;
+        uint16_t reset;
+        uint16_t ro;
+    } active_registers[] = {
+        { SGTL5000_CHIP_ADCDAC_CTRL, 0x020c, 0xfc00 },
+        { SGTL5000_CHIP_DAC_VOL, 0x3c3c, 0x0000 },
+        { SGTL5000_CHIP_ANA_ADC_CTRL, 0x0000, 0xfe00 },
+        { SGTL5000_CHIP_ANA_HP_CTRL, 0x1818, 0x8080 },
+        { SGTL5000_CHIP_ANA_CTRL, 0x0111, 0xfe88 },
+        { SGTL5000_CHIP_MIC_CTRL, 0x0000, 0xfc8c },
+    };
     uint8_t id[2];
     uint8_t words[4];
     uint8_t readback[2];
     uint8_t incomplete[] = { 0x00, 0x24, 0xaa };
+    size_t i;
 
     trace_fd = g_file_open_tmp("came-xts7-sgtl5000-trace-XXXXXX",
                                &trace_path, NULL);
@@ -4478,6 +4503,63 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ID, id, sizeof(id));
     g_assert_cmphex(id[0], ==, 0xa0);
     g_assert_cmphex(id[1], ==, 0x11);
+
+    /* SGTL5000_RESET: the active control defaults come from the data sheet. */
+    for (i = 0; i < ARRAY_SIZE(active_registers); i++) {
+        uint16_t expected;
+
+        sgtl5000_i2c_read(&i2c, active_registers[i].offset, readback,
+                          sizeof(readback));
+        g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
+                        active_registers[i].reset);
+
+        sgtl5000_i2c_write(&i2c, active_registers[i].offset, all_ones,
+                           ARRAY_SIZE(all_ones));
+        sgtl5000_i2c_read(&i2c, active_registers[i].offset, readback,
+                          sizeof(readback));
+        expected = (uint16_t)(UINT16_MAX & ~active_registers[i].ro) |
+                   (active_registers[i].reset & active_registers[i].ro);
+        g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
+                        expected);
+    }
+
+    /* Start the ALSA control translation from documented reset defaults. */
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+
+    /* SGTL5000_CONTROL_WORD_WRITE: DAC mux is zero; set HP/ADC controls. */
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0111);
+    g_assert_cmphex((((uint16_t)readback[0] << 8) | readback[1]) & 0x0040,
+                    ==, 0);
+    for (i = 0; i < ARRAY_SIZE(target_analog_ctrl); i++) {
+        sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ANA_CTRL,
+                           &target_analog_ctrl[i], 1);
+    }
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_DAC_VOL, target_dac_volume, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_DAC_VOL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x5a5e);
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ANA_ADC_CTRL,
+                       target_adc_volume, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_ADC_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x00a0);
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ANA_HP_CTRL, target_hp_volume, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_HP_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x4040);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0137);
+    g_assert_cmphex((((uint16_t)readback[0] << 8) | readback[1]) & 0x0066,
+                    ==, 0x0026);
+    g_assert_cmphex((((uint16_t)readback[0] << 8) | readback[1]) & 0x0040,
+                    ==, 0);
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_MIC_CTRL, target_mic_ctrl, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_MIC_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0002);
 
     /* The real Linux codec probe uses a repeated-START register read. */
     sgtl5000_i2c_read_repeated_start(&i2c, SGTL5000_CHIP_ID,
@@ -4505,8 +4587,8 @@ static void test_came_xts7_sgtl5000(void)
     i2c.parent.send(&i2c.parent, SGTL5000_ADDR, incomplete,
                     sizeof(incomplete));
     sgtl5000_i2c_read(&i2c, 0x0024, readback, sizeof(readback));
-    g_assert_cmphex(readback[0], ==, 0x00);
-    g_assert_cmphex(readback[1], ==, 0x00);
+    g_assert_cmphex(readback[0], ==, 0x01);
+    g_assert_cmphex(readback[1], ==, 0x37);
 
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ANA_POWER, power_value,
                        ARRAY_SIZE(power_value));
@@ -4537,6 +4619,12 @@ static void test_came_xts7_sgtl5000(void)
                       sizeof(readback));
     g_assert_cmphex(readback[0], ==, 0x00);
     g_assert_cmphex(readback[1], ==, 0x00);
+    for (i = 0; i < ARRAY_SIZE(active_registers); i++) {
+        sgtl5000_i2c_read(&i2c, active_registers[i].offset, readback,
+                          sizeof(readback));
+        g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
+                        active_registers[i].reset);
+    }
 
     qtest_quit(qts);
 
@@ -4547,7 +4635,7 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x7260"));
     g_assert_cmpuint(count_trace_events(trace,
                                        "sgtl5000_unimplemented"), ==, 4);
-    g_assert_cmpuint(count_trace_events(trace, "sgtl5000_reset"), ==, 2);
+    g_assert_cmpuint(count_trace_events(trace, "sgtl5000_reset"), ==, 3);
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);

@@ -10,9 +10,49 @@
 #include "trace.h"
 
 #define SGTL5000_CHIP_ID             0x0000
+#define SGTL5000_CHIP_ADCDAC_CTRL    0x000e
+#define SGTL5000_CHIP_DAC_VOL        0x0010
+#define SGTL5000_CHIP_ANA_ADC_CTRL   0x0020
+#define SGTL5000_CHIP_ANA_HP_CTRL    0x0022
+#define SGTL5000_CHIP_ANA_CTRL       0x0024
+#define SGTL5000_CHIP_MIC_CTRL       0x002a
 #define SGTL5000_MAX_REG_OFFSET      0x013a
 #define SGTL5000_REG_COUNT           (SGTL5000_MAX_REG_OFFSET / 2 + 1)
 #define SGTL5000_CHIP_ID_VALUE       0xa011
+
+static void sgtl5000_register_reset_access(unsigned int offset,
+                                           uint16_t *reset, uint16_t *ro)
+{
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 21-29. */
+    *reset = 0;
+    *ro = 0;
+
+    switch (offset) {
+    case SGTL5000_CHIP_ADCDAC_CTRL:
+        *reset = 0x020c;
+        *ro = 0xfc00;
+        break;
+    case SGTL5000_CHIP_DAC_VOL:
+        *reset = 0x3c3c;
+        break;
+    case SGTL5000_CHIP_ANA_ADC_CTRL:
+        *ro = 0xfe00;
+        break;
+    case SGTL5000_CHIP_ANA_HP_CTRL:
+        *reset = 0x1818;
+        *ro = 0x8080;
+        break;
+    case SGTL5000_CHIP_ANA_CTRL:
+        *reset = 0x0111;
+        *ro = 0xfe88;
+        break;
+    case SGTL5000_CHIP_MIC_CTRL:
+        *ro = 0xfc8c;
+        break;
+    default:
+        break;
+    }
+}
 
 struct SGTL5000State {
     I2CSlave parent_obj;
@@ -180,10 +220,14 @@ static void sgtl5000_init(Object *obj)
     unsigned int i;
 
     for (i = 0; i < SGTL5000_REG_COUNT; i++) {
+        uint16_t reset;
+        uint16_t ro;
+
+        sgtl5000_register_reset_access(i * 2, &reset, &ro);
         s->reg_access[i] = (RegisterAccessInfo) {
             .name = i == 0 ? "CHIP_ID" : "register word",
-            .ro = i == 0 ? UINT16_MAX : 0,
-            .reset = i == 0 ? SGTL5000_CHIP_ID_VALUE : 0,
+            .ro = i == 0 ? UINT16_MAX : ro,
+            .reset = i == 0 ? SGTL5000_CHIP_ID_VALUE : reset,
             .addr = i * 2,
         };
         s->reg_info[i] = (RegisterInfo) {
