@@ -88,8 +88,12 @@ struct IMX6SSIState {
     MemoryRegion mmio;
     uint32_t regs[IMX6_SSI_REG_COUNT];
     uint32_t sier;
+    uint32_t tx0_fifo[IMX6_SSI_TX_FIFO_DEPTH];
     uint8_t tx0_count;
     uint8_t tx1_count;
+    bool tx0_tde;
+    uint32_t tx0_shift_word;
+    bool tx0_shift_valid;
     uint32_t rx0_fifo[IMX6_SSI_RX_FIFO_DEPTH];
     uint8_t rx0_head;
     uint8_t rx0_count;
@@ -127,8 +131,8 @@ static uint32_t imx6_ssi_sisr_read(IMX6SSIState *s)
                              IMX6_SSI_SFCSR_TFWM0_MASK;
     uint32_t tx1_empty_slots = IMX6_SSI_TX_FIFO_DEPTH - s->tx1_count;
 
-    /* TDE0 clears on STX0 writes; occupancy tracks it without a drain path. */
-    if (s->tx0_count == 0) {
+    /* TDE0 is set by a transfer into TXSR and cleared by an STX0 write. */
+    if (s->tx0_tde) {
         value |= IMX6_SSI_SISR_TDE0;
     }
     if ((s->regs[0] & IMX6_SSI_SCR_TCH_EN) && s->tx1_count != 0) {
@@ -377,6 +381,52 @@ static void imx6_ssi_set_rx1_input_word(Object *obj, Visitor *v,
     imx6_ssi_rx1_push(IMX6_SSI(obj), value);
 }
 
+static void imx6_ssi_get_tx0_shifted_word(Object *obj, Visitor *v,
+                                          const char *name, void *opaque,
+                                          Error **errp)
+{
+    IMX6SSIState *s = IMX6_SSI(obj);
+    uint32_t value = s->tx0_shift_word;
+
+    visit_type_uint32(v, name, &value, errp);
+}
+
+static void imx6_ssi_get_tx0_shifted_valid(Object *obj, Visitor *v,
+                                          const char *name, void *opaque,
+                                          Error **errp)
+{
+    bool value = IMX6_SSI(obj)->tx0_shift_valid;
+
+    visit_type_bool(v, name, &value, errp);
+}
+
+static void imx6_ssi_set_tx0_shift(Object *obj, Visitor *v,
+                                   const char *name, void *opaque,
+                                   Error **errp)
+{
+    IMX6SSIState *s = IMX6_SSI(obj);
+    bool value;
+
+    if (!visit_type_bool(v, name, &value, errp) || !value) {
+        return;
+    }
+
+    if ((s->regs[0] & (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE)) ==
+        (IMX6_SSI_SCR_SSIEN | IMX6_SSI_SCR_TE) && s->tx0_count) {
+        s->tx0_shift_word = s->tx0_fifo[0];
+        s->tx0_shift_valid = true;
+        s->tx0_count--;
+        s->tx0_tde = true;
+        memmove(&s->tx0_fifo[0], &s->tx0_fifo[1],
+                s->tx0_count * sizeof(s->tx0_fifo[0]));
+        s->tx0_fifo[s->tx0_count] = 0;
+        trace_imx6_ssi_tx0_fifo(s->tx0_count, false);
+        imx6_ssi_update_irq(s);
+    }
+    trace_imx6_ssi_tx0_shift(s->tx0_shift_word, s->tx0_count,
+                             s->tx0_shift_valid);
+}
+
 static void imx6_ssi_get_tx_last_slot(Object *obj, Visitor *v,
                                       const char *name, void *opaque,
                                       Error **errp)
@@ -529,6 +579,10 @@ static void imx6_ssi_register_write_post(RegisterInfo *reg, uint64_t value)
     if (reg->access->addr == IMX6_SSI_SCR &&
         !(value & IMX6_SSI_SCR_SSIEN)) {
         s->tx0_count = 0;
+        memset(s->tx0_fifo, 0, sizeof(s->tx0_fifo));
+        s->tx0_shift_word = 0;
+        s->tx0_shift_valid = false;
+        s->tx0_tde = true;
         s->tx1_count = 0;
         s->rx0_head = 0;
         s->rx0_count = 0;
@@ -662,7 +716,9 @@ static void imx6_ssi_write(void *opaque, hwaddr offset, uint64_t value,
         unsigned limit = (s->regs[1] & IMX6_SSI_STCR_TFEN0) ?
                          IMX6_SSI_TX_FIFO_DEPTH : 1;
 
+        s->tx0_tde = false;
         if (s->tx0_count < limit) {
+            s->tx0_fifo[s->tx0_count] = value;
             s->tx0_count++;
             trace_imx6_ssi_tx0_fifo((uint32_t)s->tx0_count, false);
         } else {
@@ -744,6 +800,10 @@ static void imx6_ssi_reset(DeviceState *dev)
     register_reset(&s->sier_reg_info);
     s->tx0_count = 0;
     s->tx1_count = 0;
+    memset(s->tx0_fifo, 0, sizeof(s->tx0_fifo));
+    s->tx0_shift_word = 0;
+    s->tx0_shift_valid = false;
+    s->tx0_tde = true;
     s->rx0_head = 0;
     s->rx0_count = 0;
     s->rx0_overrun = false;
@@ -767,7 +827,8 @@ static int imx6_ssi_post_load(void *opaque, int version_id)
     IMX6SSIState *s = opaque;
 
     (void)version_id;
-    if (s->tx1_count > IMX6_SSI_TX_FIFO_DEPTH ||
+    if (s->tx0_count > IMX6_SSI_TX_FIFO_DEPTH ||
+        s->tx1_count > IMX6_SSI_TX_FIFO_DEPTH ||
         s->rx0_count > IMX6_SSI_RX_FIFO_DEPTH ||
         s->rx0_head >= IMX6_SSI_RX_FIFO_DEPTH ||
         s->rx1_count > IMX6_SSI_RX_FIFO_DEPTH ||
@@ -780,12 +841,17 @@ static int imx6_ssi_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_ssi = {
     .name = TYPE_IMX6_SSI,
-    .version_id = 7,
+    .version_id = 8,
     .minimum_version_id = 1,
     .post_load = imx6_ssi_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IMX6SSIState, IMX6_SSI_REG_COUNT),
+        VMSTATE_UINT32_ARRAY_V(tx0_fifo, IMX6SSIState,
+                               IMX6_SSI_TX_FIFO_DEPTH, 8),
         VMSTATE_UINT8_V(tx0_count, IMX6SSIState, 2),
+        VMSTATE_UINT32_V(tx0_shift_word, IMX6SSIState, 8),
+        VMSTATE_BOOL_V(tx0_shift_valid, IMX6SSIState, 8),
+        VMSTATE_BOOL_V(tx0_tde, IMX6SSIState, 8),
         VMSTATE_UINT32_V(sier, IMX6SSIState, 3),
         VMSTATE_UINT32_ARRAY_V(rx0_fifo, IMX6SSIState,
                                IMX6_SSI_RX_FIFO_DEPTH, 4),
@@ -855,6 +921,24 @@ static void imx6_ssi_class_init(ObjectClass *klass, const void *data)
                               NULL, NULL);
     object_class_property_set_description(klass, "rx1-input-word",
         "Host-side decoded RX1 sample input in two-channel mode; no board codec source is connected");
+    object_class_property_add(klass, "tx0-shift", "bool",
+                              &bool_type_info,
+                              NULL, imx6_ssi_set_tx0_shift,
+                              NULL, NULL);
+    object_class_property_set_description(klass, "tx0-shift",
+        "Host-injected shift-complete event moves one FIFO0 word to TXSR; no serial clock or wire output is modeled");
+    object_class_property_add(klass, "tx0-shifted-word", "uint32",
+                              &uint32_type_info,
+                              imx6_ssi_get_tx0_shifted_word,
+                              NULL, NULL, NULL);
+    object_class_property_set_description(klass, "tx0-shifted-word",
+        "Most recent FIFO0 word moved into TXSR by the host shift event; not proof of pin-level output");
+    object_class_property_add(klass, "tx0-shifted-valid", "bool",
+                              &bool_type_info,
+                              imx6_ssi_get_tx0_shifted_valid,
+                              NULL, NULL, NULL);
+    object_class_property_set_description(klass, "tx0-shifted-valid",
+        "Whether TXSR contains a modeled word; no physical output is implied");
     object_class_property_add(klass, "tx-last-slot", "bool",
                               &bool_type_info,
                               imx6_ssi_get_tx_last_slot,
