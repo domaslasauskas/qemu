@@ -685,6 +685,9 @@ Known limitations
   during initialization, then the selected LINE_IN capture mux sets bit 2.
   This register state is covered by qtest; analog effects and audio samples
   remain outside the model.
+  The captured regmap reports ``CHIP_ANA_POWER=0x57fb`` during active streams;
+  the model implements its documented ``0x7060`` reset and writable register
+  storage only. Supply sequencing and analog power effects are not modeled.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
 * The shared eMMC model exposes the captured 2 MiB boot partitions and 512 KiB
   RPMB extent. The RPMB payload/key were not exported, so the example above

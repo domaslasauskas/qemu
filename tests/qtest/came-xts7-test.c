@@ -4459,7 +4459,7 @@ static void test_came_xts7_sgtl5000(void)
     QTestState *qts;
     IMXI2C i2c;
     const uint16_t control_words[] = { 0x1234, 0xabcd };
-    const uint16_t power_value[] = { 0x7260 };
+    const uint16_t power_value[] = { 0x57fb };
     const uint16_t all_ones[] = { 0xffff };
     const uint16_t target_dac_volume[] = { 0x5a5e };
     const uint16_t target_adc_volume[] = { 0x00a0 };
@@ -4479,6 +4479,7 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_ANA_HP_CTRL, 0x1818, 0x8080 },
         { SGTL5000_CHIP_ANA_CTRL, 0x0111, 0xfe88 },
         { SGTL5000_CHIP_MIC_CTRL, 0x0000, 0xfc8c },
+        { SGTL5000_CHIP_ANA_POWER, 0x7060, 0x0000 },
     };
     uint8_t id[2];
     uint8_t words[4];
@@ -4600,8 +4601,8 @@ static void test_came_xts7_sgtl5000(void)
                        ARRAY_SIZE(power_value));
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_POWER, readback,
                       sizeof(readback));
-    g_assert_cmphex(readback[0], ==, 0x72);
-    g_assert_cmphex(readback[1], ==, 0x60);
+    g_assert_cmphex(readback[0], ==, 0x57);
+    g_assert_cmphex(readback[1], ==, 0xfb);
 
     /* Out-of-window reads are zero and writes are discarded by policy. */
     sgtl5000_i2c_write(&i2c, SGTL5000_MAX_REG_OFFSET + 2, outside_value,
@@ -4638,7 +4639,7 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x0000 value=0xa011"));
     g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x1234"));
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0xabcd"));
-    g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x7260"));
+    g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x57fb"));
     g_assert_cmpuint(count_trace_events(trace,
                                        "sgtl5000_unimplemented"), ==, 4);
     g_assert_cmpuint(count_trace_events(trace, "sgtl5000_reset"), ==, 3);
