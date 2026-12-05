@@ -143,6 +143,9 @@ The FEC at ``0x02188000`` uses the shared i.MX FEC model and exposes MDIO PHY
 identifier registers ``0x0007:0xc0f1``, matching the target Linux MDIO probe
 at address 0. The machine configures the PHY identifier only; link negotiation,
 RMII signaling and the external PHY's full register behavior are not modeled.
+This identifier is shared by Microchip LAN8710A and LAN8720A devices, so it
+does not establish the fitted PHY product or its full ordering code. The
+available board photos do not show a readable PHY package marking.
 The physical target's ``eth0`` was down with zero RX/TX counters during the
 read-only inspection, so this evidence does not establish active Ethernet use.
 
