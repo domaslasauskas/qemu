@@ -422,6 +422,20 @@ Supply the board device tree separately. The captured Linux command line uses
 UART4 as ``ttymxc3``; the fourth ``-serial`` option routes it to the terminal.
 The example attaches an eMMC image at USDHC3:
 
+The image uses QEMU's packed eMMC layout: boot0, boot1, RPMB, then the user
+area. The captured boot0, boot1 and user-area exports can be combined with a
+zero-filled RPMB extent using the repository helper:
+
+::
+
+   scripts/mkemmc.sh -b /path/to/mmcblk2-boot0.bin:2M \
+       -B /path/to/mmcblk2-boot1.bin -r /dev/zero:512K \
+       /path/to/mmcblk2-user-area.bin /path/to/emmc.img
+
+The target's RPMB payload is unavailable because it requires authenticated
+access. This command establishes the correct capacity and offsets, but the
+zero-filled RPMB content is only a placeholder.
+
 ::
 
    qemu-system-arm -M came-xts7 -m 512M -smp 1 \
@@ -639,8 +653,11 @@ Known limitations
   beyond the bounded channel-0 PM copy, and general descriptor scheduling are
   also not modeled.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
-* eMMC boot partitions and RPMB are not modeled. The supplied-DTB baseline has
-  not reached the root filesystem; a diagnostic graphics-disabled-DTB run
+* The shared eMMC model exposes the captured 2 MiB boot partitions and 512 KiB
+  RPMB extent. The RPMB payload/key were not exported, so the example above
+  supplies a zero-filled RPMB extent rather than captured RPMB data. The
+  supplied-DTB baseline has not reached the root filesystem; a diagnostic
+  graphics-disabled-DTB run
   mounted the root filesystem read-only and emitted its marker, but does not
   validate the supplied board boot path.
 

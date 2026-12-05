@@ -62,6 +62,12 @@ and 2 report alternate boot, DDR boot, and high-speed boot support,
 respectively. The default is zero; a machine can set the capability bits for
 its eMMC.
 
+The ``boot-partition-size`` and ``rpmb-partition-size`` properties describe
+the extents prepended to the user data area in the backing image. They also
+set EXT_CSD ``BOOT_SIZE_MULT`` (byte 226) and ``RPMB_SIZE_MULT`` (byte 168),
+in 128 KiB units. For example, 2 MiB boot partitions report 16 and a 512 KiB
+RPMB reports 4.
+
 RPMB Authentication Key
 =======================
 
@@ -73,7 +79,8 @@ with a user-provided key via the ``auth-key`` property:
 
 .. code-block:: console
 
-    -device emmc,[...],auth-key=D3EB3EC36E334C9F988CE2C0B85954610D2BCF8664844DF2AB56E6C61BB701E4
+    -device emmc,[...],auth-key=\
+        D3EB3EC36E334C9F988CE2C0B85954610D2BCF8664844DF2AB56E6C61BB701E4
 
 This sets the well-known test key of OP-TEE on emmc device creation. In case an
 eMMC is instantiated by the machine model already:

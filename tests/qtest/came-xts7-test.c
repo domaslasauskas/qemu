@@ -6,6 +6,7 @@
 #include "libqos/i2c.h"
 #include "hw/i2c/imx_i2c.h"
 #include "qemu/bcd.h"
+#include "qemu/units.h"
 #include "qobject/qdict.h"
 #include "qobject/qlist.h"
 #include <glib/gstdio.h>
@@ -376,6 +377,18 @@ static gchar *create_test_image(void)
     return path;
 }
 
+static gchar *create_test_emmc_image(void)
+{
+    gchar *path = NULL;
+    int fd = g_file_open_tmp("came-xts7-emmc-qtest-XXXXXX", &path, NULL);
+    uint64_t size = 2 * 2 * MiB + 512 * KiB + 4096;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, size), ==, 0);
+    close(fd);
+    return path;
+}
+
 static size_t count_trace_events(const gchar *trace, const gchar *event)
 {
     const gchar *cursor = trace;
@@ -406,7 +419,9 @@ static void assert_trace_event_order(const gchar *trace,
 }
 
 #define MMC_CMD(cmd) ((cmd) << 8)
+#define EXT_CSD_RPMB_MULT 168
 #define EXT_CSD_PART_CONFIG 179
+#define EXT_CSD_BOOT_MULT 226
 #define EXT_CSD_BOOT_INFO 228
 
 static uint32_t came_xts7_mmc_command(QTestState *qts, uint32_t argument,
@@ -446,7 +461,7 @@ static void came_xts7_mmc_read_ext_csd(QTestState *qts, uint8_t *ext_csd)
 static void test_came_xts7_topology(void)
 {
     gchar *sd_image = create_test_image();
-    gchar *emmc_image = create_test_image();
+    gchar *emmc_image = create_test_emmc_image();
     gchar *trace_path = NULL;
     gchar *trace;
     int trace_fd;
@@ -515,6 +530,8 @@ static void test_came_xts7_topology(void)
                     SDHC_CARD_PRESENT, ==, 0);
 
     came_xts7_mmc_read_ext_csd(qts, ext_csd);
+    g_assert_cmphex(ext_csd[EXT_CSD_BOOT_MULT], ==, 16);
+    g_assert_cmphex(ext_csd[EXT_CSD_RPMB_MULT], ==, 4);
     g_assert_cmphex(ext_csd[EXT_CSD_BOOT_INFO], ==, 0x07);
     g_assert_cmphex(ext_csd[EXT_CSD_PART_CONFIG], ==, 0);
 

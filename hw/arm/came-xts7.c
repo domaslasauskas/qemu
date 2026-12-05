@@ -96,6 +96,9 @@ static void came_xts7_attach_card(CameXts7MachineState *s, int slot,
     if (g_str_equal(type, TYPE_EMMC)) {
         /* Live eMMC EXT_CSD reports all three boot mode capabilities. */
         qdev_prop_set_uint8(card, "boot-info", 0x07);
+        /* Live EXT_CSD: BOOT_SIZE_MULT=16 and RPMB_SIZE_MULT=4. */
+        qdev_prop_set_uint64(card, "boot-partition-size", 2 * MiB);
+        qdev_prop_set_uint64(card, "rpmb-partition-size", 512 * KiB);
     }
     qdev_prop_set_drive_err(card, "drive", blk_by_legacy_dinfo(di),
                             &error_fatal);
