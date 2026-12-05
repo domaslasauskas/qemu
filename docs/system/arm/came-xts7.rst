@@ -680,6 +680,11 @@ Known limitations
   policy. Analog audio, ASRC conversion, SDMA script execution
   beyond the bounded channel-0 PM copy, and general descriptor scheduling are
   also not modeled.
+  A read-only target regmap sample during active playback and capture reports
+  ``CHIP_ANA_CTRL=0x0026``. The captured codec driver fully writes ``0x0022``
+  during initialization, then the selected LINE_IN capture mux sets bit 2.
+  This register state is covered by qtest; analog effects and audio samples
+  remain outside the model.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
 * The shared eMMC model exposes the captured 2 MiB boot partitions and 512 KiB
   RPMB extent. The RPMB payload/key were not exported, so the example above
