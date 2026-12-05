@@ -818,6 +818,26 @@ static void test_came_xts7_sdio(void)
     response = came_xts7_sdio_command(qts, 0x100d << 9, SDIO_CMD(52));
     g_assert_cmphex(response & 0xff, ==, 0x03);
 
+    /* WF111 CCCR/FBR1 capability bits described in the datasheet. */
+    response = came_xts7_sdio_command(qts, 0x07 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x40);
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x07 << 9) | 0x02, SDIO_CMD(52));
+    response = came_xts7_sdio_command(qts, 0x07 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x42);
+    response = came_xts7_sdio_command(qts, 0x12 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x01);
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x12 << 9) | 0xff, SDIO_CMD(52));
+    response = came_xts7_sdio_command(qts, 0x12 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x01);
+    response = came_xts7_sdio_command(qts, 0x102 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x01);
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x102 << 9) | 0xff, SDIO_CMD(52));
+    response = came_xts7_sdio_command(qts, 0x102 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x01);
+
     {
         uint8_t cis[17];
         uint8_t function_cis[44];
@@ -950,6 +970,19 @@ static void test_came_xts7_sdio(void)
         g_assert_cmphex(qtest_readw(qts, USDHC2_BASE + SDHC_BLKCNT), ==, 1);
         g_assert_cmphex(qtest_readb(qts, RAM_BASE + 0x200), ==, 0xa5);
     }
+
+    /* Card reset restores advertised capabilities and writable bus state. */
+    qtest_system_reset(qts);
+    qtest_writew(qts, USDHC2_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    came_xts7_sdio_command(qts, SDIO_CMD5_OCR, SDIO_CMD(5));
+    came_xts7_sdio_command(qts, 0, SDIO_CMD(3));
+    came_xts7_sdio_command(qts, 1U << 16, SDIO_CMD(7));
+    response = came_xts7_sdio_command(qts, 0x07 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x40);
+    response = came_xts7_sdio_command(qts, 0x12 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x01);
+    response = came_xts7_sdio_command(qts, 0x102 << 9, SDIO_CMD(52));
+    g_assert_cmphex(response & 0xff, ==, 0x01);
 
     qtest_quit(qts);
 }

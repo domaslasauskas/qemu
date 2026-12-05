@@ -222,6 +222,7 @@ struct SDState {
 #define CSR_UNIFI_R5_ERROR (1U << 11)
 #define CSR_UNIFI_R5_FUNCTION_NUMBER (1U << 9)
 #define CSR_UNIFI_R5_OUT_OF_RANGE (1U << 8)
+#define CSR_UNIFI_BUS_SCSI (1U << 6)
 
 typedef struct CsrUniFiMemoryPage {
     uint16_t selector;
@@ -3578,7 +3579,7 @@ static void csr_unifi_f0_write(CsrUniFiState *s, uint32_t address,
         }
         s->cccr[0x06] = value & 0x07;
     } else if (address == 0x07) {       /* bus interface control */
-        s->cccr[0x07] = value & 0x03;
+        s->cccr[0x07] = CSR_UNIFI_BUS_SCSI | (value & 0x03);
     } else if (address == 0x13) {       /* speed select */
         s->cccr[0x13] = (value & 0x02) | 0x01;
     } else if (address >= 0x100 && address < 0x100 + sizeof(s->fbr1)) {
@@ -3716,11 +3717,14 @@ static void csr_unifi_reset_sdio(CsrUniFiState *s)
     memset(s->fbr1, 0, sizeof(s->fbr1));
     s->cccr[0x00] = 0x22;               /* CCCR 1.2, SDIO 2.0 */
     s->cccr[0x01] = 0x01;               /* SD Physical Spec 1.10 */
+    s->cccr[0x07] = CSR_UNIFI_BUS_SCSI; /* continuous SPI interrupt support */
     s->cccr[0x08] = 0x07;               /* direct, multiblock, read-wait */
     s->cccr[0x0a] = 0x10;               /* common CIS at 0x001000 */
+    s->cccr[0x12] = 0x01;               /* master power control support */
     s->cccr[0x13] = 0x01;               /* high-speed capable */
     s->fbr1[0x09] = 0x00;
     s->fbr1[0x0a] = 0x20;               /* function CIS at 0x002000 */
+    s->fbr1[0x02] = 0x01;               /* function power selection support */
     s->fbr1[0x10] = 0x00;
     s->fbr1[0x11] = 0x02;               /* 512-byte blocks */
     s->rca = 1;
