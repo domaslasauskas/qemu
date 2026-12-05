@@ -41,7 +41,11 @@ The machine-specific connections are:
   selector limits and memory extents remain unknown. The card's QOM property
   ``pending-functions`` is an emulator-side event stimulus; it does not
   represent a firmware-generated interrupt cause.
-* USDHC3: eMMC, supplied with ``-drive if=sd,index=2``.
+* USDHC3: eMMC, supplied with ``-drive if=sd,index=2``. EXT_CSD byte 228
+  advertises ``0x07`` for alternate, DDR and high-speed boot capability, as
+  read from the target. The target currently selects no boot partition. Its
+  reported 2 MiB boot areas and 512 KiB RPMB are not reserved in the backing
+  image because the captured image layout is not established.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
   set; Linux enables ``SRTC_ENV`` during probe. The modeled subset includes

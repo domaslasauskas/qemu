@@ -93,6 +93,10 @@ static void came_xts7_attach_card(CameXts7MachineState *s, int slot,
 
     bus = qdev_get_child_bus(DEVICE(&s->soc.usdhc[slot]), "sd-bus");
     card = qdev_new(type);
+    if (g_str_equal(type, TYPE_EMMC)) {
+        /* Live eMMC EXT_CSD reports all three boot mode capabilities. */
+        qdev_prop_set_uint8(card, "boot-info", 0x07);
+    }
     qdev_prop_set_drive_err(card, "drive", blk_by_legacy_dinfo(di),
                             &error_fatal);
     qdev_realize_and_unref(card, bus, &error_fatal);

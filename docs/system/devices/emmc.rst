@@ -54,6 +54,14 @@ SDHCI controllers while assuming that the firmware needs a boot partitions of
     -device sdhci-pci
     -device emmc,drive=emmc-img,boot-partition-size=1048576,rpmb-partition-size=2097152
 
+Boot Information
+================
+
+The ``boot-info`` property configures read-only EXT_CSD byte 228. Bits 0, 1
+and 2 report alternate boot, DDR boot, and high-speed boot support,
+respectively. The default is zero; a machine can set the capability bits for
+its eMMC.
+
 RPMB Authentication Key
 =======================
 

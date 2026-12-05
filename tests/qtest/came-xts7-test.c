@@ -405,6 +405,44 @@ static void assert_trace_event_order(const gchar *trace,
     }
 }
 
+#define MMC_CMD(cmd) ((cmd) << 8)
+#define EXT_CSD_PART_CONFIG 179
+#define EXT_CSD_BOOT_INFO 228
+
+static uint32_t came_xts7_mmc_command(QTestState *qts, uint32_t argument,
+                                      uint16_t command)
+{
+    qtest_writel(qts, USDHC3_BASE + SDHC_ARGUMENT, argument);
+    qtest_writew(qts, USDHC3_BASE + SDHC_CMDREG,
+                 command | SDHC_CMD_RESPONSE);
+    return qtest_readl(qts, USDHC3_BASE + SDHC_RSPREG0);
+}
+
+static void came_xts7_mmc_read_ext_csd(QTestState *qts, uint8_t *ext_csd)
+{
+    size_t i;
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    came_xts7_mmc_command(qts, 0x40ff8080, MMC_CMD(1));
+    came_xts7_mmc_command(qts, 0, MMC_CMD(2));
+    came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(3));
+    came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(7));
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKSIZE, 512);
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKCNT, 1);
+    qtest_writew(qts, USDHC3_BASE + SDHC_TRNMOD,
+                 SDHC_TRNS_READ | SDHC_TRNS_BLK_CNT_EN);
+    qtest_writel(qts, USDHC3_BASE + SDHC_ARGUMENT, 0);
+    qtest_writew(qts, USDHC3_BASE + SDHC_CMDREG,
+                 MMC_CMD(8) | SDHC_CMD_RESPONSE | SDHC_CMD_DATA_PRESENT);
+
+    for (i = 0; i < 512; i += sizeof(uint32_t)) {
+        uint32_t word = qtest_readl(qts, USDHC3_BASE + SDHC_BDATA);
+
+        stl_le_p(ext_csd + i, word);
+    }
+}
+
 static void test_came_xts7_topology(void)
 {
     gchar *sd_image = create_test_image();
@@ -416,6 +454,7 @@ static void test_came_xts7_topology(void)
     QDict *response;
     QList *cpus;
     uint32_t value;
+    uint8_t ext_csd[512];
 
     trace_fd = g_file_open_tmp("came-xts7-ledtrace-XXXXXX", &trace_path,
                                NULL);
@@ -474,6 +513,10 @@ static void test_came_xts7_topology(void)
                     SDHC_CARD_PRESENT, !=, 0);
     g_assert_cmphex(qtest_readl(qts, USDHC4_BASE + SDHC_PRESENT_STATE) &
                     SDHC_CARD_PRESENT, ==, 0);
+
+    came_xts7_mmc_read_ext_csd(qts, ext_csd);
+    g_assert_cmphex(ext_csd[EXT_CSD_BOOT_INFO], ==, 0x07);
+    g_assert_cmphex(ext_csd[EXT_CSD_PART_CONFIG], ==, 0);
 
     g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
                     (GPIO_FLOORCALL | GPIO_ALARMINPUT), ==,
