@@ -80,7 +80,8 @@ The machine-specific connections are:
   page size, write-cycle profile, writable mode and backing-drive presence; any
   optional backend must use consistent contents and storage semantics.
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and a register-accurate
-  control subset for ``CHIP_CLK_CTRL``, ``CHIP_ADCDAC_CTRL``, DAC volume,
+  control subset for ``CHIP_CLK_CTRL``, ``CHIP_I2S_CTRL``,
+  ``CHIP_ADCDAC_CTRL``, DAC volume,
   analog ADC/headphone controls, analog routing/zero-cross control and
   microphone gain. Reset values and documented read-only masks are modeled
   for those registers. The captured
@@ -692,6 +693,8 @@ Known limitations
   The target regmap reports ``CHIP_CLK_CTRL=0x0023`` at offset ``0x0004``;
   the model implements the documented ``0x0008`` reset and read-only bits
   15:6. Clock generation and I2S timing remain unmodeled.
+  ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
+  read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
 * The shared eMMC model exposes the captured 2 MiB boot partitions and 512 KiB
   RPMB extent. The RPMB payload/key were not exported, so the example above
