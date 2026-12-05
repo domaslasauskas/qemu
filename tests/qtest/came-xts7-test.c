@@ -14,6 +14,8 @@
 
 #define RAM_BASE 0x10000000
 #define RAM_SIZE (512 * 1024 * 1024ULL)
+#define FEC_BASE 0x02188000
+#define FEC_MMFR (FEC_BASE + 0x40)
 #define USDHC1_BASE 0x02190000
 #define USDHC2_BASE 0x02194000
 #define USDHC3_BASE 0x02198000
@@ -786,6 +788,24 @@ static void test_came_xts7_topology(void)
     g_unlink(emmc_image);
     g_free(sd_image);
     g_free(emmc_image);
+}
+
+static uint16_t came_xts7_fec_mii_read(QTestState *qts, unsigned int reg)
+{
+    uint32_t frame = BIT(30) | BIT(29) | (reg << 18) | (2 << 16);
+
+    qtest_writel(qts, FEC_MMFR, frame);
+    return qtest_readl(qts, FEC_MMFR);
+}
+
+static void test_came_xts7_fec_phy_id(void)
+{
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+
+    g_assert_cmphex(came_xts7_fec_mii_read(qts, 2), ==, 0x0007);
+    g_assert_cmphex(came_xts7_fec_mii_read(qts, 3), ==, 0xc0f1);
+
+    qtest_quit(qts);
 }
 
 static uint32_t came_xts7_sdio_command(QTestState *qts, uint32_t argument,
@@ -9626,6 +9646,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
+    qtest_add_func("came-xts7/fec-phy-id", test_came_xts7_fec_phy_id);
     qtest_add_func("came-xts7/emmc-boot-partitions",
                    test_came_xts7_emmc_boot_partitions);
     qtest_add_func("came-xts7/anatop-usb-plls",

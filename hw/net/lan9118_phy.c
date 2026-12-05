@@ -17,6 +17,7 @@
 #include "hw/net/mii.h"
 #include "hw/core/irq.h"
 #include "hw/core/resettable.h"
+#include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "trace.h"
@@ -46,10 +47,10 @@ uint16_t lan9118_phy_read(Lan9118PhyState *s, int reg)
         val = s->status;
         break;
     case MII_PHYID1:
-        val = SMSCLAN9118_PHYID1;
+        val = s->phy_id1;
         break;
     case MII_PHYID2:
-        val = SMSCLAN9118_PHYID2;
+        val = s->phy_id2;
         break;
     case MII_ANAR:
         val = s->advertise;
@@ -200,6 +201,13 @@ static const VMStateDescription vmstate_lan9118_phy = {
     }
 };
 
+static const Property lan9118_phy_properties[] = {
+    DEFINE_PROP_UINT16("phy-id1", Lan9118PhyState, phy_id1,
+                       SMSCLAN9118_PHYID1),
+    DEFINE_PROP_UINT16("phy-id2", Lan9118PhyState, phy_id2,
+                       SMSCLAN9118_PHYID2),
+};
+
 static void lan9118_phy_class_init(ObjectClass *klass, const void *data)
 {
     ResettableClass *rc = RESETTABLE_CLASS(klass);
@@ -207,6 +215,7 @@ static void lan9118_phy_class_init(ObjectClass *klass, const void *data)
 
     rc->phases.hold = lan9118_phy_reset_hold;
     dc->vmsd = &vmstate_lan9118_phy;
+    device_class_set_props(dc, lan9118_phy_properties);
 }
 
 static const TypeInfo types[] = {

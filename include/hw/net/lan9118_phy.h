@@ -23,6 +23,8 @@ typedef struct Lan9118PhyState {
     uint16_t status;
     uint16_t control;
     uint16_t advertise;
+    uint16_t phy_id1;
+    uint16_t phy_id2;
     uint16_t ints;
     uint16_t int_mask;
     qemu_irq irq;

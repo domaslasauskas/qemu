@@ -108,6 +108,8 @@ struct FslIMX6State {
     uint64_t           anatop_unimp_reads[16];
     uint64_t           anatop_unimp_writes[16];
     uint32_t           phy_num;
+    uint16_t           phy_id1;
+    uint16_t           phy_id2;
 
     CanBusState       *canbus[FSL_IMX6_NUM_CANS];
 };

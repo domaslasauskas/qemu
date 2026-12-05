@@ -139,6 +139,13 @@ at ``0x72c`` with reset ``0x1b0b0``; the captured and live value is
 effects. SD4_DATA1 and GPIO2_IO09 endpoints, LVDS serializer/link operation,
 pixel transfer and visible backlight/display output remain unsupported.
 
+The FEC at ``0x02188000`` uses the shared i.MX FEC model and exposes MDIO PHY
+identifier registers ``0x0007:0xc0f1``, matching the target Linux MDIO probe
+at address 0. The machine configures the PHY identifier only; link negotiation,
+RMII signaling and the external PHY's full register behavior are not modeled.
+The physical target's ``eth0`` was down with zero RX/TX counters during the
+read-only inspection, so this evidence does not establish active Ethernet use.
+
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
 and probe-time register semantics. STX0 tracks one-word or FIFO0 occupancy in

@@ -232,6 +232,8 @@ static void came_xts7_init(MachineState *machine)
                              FSL_IMX6_DIGPROG_IMX6DL_REV1_3, &error_fatal);
     object_property_set_uint(OBJECT(&s->soc), "fec-phy-num", 0,
                              &error_fatal);
+    object_property_set_uint(OBJECT(&s->soc), "fec-phy-id2", 0xc0f1,
+                             &error_fatal);
     object_property_set_uint(OBJECT(s->soc.mmdc), "boot-mdmisc",
                              0x00011740, &error_fatal);
     object_property_set_uint(OBJECT(s->soc.mmdc), "boot-mapsr",

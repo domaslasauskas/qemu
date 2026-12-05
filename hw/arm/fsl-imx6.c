@@ -22,6 +22,7 @@
 #include "qemu/osdep.h"
 #include "qapi/error.h"
 #include "hw/arm/fsl-imx6.h"
+#include "hw/net/mii.h"
 #include "hw/misc/unimp.h"
 #include "hw/usb/imx-usb-phy.h"
 #include "hw/core/boards.h"
@@ -714,6 +715,10 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
 
     object_property_set_uint(OBJECT(&s->eth), "phy-num", s->phy_num,
                              &error_abort);
+    object_property_set_uint(OBJECT(&s->eth), "phy-id1", s->phy_id1,
+                             &error_abort);
+    object_property_set_uint(OBJECT(&s->eth), "phy-id2", s->phy_id2,
+                             &error_abort);
     qemu_configure_nic_device(DEVICE(&s->eth), true, NULL);
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->eth), errp)) {
         return;
@@ -826,6 +831,10 @@ static void fsl_imx6_realize(DeviceState *dev, Error **errp)
 static const Property fsl_imx6_properties[] = {
     DEFINE_PROP_UINT32("anatop-digprog", FslIMX6State, anatop_digprog, 0),
     DEFINE_PROP_UINT32("fec-phy-num", FslIMX6State, phy_num, 0),
+    DEFINE_PROP_UINT16("fec-phy-id1", FslIMX6State, phy_id1,
+                       SMSCLAN9118_PHYID1),
+    DEFINE_PROP_UINT16("fec-phy-id2", FslIMX6State, phy_id2,
+                       SMSCLAN9118_PHYID2),
     DEFINE_PROP_LINK("canbus0", FslIMX6State, canbus[0], TYPE_CAN_BUS,
                      CanBusState *),
     DEFINE_PROP_LINK("canbus1", FslIMX6State, canbus[1], TYPE_CAN_BUS,

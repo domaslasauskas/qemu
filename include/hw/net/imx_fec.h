@@ -269,6 +269,8 @@ struct IMXFECState {
     Lan9118PhyState mii;
     IRQState mii_irq;
     uint32_t phy_num;
+    uint16_t phy_id1;
+    uint16_t phy_id2;
     bool phy_connected;
     struct IMXFECState *phy_consumer;
 

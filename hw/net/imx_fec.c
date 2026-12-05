@@ -22,8 +22,10 @@
  */
 
 #include "qemu/osdep.h"
+#include "qapi/error.h"
 #include "hw/core/irq.h"
 #include "hw/net/imx_fec.h"
+#include "hw/net/mii.h"
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "system/dma.h"
@@ -1209,6 +1211,10 @@ static void imx_eth_realize(DeviceState *dev, Error **errp)
 
     qemu_init_irq(&s->mii_irq, imx_phy_update_irq, s, 0);
     object_initialize_child(OBJECT(s), "mii", &s->mii, TYPE_LAN9118_PHY);
+    object_property_set_uint(OBJECT(&s->mii), "phy-id1", s->phy_id1,
+                             &error_abort);
+    object_property_set_uint(OBJECT(&s->mii), "phy-id2", s->phy_id2,
+                             &error_abort);
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(&s->mii), errp)) {
         return;
     }
@@ -1227,6 +1233,8 @@ static const Property imx_eth_properties[] = {
     DEFINE_NIC_PROPERTIES(IMXFECState, conf),
     DEFINE_PROP_UINT32("tx-ring-num", IMXFECState, tx_ring_num, 1),
     DEFINE_PROP_UINT32("phy-num", IMXFECState, phy_num, 0),
+    DEFINE_PROP_UINT16("phy-id1", IMXFECState, phy_id1, SMSCLAN9118_PHYID1),
+    DEFINE_PROP_UINT16("phy-id2", IMXFECState, phy_id2, SMSCLAN9118_PHYID2),
     DEFINE_PROP_BOOL("phy-connected", IMXFECState, phy_connected, true),
     DEFINE_PROP_LINK("phy-consumer", IMXFECState, phy_consumer, TYPE_IMX_FEC,
                      IMXFECState *),
