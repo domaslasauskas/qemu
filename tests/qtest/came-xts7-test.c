@@ -57,6 +57,7 @@
 #define ST1633I_DEVICE_CONTROL 0x02
 #define ST1633I_RESOLUTION 0x04
 #define ST1633I_FW_REVISION 0x0c
+#define ST1633I_FINGERS 0x10
 #define ST1633I_KEYS 0x11
 #define ST1633I_MAX_TOUCHES 0x3f
 #define ST1633I_SENSING_MODE 0xf0
@@ -3930,7 +3931,20 @@ static void test_came_xts7_st1633i(void)
     st1633i_i2c_write(&i2c, ST1633I_DEVICE_CONTROL, 0x5a);
     st1633i_i2c_read(&i2c, ST1633I_DEVICE_CONTROL, &value, 1);
     g_assert_cmphex(value, ==, 0x5a);
+    /* Datasheet reset needs a full 1 us low pulse; 999 ns is ignored. */
     qtest_writel(qts, GPIO4_BASE + GPIO_DATA, 0);
+    qtest_clock_step(qts, 999);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
+    st1633i_i2c_read(&i2c, ST1633I_DEVICE_CONTROL, &value, 1);
+    g_assert_cmphex(value, ==, 0x5a);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", false);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", true);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, 0);
+    qtest_clock_step(qts, 1000);
+    qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", true);
+    st1633i_i2c_read(&i2c, ST1633I_FINGERS, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    qtest_writel(qts, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
     st1633i_i2c_read(&i2c, ST1633I_DEVICE_CONTROL, &value, 1);
     g_assert_cmphex(value, ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
@@ -3974,6 +3988,8 @@ static void test_came_xts7_st1633i_migration(void)
     QTestState *dst;
     IMXI2C src_i2c;
     IMXI2C dst_i2c;
+    uint8_t value;
+    const uint8_t released_points[] = { 0, 0, 0, 0, 0 };
     const uint8_t expected[] = { 0x00, 0x91, 0x55, 0x51, 0x00 };
 
     fd = g_file_open_tmp("came-xts7-st1633i-migration-XXXXXX", &path, NULL);
@@ -3997,6 +4013,13 @@ static void test_came_xts7_st1633i_migration(void)
                     GPIO_TOUCH_INT, ==, 0);
     g_assert_true(qtest_get_irq(src, GPIO1_LOW_IRQ));
 
+    /* Migrate while the qualified reset timer is pending. */
+    qtest_writel(src, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
+    qtest_writel(src, GPIO4_BASE + GPIO_DIRECTION, GPIO_TOUCH_RESET);
+    st1633i_i2c_write(&src_i2c, ST1633I_DEVICE_CONTROL, 0x5a);
+    qtest_writel(src, GPIO4_BASE + GPIO_DATA, 0);
+    qtest_clock_step(src, 500);
+
     pcf8563_migrate(src, dst, uri);
 
     st1633i_i2c_read(&dst_i2c, ST1633I_KEYS, points, sizeof(points));
@@ -4006,6 +4029,16 @@ static void test_came_xts7_st1633i_migration(void)
     g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_INTERRUPT_STATUS) &
                     GPIO_TOUCH_INT, ==, GPIO_TOUCH_INT);
     g_assert_true(qtest_get_irq(dst, GPIO1_LOW_IRQ));
+
+    qtest_clock_step(dst, 1000);
+    qtest_writel(dst, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
+    st1633i_i2c_read(&dst_i2c, ST1633I_DEVICE_CONTROL, &value, 1);
+    g_assert_cmphex(value, ==, 0);
+    st1633i_i2c_read(&dst_i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points), released_points,
+                    sizeof(released_points));
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
 
     qtest_qom_set_bool(dst, ST1633I_QOM_PATH, "touch-active", false);
     g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &

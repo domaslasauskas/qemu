@@ -101,8 +101,10 @@ The machine-specific connections are:
   policy.
 * I2C3 address ``0x55``: ST1633I probe registers, one injectable protocol-A
   contact with the captured four-byte stride, active-low GPIO1 pin 7 interrupt
-  and active-low GPIO4 pin 14 reset. Migration preserves the active contact,
-  report coordinates and asserted GPIO interrupt.
+  and active-low GPIO4 pin 14 reset. Reset takes effect after GPIO4_14 is held
+  low for 1 us; a shorter pulse is ignored. The focused qtest covers pulse
+  qualification and reset of the report/register state. Migration preserves the
+  active contact, report coordinates and asserted GPIO interrupt.
   The captured kernel registers the SITRONIX input device. Touch sensing and
   scan timing are not modeled.
 * GPIO5 pins 23 and 24: red and blue LEDs using QEMU's generic ``led`` device.
@@ -591,8 +593,9 @@ Known limitations
   unmodeled. The captured kernel export has no successful ADV probe line. The
   board display path is also unmodeled. The ST1633I reports
   one host-injected contact but does not model capacitive sensing, scan timing,
-  gestures or multi-contact behavior; reset pulse timing is immediate. The
-  SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
+  gestures or multi-contact behavior. GPIO4_14 reset requires the 1 us low
+  pulse documented by the ST1633i datasheet.
+  The SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
   initialization register subset. SSI1 models the captured probe controls and
   bounded TX FIFO0 occupancy and RX0/RX1 decoded-word FIFO/status, and the
   receive/transmit IRQ and named DMA-request paths. TX0 and two-channel TX1

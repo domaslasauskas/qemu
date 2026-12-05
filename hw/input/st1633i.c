@@ -12,6 +12,7 @@
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "trace.h"
 
 #define ST1633I_NUM_REGS             0x100
@@ -50,6 +51,7 @@
 #define ST1633I_MAX_X                1023
 #define ST1633I_MAX_Y                599
 #define ST1633I_COORD_VALID          0x80
+#define ST1633I_RESET_PULSE_NS       1000
 
 struct ST1633IState {
     I2CSlave parent_obj;
@@ -64,6 +66,8 @@ struct ST1633IState {
     uint32_t touch_x;
     uint32_t touch_y;
     bool reset_asserted;
+    bool reset_effective;
+    QEMUTimer *reset_timer;
     qemu_irq irq;
 };
 
@@ -176,6 +180,19 @@ static void st1633i_update_sample(ST1633IState *s)
     s->regs[ST1633I_Y0_COORD_L] = y;
     /* The captured driver uses a four-byte A-format stride and ignores byte 4. */
     s->regs[ST1633I_A_SLOT0_EXTRA] = 0;
+}
+
+static void st1633i_reset_regs(ST1633IState *s);
+
+static void st1633i_reset_pulse_end(void *opaque)
+{
+    ST1633IState *s = opaque;
+
+    if (s->reset_asserted) {
+        s->reset_effective = true;
+        trace_st1633i_reset();
+        st1633i_reset_regs(s);
+    }
 }
 
 static void st1633i_update_irq(ST1633IState *s)
@@ -298,7 +315,12 @@ static void st1633i_reset_input(void *opaque, int line, int level)
     s->reset_asserted = asserted;
     trace_st1633i_reset_pin(asserted);
     if (asserted) {
-        st1633i_reset_regs(s);
+        timer_mod(s->reset_timer,
+                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                  ST1633I_RESET_PULSE_NS);
+    } else {
+        timer_del(s->reset_timer);
+        s->reset_effective = false;
     }
 }
 
@@ -306,7 +328,7 @@ static void st1633i_set_touch_active(Object *obj, bool active, Error **errp)
 {
     ST1633IState *s = ST1633I(obj);
 
-    s->touch_active = active && !s->reset_asserted;
+    s->touch_active = active && !s->reset_effective;
     st1633i_update_sample(s);
     st1633i_update_irq(s);
     trace_st1633i_touch_update(active, MIN(s->touch_x, ST1633I_MAX_X),
@@ -322,15 +344,27 @@ static void st1633i_realize(DeviceState *dev, Error **errp)
 {
     ST1633IState *s = ST1633I(dev);
 
+    s->reset_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                  st1633i_reset_pulse_end, s);
     qdev_init_gpio_in(dev, st1633i_reset_input, 1);
     qdev_init_gpio_out(dev, &s->irq, 1);
     st1633i_update_irq(s);
+}
+
+static void st1633i_unrealize(DeviceState *dev)
+{
+    ST1633IState *s = ST1633I(dev);
+
+    timer_free(s->reset_timer);
+    s->reset_timer = NULL;
 }
 
 static void st1633i_reset_hold(Object *obj, ResetType type)
 {
     ST1633IState *s = ST1633I(obj);
 
+    timer_del(s->reset_timer);
+    s->reset_effective = s->reset_asserted;
     trace_st1633i_reset();
     st1633i_reset_regs(s);
 }
@@ -339,6 +373,12 @@ static int st1633i_post_load(void *opaque, int version_id)
 {
     ST1633IState *s = opaque;
 
+    if (version_id < 2) {
+        /* v1 reset immediately when asserted and serialized only the pin. */
+        timer_del(s->reset_timer);
+        s->reset_effective = s->reset_asserted;
+    }
+
     st1633i_update_sample(s);
     st1633i_update_irq(s);
     return 0;
@@ -346,7 +386,7 @@ static int st1633i_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_st1633i = {
     .name = TYPE_ST1633I,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = st1633i_post_load,
     .fields = (const VMStateField[]) {
@@ -358,6 +398,8 @@ static const VMStateDescription vmstate_st1633i = {
         VMSTATE_UINT32(touch_x, ST1633IState),
         VMSTATE_UINT32(touch_y, ST1633IState),
         VMSTATE_BOOL(reset_asserted, ST1633IState),
+        VMSTATE_BOOL_V(reset_effective, ST1633IState, 2),
+        VMSTATE_TIMER_PTR_V(reset_timer, ST1633IState, 2),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -401,6 +443,7 @@ static void st1633i_class_init(ObjectClass *klass, const void *data)
     sc->event = st1633i_event;
     rc->phases.hold = st1633i_reset_hold;
     dc->realize = st1633i_realize;
+    dc->unrealize = st1633i_unrealize;
     dc->desc = "Sitronix ST1633I I2C capacitive touch controller";
     dc->vmsd = &vmstate_st1633i;
 
