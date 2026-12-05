@@ -14,6 +14,7 @@
 #define SGTL5000_CHIP_CLK_CTRL       0x0004
 #define SGTL5000_CHIP_I2S_CTRL       0x0006
 #define SGTL5000_CHIP_SSS_CTRL       0x000a
+#define SGTL5000_CHIP_LINREG_CTRL    0x0026
 #define SGTL5000_CHIP_ADCDAC_CTRL    0x000e
 #define SGTL5000_CHIP_DAC_VOL        0x0010
 #define SGTL5000_CHIP_ANA_ADC_CTRL   0x0020
@@ -64,6 +65,9 @@ static void sgtl5000_register_reset_access(unsigned int offset,
     case SGTL5000_CHIP_ANA_CTRL:
         *reset = 0x0111;
         *ro = 0xfe88;
+        break;
+    case SGTL5000_CHIP_LINREG_CTRL:
+        *ro = 0xff80;
         break;
     case SGTL5000_CHIP_MIC_CTRL:
         *ro = 0xfc8c;

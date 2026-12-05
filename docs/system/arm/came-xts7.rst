@@ -80,8 +80,9 @@ The machine-specific connections are:
   page size, write-cycle profile, writable mode and backing-drive presence; any
   optional backend must use consistent contents and storage semantics.
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and a register-accurate
-  control subset for ``CHIP_DIG_POWER``, ``CHIP_SSS_CTRL``, ``CHIP_CLK_CTRL``,
-  ``CHIP_I2S_CTRL``, ``CHIP_ADCDAC_CTRL``, DAC volume,
+  control subset for ``CHIP_DIG_POWER``, ``CHIP_SSS_CTRL``,
+  ``CHIP_LINREG_CTRL``, ``CHIP_CLK_CTRL``, ``CHIP_I2S_CTRL``,
+  ``CHIP_ADCDAC_CTRL``, DAC volume,
   analog ADC/headphone controls, analog routing/zero-cross control and
   microphone gain. Reset values and documented read-only masks are modeled
   for those registers. The captured
@@ -698,6 +699,8 @@ Known limitations
   effects are not modeled.
   ``CHIP_DIG_POWER`` reads as ``0x0063`` at offset ``0x0002``; reset and RO
   bits 15:7 are modeled, but power-domain effects are not.
+  ``CHIP_LINREG_CTRL`` reads as ``0x0008`` at offset ``0x0026``; reset and RO
+  bits 15:7 are modeled, but regulator and charge-pump effects are not.
   ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
   read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
