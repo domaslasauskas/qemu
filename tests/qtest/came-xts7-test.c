@@ -4459,6 +4459,7 @@ static void test_came_xts7_sgtl5000(void)
     QTestState *qts;
     IMXI2C i2c;
     const uint16_t control_words[] = { 0x1234, 0xabcd };
+    const uint16_t target_clock_ctrl[] = { 0x0023 };
     const uint16_t power_value[] = { 0x57fb };
     const uint16_t all_ones[] = { 0xffff };
     const uint16_t target_dac_volume[] = { 0x5a5e };
@@ -4473,6 +4474,7 @@ static void test_came_xts7_sgtl5000(void)
         uint16_t reset;
         uint16_t ro;
     } active_registers[] = {
+        { SGTL5000_CHIP_CLK_CTRL, 0x0008, 0xffc0 },
         { SGTL5000_CHIP_ADCDAC_CTRL, 0x020c, 0xfc00 },
         { SGTL5000_CHIP_DAC_VOL, 0x3c3c, 0x0000 },
         { SGTL5000_CHIP_ANA_ADC_CTRL, 0x0000, 0xfe00 },
@@ -4526,6 +4528,12 @@ static void test_came_xts7_sgtl5000(void)
 
     /* Start the ALSA control translation from documented reset defaults. */
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+
+    /* Captured Linux configures 8 kHz playback through this control word. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL, target_clock_ctrl, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0023);
 
     /*
      * The captured Linux probe fully writes HP/ADC ZC bits, clearing the
@@ -4585,7 +4593,7 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL, control_words,
                        ARRAY_SIZE(control_words));
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, words, sizeof(words));
-    g_assert_cmphex(words[0], ==, 0x12);
+    g_assert_cmphex(words[0], ==, 0x00);
     g_assert_cmphex(words[1], ==, 0x34);
     g_assert_cmphex(words[2], ==, 0xab);
     g_assert_cmphex(words[3], ==, 0xcd);
@@ -4625,7 +4633,7 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, readback,
                       sizeof(readback));
     g_assert_cmphex(readback[0], ==, 0x00);
-    g_assert_cmphex(readback[1], ==, 0x00);
+    g_assert_cmphex(readback[1], ==, 0x08);
     for (i = 0; i < ARRAY_SIZE(active_registers); i++) {
         sgtl5000_i2c_read(&i2c, active_registers[i].offset, readback,
                           sizeof(readback));
@@ -4637,7 +4645,8 @@ static void test_came_xts7_sgtl5000(void)
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
     g_assert_nonnull(strstr(trace, "reg=0x0000 value=0xa011"));
-    g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x1234"));
+    g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x0023"));
+    g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x0034"));
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0xabcd"));
     g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x57fb"));
     g_assert_cmpuint(count_trace_events(trace,
