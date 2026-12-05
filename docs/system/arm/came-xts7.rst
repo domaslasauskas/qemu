@@ -44,8 +44,9 @@ The machine-specific connections are:
 * USDHC3: eMMC, supplied with ``-drive if=sd,index=2``. EXT_CSD byte 228
   advertises ``0x07`` for alternate, DDR and high-speed boot capability, as
   read from the target. The target currently selects no boot partition. Its
-  reported 2 MiB boot areas and 512 KiB RPMB are not reserved in the backing
-  image because the captured image layout is not established.
+  reported 2 MiB boot areas and 512 KiB RPMB use QEMU's packed eMMC image
+  layout. The board qtest switches between the default user area and both boot
+  areas and verifies that reads come from each configured extent.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
   set; Linux enables ``SRTC_ENV`` during probe. The modeled subset includes
@@ -664,7 +665,8 @@ Known limitations
 Running tests
 -------------
 
-The board qtest checks machine topology, the captured AT24C01 image,
+The board qtest checks machine topology and eMMC CMD6 boot0/boot1 selection
+with isolated CMD17 data reads, the captured AT24C01 image,
 16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
 ADV7280 I2C defaults/map/reset/power and lock/unlock INTRQ status, mask,
 clear, polarity, duration and migration

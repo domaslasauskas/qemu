@@ -382,9 +382,25 @@ static gchar *create_test_emmc_image(void)
     gchar *path = NULL;
     int fd = g_file_open_tmp("came-xts7-emmc-qtest-XXXXXX", &path, NULL);
     uint64_t size = 2 * 2 * MiB + 512 * KiB + 4096;
+    uint8_t sector[512];
+    uint8_t marker;
+    uint64_t offsets[] = {
+        0,
+        2 * MiB,
+        2 * 2 * MiB + 512 * KiB,
+    };
+    size_t i;
 
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(ftruncate(fd, size), ==, 0);
+
+    for (i = 0; i < ARRAY_SIZE(offsets); i++) {
+        marker = '0' + i;
+        memset(sector, marker, sizeof(sector));
+        g_assert_cmpint(pwrite(fd, sector, sizeof(sector), offsets[i]), ==,
+                        sizeof(sector));
+    }
+
     close(fd);
     return path;
 }
@@ -456,6 +472,79 @@ static void came_xts7_mmc_read_ext_csd(QTestState *qts, uint8_t *ext_csd)
 
         stl_le_p(ext_csd + i, word);
     }
+}
+
+static void came_xts7_mmc_read_sector(QTestState *qts, uint32_t lba,
+                                      uint8_t *sector)
+{
+    size_t i;
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKSIZE, 512);
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKCNT, 1);
+    qtest_writew(qts, USDHC3_BASE + SDHC_TRNMOD,
+                 SDHC_TRNS_READ | SDHC_TRNS_BLK_CNT_EN);
+    came_xts7_mmc_command(qts, lba,
+                          MMC_CMD(17) | SDHC_CMD_DATA_PRESENT);
+
+    for (i = 0; i < 512; i += sizeof(uint32_t)) {
+        stl_le_p(sector + i, qtest_readl(qts, USDHC3_BASE + SDHC_BDATA));
+    }
+}
+
+static void came_xts7_mmc_select_partition(QTestState *qts, uint8_t access)
+{
+    uint32_t argument = (3 << 24) | (EXT_CSD_PART_CONFIG << 16) |
+                        (access << 8);
+
+    came_xts7_mmc_command(qts, argument, MMC_CMD(6));
+}
+
+static void test_came_xts7_emmc_boot_partitions(void)
+{
+    gchar *sd_image = create_test_image();
+    gchar *emmc_image = create_test_emmc_image();
+    QTestState *qts;
+    uint8_t sector[512];
+
+    qts = qtest_initf("-machine came-xts7 "
+                      "-drive file=%s,format=raw,if=sd,index=0 "
+                      "-drive file=%s,format=raw,if=sd,index=2",
+                      sd_image, emmc_image);
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    came_xts7_mmc_command(qts, 0x40ff8080, MMC_CMD(1));
+    came_xts7_mmc_command(qts, 0, MMC_CMD(2));
+    came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(3));
+    came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(7));
+
+    came_xts7_mmc_read_sector(qts, 0, sector);
+    for (size_t i = 0; i < sizeof(sector); i++) {
+        g_assert_cmphex(sector[i], ==, '2');
+    }
+
+    came_xts7_mmc_select_partition(qts, 1);
+    came_xts7_mmc_read_sector(qts, 0, sector);
+    for (size_t i = 0; i < sizeof(sector); i++) {
+        g_assert_cmphex(sector[i], ==, '0');
+    }
+
+    came_xts7_mmc_select_partition(qts, 2);
+    came_xts7_mmc_read_sector(qts, 0, sector);
+    for (size_t i = 0; i < sizeof(sector); i++) {
+        g_assert_cmphex(sector[i], ==, '1');
+    }
+
+    came_xts7_mmc_select_partition(qts, 0);
+    came_xts7_mmc_read_sector(qts, 0, sector);
+    for (size_t i = 0; i < sizeof(sector); i++) {
+        g_assert_cmphex(sector[i], ==, '2');
+    }
+
+    qtest_quit(qts);
+    g_unlink(sd_image);
+    g_unlink(emmc_image);
+    g_free(sd_image);
+    g_free(emmc_image);
 }
 
 static void test_came_xts7_topology(void)
@@ -9462,6 +9551,8 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("came-xts7/topology", test_came_xts7_topology);
+    qtest_add_func("came-xts7/emmc-boot-partitions",
+                   test_came_xts7_emmc_boot_partitions);
     qtest_add_func("came-xts7/anatop-usb-plls",
                    test_came_xts7_anatop_usb_plls);
     qtest_add_func("came-xts7/anatop-usb-plls-migration",
