@@ -665,8 +665,9 @@ Known limitations
 Running tests
 -------------
 
-The board qtest checks machine topology and eMMC CMD6 boot0/boot1 selection
-with isolated CMD17 data reads, the captured AT24C01 image,
+The board qtest checks machine topology and eMMC CMD6 user/boot0/boot1 selection
+with isolated CMD17 data reads and two-block CMD18 streams stopped by CMD12,
+the captured AT24C01 image,
 16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
 ADV7280 I2C defaults/map/reset/power and lock/unlock INTRQ status, mask,
 clear, polarity, duration and migration

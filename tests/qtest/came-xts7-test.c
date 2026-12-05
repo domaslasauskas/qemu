@@ -319,7 +319,11 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SDHC_MIX_CTRL 0x48
 #define SDHC_CLKCON 0x2c
 #define SDHC_CMD_RESPONSE (3 << 0)
+#define SDHC_CMD_ABORT ((3 << 6))
 #define SDHC_CMD_DATA_PRESENT (1 << 5)
+#define SD_R1_CURRENT_STATE_SHIFT 9
+#define SD_R1_CURRENT_STATE_MASK 0xf
+#define SD_STATE_TRANSFER 4
 #define SDHC_TRNS_READ 0x0010
 #define SDHC_TRNS_DMA 0x0001
 #define CSR_UNIFI_SDIO_QOM_PATH "/machine/soc/sdhc2/sd-bus/child[0]"
@@ -365,6 +369,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define PWMCR_FWM_SHIFT 26
 #define PWM3_GIC_SPI 85
 #define IMX6_GIC_QOM_PATH "/machine/soc/a9mpcore/gic"
+#define CAME_XTS7_EMMC_USER_SIZE 3959422976ULL
 
 static gchar *create_test_image(void)
 {
@@ -381,7 +386,7 @@ static gchar *create_test_emmc_image(void)
 {
     gchar *path = NULL;
     int fd = g_file_open_tmp("came-xts7-emmc-qtest-XXXXXX", &path, NULL);
-    uint64_t size = 2 * 2 * MiB + 512 * KiB + 4096;
+    uint64_t size = 2 * 2 * MiB + 512 * KiB + CAME_XTS7_EMMC_USER_SIZE;
     uint8_t sector[512];
     uint8_t marker;
     uint64_t offsets[] = {
@@ -399,6 +404,11 @@ static gchar *create_test_emmc_image(void)
         memset(sector, marker, sizeof(sector));
         g_assert_cmpint(pwrite(fd, sector, sizeof(sector), offsets[i]), ==,
                         sizeof(sector));
+
+        marker = 'a' + i;
+        memset(sector, marker, sizeof(sector));
+        g_assert_cmpint(pwrite(fd, sector, sizeof(sector), offsets[i] + 512),
+                        ==, sizeof(sector));
     }
 
     close(fd);
@@ -491,6 +501,23 @@ static void came_xts7_mmc_read_sector(QTestState *qts, uint32_t lba,
     }
 }
 
+static void came_xts7_mmc_read_multi(QTestState *qts, uint32_t lba,
+                                     uint16_t block_count, uint8_t *data)
+{
+    size_t i;
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKSIZE, 512);
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKCNT, block_count);
+    qtest_writew(qts, USDHC3_BASE + SDHC_TRNMOD,
+                 SDHC_TRNS_READ | SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI);
+    came_xts7_mmc_command(qts, lba,
+                          MMC_CMD(18) | SDHC_CMD_DATA_PRESENT);
+
+    for (i = 0; i < block_count * 512; i += sizeof(uint32_t)) {
+        stl_le_p(data + i, qtest_readl(qts, USDHC3_BASE + SDHC_BDATA));
+    }
+}
+
 static void came_xts7_mmc_select_partition(QTestState *qts, uint8_t access)
 {
     uint32_t argument = (3 << 24) | (EXT_CSD_PART_CONFIG << 16) |
@@ -505,6 +532,10 @@ static void test_came_xts7_emmc_boot_partitions(void)
     gchar *emmc_image = create_test_emmc_image();
     QTestState *qts;
     uint8_t sector[512];
+    uint8_t multi[2 * 512];
+    const uint8_t partition_access[] = { 0, 1, 2 };
+    const uint8_t first_markers[] = { '2', '0', '1' };
+    const uint8_t second_markers[] = { 'c', 'a', 'b' };
 
     qts = qtest_initf("-machine came-xts7 "
                       "-drive file=%s,format=raw,if=sd,index=0 "
@@ -538,6 +569,31 @@ static void test_came_xts7_emmc_boot_partitions(void)
     came_xts7_mmc_read_sector(qts, 0, sector);
     for (size_t i = 0; i < sizeof(sector); i++) {
         g_assert_cmphex(sector[i], ==, '2');
+    }
+
+    for (size_t p = 0; p < ARRAY_SIZE(partition_access); p++) {
+        uint32_t status;
+
+        came_xts7_mmc_select_partition(qts, partition_access[p]);
+        came_xts7_mmc_read_sector(qts, 1, sector);
+        for (size_t i = 0; i < sizeof(sector); i++) {
+            g_assert_cmphex(sector[i], ==, second_markers[p]);
+        }
+        came_xts7_mmc_read_multi(qts, 0, 2, multi);
+        for (size_t i = 0; i < 512; i++) {
+            g_assert_cmphex(multi[i], ==, first_markers[p]);
+            g_assert_cmphex(multi[512 + i], ==, second_markers[p]);
+        }
+
+        came_xts7_mmc_command(qts, 0,
+                              MMC_CMD(12) | SDHC_CMD_ABORT);
+        status = came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(13));
+        g_assert_cmpuint((status >> SD_R1_CURRENT_STATE_SHIFT) &
+                         SD_R1_CURRENT_STATE_MASK, ==, SD_STATE_TRANSFER);
+        came_xts7_mmc_read_sector(qts, 1, sector);
+        for (size_t i = 0; i < sizeof(sector); i++) {
+            g_assert_cmphex(sector[i], ==, second_markers[p]);
+        }
     }
 
     qtest_quit(qts);
