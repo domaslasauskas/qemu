@@ -10,6 +10,7 @@
 #include "trace.h"
 
 #define SGTL5000_CHIP_ID             0x0000
+#define SGTL5000_CHIP_DIG_POWER      0x0002
 #define SGTL5000_CHIP_CLK_CTRL       0x0004
 #define SGTL5000_CHIP_I2S_CTRL       0x0006
 #define SGTL5000_CHIP_ADCDAC_CTRL    0x000e
@@ -26,11 +27,14 @@
 static void sgtl5000_register_reset_access(unsigned int offset,
                                            uint16_t *reset, uint16_t *ro)
 {
-    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 18-19, 21-33. */
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-19, 21-33. */
     *reset = 0;
     *ro = 0;
 
     switch (offset) {
+    case SGTL5000_CHIP_DIG_POWER:
+        *ro = 0xff80;
+        break;
     case SGTL5000_CHIP_CLK_CTRL:
         *reset = 0x0008;
         *ro = 0xffc0;

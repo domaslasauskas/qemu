@@ -30,6 +30,7 @@
 #define SGTL5000_ADDR 0x0a
 #define ST1633I_ADDR 0x55
 #define SGTL5000_CHIP_ID 0x0000
+#define SGTL5000_CHIP_DIG_POWER 0x0002
 #define SGTL5000_CHIP_CLK_CTRL 0x0004
 #define SGTL5000_CHIP_I2S_CTRL 0x0006
 #define SGTL5000_CHIP_ADCDAC_CTRL 0x000e
@@ -4460,6 +4461,7 @@ static void test_came_xts7_sgtl5000(void)
     QTestState *qts;
     IMXI2C i2c;
     const uint16_t control_words[] = { 0x1234, 0xabcd };
+    const uint16_t target_dig_power[] = { 0x0063 };
     const uint16_t target_clock_ctrl[] = { 0x0023 };
     const uint16_t target_i2s_ctrl[] = { 0x01b0 };
     const uint16_t power_value[] = { 0x57fb };
@@ -4476,6 +4478,7 @@ static void test_came_xts7_sgtl5000(void)
         uint16_t reset;
         uint16_t ro;
     } active_registers[] = {
+        { SGTL5000_CHIP_DIG_POWER, 0x0000, 0xff80 },
         { SGTL5000_CHIP_CLK_CTRL, 0x0008, 0xffc0 },
         { SGTL5000_CHIP_I2S_CTRL, 0x0010, 0xfe00 },
         { SGTL5000_CHIP_ADCDAC_CTRL, 0x020c, 0xfc00 },
@@ -4531,6 +4534,13 @@ static void test_came_xts7_sgtl5000(void)
 
     /* Start the ALSA control translation from documented reset defaults. */
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+
+    /* The target regmap reports CHIP_DIG_POWER=0x0063 during active streams. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_DIG_POWER,
+                       target_dig_power, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_DIG_POWER, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0063);
 
     /* Captured Linux configures 8 kHz playback through this control word. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL, target_clock_ctrl, 1);
@@ -4654,6 +4664,7 @@ static void test_came_xts7_sgtl5000(void)
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
     g_assert_nonnull(strstr(trace, "reg=0x0000 value=0xa011"));
+    g_assert_nonnull(strstr(trace, "reg=0x0002 value=0x0063"));
     g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x0023"));
     g_assert_nonnull(strstr(trace, "reg=0x0004 value=0x0034"));
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0x01b0"));
