@@ -42,6 +42,8 @@
 #define SGTL5000_CHIP_ANA_CTRL 0x0024
 #define SGTL5000_CHIP_MIC_CTRL 0x002a
 #define SGTL5000_CHIP_ANA_POWER 0x0030
+#define SGTL5000_CHIP_PLL_CTRL 0x0032
+#define SGTL5000_CHIP_CLK_TOP_CTRL 0x0034
 #define SGTL5000_MAX_REG_OFFSET 0x013a
 #define GPIO5_BASE 0x020ac000
 #define GPIO4_BASE 0x020a8000
@@ -4468,6 +4470,8 @@ static void test_came_xts7_sgtl5000(void)
     const uint16_t target_i2s_ctrl[] = { 0x01b0 };
     const uint16_t target_sss_ctrl[] = { 0x0010 };
     const uint16_t target_linreg_ctrl[] = { 0x0008 };
+    const uint16_t target_pll_ctrl[] = { 0x8312 };
+    const uint16_t target_clk_top_ctrl[] = { 0x0008 };
     const uint16_t power_value[] = { 0x57fb };
     const uint16_t all_ones[] = { 0xffff };
     const uint16_t target_dac_volume[] = { 0x5a5e };
@@ -4494,6 +4498,8 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_ANA_CTRL, 0x0111, 0xfe88 },
         { SGTL5000_CHIP_MIC_CTRL, 0x0000, 0xfc8c },
         { SGTL5000_CHIP_ANA_POWER, 0x7060, 0x0000 },
+        { SGTL5000_CHIP_PLL_CTRL, 0x5000, 0x0000 },
+        { SGTL5000_CHIP_CLK_TOP_CTRL, 0x0000, 0xf000 },
     };
     uint8_t id[2];
     uint8_t words[4];
@@ -4562,6 +4568,18 @@ static void test_came_xts7_sgtl5000(void)
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0010);
 
+    /* The captured driver configures the PLL divisor before PLL_POWERUP. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_PLL_CTRL, target_pll_ctrl, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_PLL_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x8312);
+    /* INPUT_FREQ_DIV2 is set in the captured clock-top control word. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_TOP_CTRL,
+                       target_clk_top_ctrl, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_TOP_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0008);
+
     /* The target regmap reports CHIP_DIG_POWER=0x0063 during active streams. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_DIG_POWER,
                        target_dig_power, 1);
@@ -4569,11 +4587,6 @@ static void test_came_xts7_sgtl5000(void)
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0063);
 
-    /* Captured Linux configures 8 kHz playback through this control word. */
-    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL, target_clock_ctrl, 1);
-    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, readback,
-                      sizeof(readback));
-    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0023);
     /* The captured codec configuration selects this I2S control word. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_I2S_CTRL,
                        target_i2s_ctrl, 1);
@@ -4658,6 +4671,12 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_cmphex(readback[0], ==, 0x57);
     g_assert_cmphex(readback[1], ==, 0xfb);
 
+    /* Driver powers the configured PLL before selecting it in CHIP_CLK_CTRL. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_CLK_CTRL, target_clock_ctrl, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_CLK_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0023);
+
     /* Out-of-window reads are zero and writes are discarded by policy. */
     sgtl5000_i2c_write(&i2c, SGTL5000_MAX_REG_OFFSET + 2, outside_value,
                        ARRAY_SIZE(outside_value));
@@ -4698,6 +4717,8 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x000a value=0xfffc"));
     g_assert_nonnull(strstr(trace, "reg=0x000a value=0x0010"));
     g_assert_nonnull(strstr(trace, "reg=0x0026 value=0x0008"));
+    g_assert_nonnull(strstr(trace, "reg=0x0032 value=0x8312"));
+    g_assert_nonnull(strstr(trace, "reg=0x0034 value=0x0008"));
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0x01cd"));
     g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x57fb"));
     g_assert_cmpuint(count_trace_events(trace,

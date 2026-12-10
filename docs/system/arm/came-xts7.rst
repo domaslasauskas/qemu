@@ -82,7 +82,7 @@ The machine-specific connections are:
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and a register-accurate
   control subset for ``CHIP_DIG_POWER``, ``CHIP_SSS_CTRL``,
   ``CHIP_LINREG_CTRL``, ``CHIP_CLK_CTRL``, ``CHIP_I2S_CTRL``,
-  ``CHIP_ADCDAC_CTRL``, DAC volume,
+  ``CHIP_PLL_CTRL``, ``CHIP_CLK_TOP_CTRL``, ``CHIP_ADCDAC_CTRL``, DAC volume,
   analog ADC/headphone controls, analog routing/zero-cross control and
   microphone gain. Reset values and documented read-only masks are modeled
   for those registers. The captured
@@ -701,6 +701,10 @@ Known limitations
   bits 15:7 are modeled, but power-domain effects are not.
   ``CHIP_LINREG_CTRL`` reads as ``0x0008`` at offset ``0x0026``; reset and RO
   bits 15:7 are modeled, but regulator and charge-pump effects are not.
+  ``CHIP_PLL_CTRL`` reads as ``0x8312`` at offset ``0x0032`` with its
+  documented reset modeled. ``CHIP_CLK_TOP_CTRL`` reads as ``0x0008`` at
+  offset ``0x0034`` with reset and RO bits 15:12 modeled. PLL lock and clock
+  generation are not modeled.
   ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
   read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.

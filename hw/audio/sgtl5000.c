@@ -22,6 +22,8 @@
 #define SGTL5000_CHIP_ANA_CTRL       0x0024
 #define SGTL5000_CHIP_MIC_CTRL       0x002a
 #define SGTL5000_CHIP_ANA_POWER      0x0030
+#define SGTL5000_CHIP_PLL_CTRL       0x0032
+#define SGTL5000_CHIP_CLK_TOP_CTRL   0x0034
 #define SGTL5000_MAX_REG_OFFSET      0x013a
 #define SGTL5000_REG_COUNT           (SGTL5000_MAX_REG_OFFSET / 2 + 1)
 #define SGTL5000_CHIP_ID_VALUE       0xa011
@@ -29,7 +31,7 @@
 static void sgtl5000_register_reset_access(unsigned int offset,
                                            uint16_t *reset, uint16_t *ro)
 {
-    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-33. */
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-35. */
     *reset = 0;
     *ro = 0;
 
@@ -74,6 +76,12 @@ static void sgtl5000_register_reset_access(unsigned int offset,
         break;
     case SGTL5000_CHIP_ANA_POWER:
         *reset = 0x7060;
+        break;
+    case SGTL5000_CHIP_PLL_CTRL:
+        *reset = 0x5000;
+        break;
+    case SGTL5000_CHIP_CLK_TOP_CTRL:
+        *ro = 0xf000;
         break;
     default:
         break;
