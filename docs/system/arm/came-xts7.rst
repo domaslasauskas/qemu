@@ -501,10 +501,15 @@ i.MX6 reference manual describes the GPU blocks but does not specify their
 internal Vivante register reset values or identify the target feature register
 contents. A separate open-source Linux driver implements a GC880 identification
 and software reset sequence, but that sequence does not establish this board's
-silicon readbacks or reset and clock effects. A read-only SSH query for target
-GPU state timed out. The GPU model remains unimplemented until target-matched
-register semantics can be established. Graphics command execution, memory
-translation and GPU interrupt causes are also unsupported.
+silicon readbacks or reset effects. The captured SDL clock driver declares the
+GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
+requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
+A read-only target clock summary shows the selector on PFD0, the GPU2D gate
+parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. This clock
+framework state does not prove usable GPU hardware or explain the remaining
+GPU-enabled boot stall. The GPU model remains unimplemented until target-matched
+internal register semantics are established. Graphics command execution,
+memory translation and GPU interrupt causes are also unsupported.
 
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
