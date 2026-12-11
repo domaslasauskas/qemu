@@ -46,6 +46,7 @@
 #define SGTL5000_CHIP_ANA_POWER 0x0030
 #define SGTL5000_CHIP_PLL_CTRL 0x0032
 #define SGTL5000_CHIP_CLK_TOP_CTRL 0x0034
+#define SGTL5000_CHIP_ANA_STATUS 0x0036
 #define SGTL5000_DAP_CTRL 0x0100
 #define SGTL5000_DAP_PEQ 0x0102
 #define SGTL5000_DAP_BASS_ENHANCE 0x0104
@@ -4523,6 +4524,7 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_ANA_POWER, 0x7060, 0x0000 },
         { SGTL5000_CHIP_PLL_CTRL, 0x5000, 0x0000 },
         { SGTL5000_CHIP_CLK_TOP_CTRL, 0x0000, 0xf000 },
+        { SGTL5000_CHIP_ANA_STATUS, 0x0000, 0xffff },
         { SGTL5000_DAP_CTRL, 0x0000, 0xffee },
         { SGTL5000_DAP_PEQ, 0x0000, 0xfff8 },
         { SGTL5000_DAP_BASS_ENHANCE, 0x0040, 0xfe8e },
@@ -4650,6 +4652,17 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_DAP_AVC_CTRL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x51ff);
+
+    /* Status bits have no modeled PLL/short-detect producer. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_ANA_STATUS,
+                       (uint16_t[]){ 0x0017 }, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_STATUS, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_STATUS, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
 
     /* Captured Linux sets CHIP_LINREG_CTRL.D_PROGRAMMING to 0x8. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_LINREG_CTRL,
@@ -4834,6 +4847,7 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x002e value=0x0404"));
     g_assert_nonnull(strstr(trace, "reg=0x0032 value=0x8312"));
     g_assert_nonnull(strstr(trace, "reg=0x0034 value=0x0008"));
+    g_assert_nonnull(strstr(trace, "reg=0x0036 value=0x0000"));
     g_assert_nonnull(strstr(trace, "reg=0x0104 value=0x0060"));
     g_assert_nonnull(strstr(trace, "reg=0x0124 value=0x0510"));
     g_assert_nonnull(strstr(trace, "reg=0x0124 value=0x51ff"));
@@ -4849,7 +4863,7 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x57fb"));
     g_assert_cmpuint(count_trace_events(trace,
                                        "sgtl5000_unimplemented"), ==, 4);
-    g_assert_cmpuint(count_trace_events(trace, "sgtl5000_reset"), ==, 3);
+    g_assert_cmpuint(count_trace_events(trace, "sgtl5000_reset"), ==, 4);
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);

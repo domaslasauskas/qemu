@@ -746,6 +746,10 @@ Known limitations
   documented reset modeled. ``CHIP_CLK_TOP_CTRL`` reads as ``0x0008`` at
   offset ``0x0034`` with reset and RO bits 15:12 modeled. PLL lock and clock
   generation are not modeled.
+  ``CHIP_ANA_STATUS`` at ``0x0036`` resets to zero and is read-only. The target
+  regmap reports ``0x0017``, including a PLL-lock indication and reserved low
+  bits that differ from the manual. QEMU does not synthesize PLL-lock or
+  headphone-short status.
   ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
   read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
