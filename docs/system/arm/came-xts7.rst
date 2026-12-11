@@ -461,7 +461,15 @@ and 17334925 TX bytes; its RX error counter is 4323. The matching SDIO driver
 is bound, but this snapshot does not identify the peer, associate the
 accumulated MMC IRQ count with Wi-Fi traffic, or show successful packet
 forwarding. The target lacks ``iwconfig`` and ``ifconfig``. These facts do not
-add firmware, HIP or packet behavior to the model. The
+add firmware, HIP or packet behavior to the model. Read-only module state shows
+``patch_mode=0``; the exact module describes this parameter as the initial
+patch mode, but neither its runtime mapping to the private firmware-selection
+byte nor a requested firmware path is exposed. The read-only
+``/proc/driver/unifi1`` report shows the running patch 1727 and HIP 9.1, with
+buffer geometry and cumulative SDIO-byte and card-interrupt counters. It does
+not report the requested XBV filename, transferred bytes per request, or
+card-side interrupt causes. No UniFi-specific debugfs entry is present. This
+does not identify the loaded image path or its transfer sequence. The
 clock/calendar model supports BCD time and date registers. Both remain partial
 models of their corresponding physical devices.
 
