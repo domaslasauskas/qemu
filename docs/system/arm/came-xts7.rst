@@ -757,6 +757,11 @@ Known limitations
   ``CHIP_SHORT_CTRL`` at ``0x003c`` resets to zero with reserved bits 15, 11
   and 7 read-only; the target reports zero and captured Linux writes zero.
   QEMU does not generate headphone short-detect status or analog trip events.
+  ``CHIP_PAD_STRENGTH`` at ``0x0014`` resets to ``0x015f``. Table 23 marks
+  bits 15:14 and defined drive fields 9:0 read/write; reserved bits 13:10 have
+  no access metadata and remain generic storage. Captured Linux writes
+  ``0x015f`` while target regmap debugfs reports ``0x035f``; this cache-visible
+  discrepancy is retained. QEMU does not model electrical pad-drive strength.
   ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
   read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.

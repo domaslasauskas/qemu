@@ -19,6 +19,7 @@
 #define SGTL5000_CHIP_LINE_OUT_VOL   0x002e
 #define SGTL5000_CHIP_ADCDAC_CTRL    0x000e
 #define SGTL5000_CHIP_DAC_VOL        0x0010
+#define SGTL5000_CHIP_PAD_STRENGTH   0x0014
 #define SGTL5000_CHIP_ANA_ADC_CTRL   0x0020
 #define SGTL5000_CHIP_ANA_HP_CTRL    0x0022
 #define SGTL5000_CHIP_ANA_CTRL       0x0024
@@ -53,7 +54,7 @@
 static void sgtl5000_register_reset_access(unsigned int offset,
                                            uint16_t *reset, uint16_t *ro)
 {
-    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-45, 49-59. */
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-23, 24-45, 49-59. */
     *reset = 0;
     *ro = 0;
 
@@ -78,6 +79,9 @@ static void sgtl5000_register_reset_access(unsigned int offset,
         break;
     case SGTL5000_CHIP_DAC_VOL:
         *reset = 0x3c3c;
+        break;
+    case SGTL5000_CHIP_PAD_STRENGTH:
+        *reset = 0x015f;
         break;
     case SGTL5000_CHIP_ANA_ADC_CTRL:
         *ro = 0xfe00;

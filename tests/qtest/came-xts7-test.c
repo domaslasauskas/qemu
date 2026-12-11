@@ -39,6 +39,7 @@
 #define SGTL5000_CHIP_LINE_OUT_VOL 0x002e
 #define SGTL5000_CHIP_ADCDAC_CTRL 0x000e
 #define SGTL5000_CHIP_DAC_VOL 0x0010
+#define SGTL5000_CHIP_PAD_STRENGTH 0x0014
 #define SGTL5000_CHIP_ANA_ADC_CTRL 0x0020
 #define SGTL5000_CHIP_ANA_HP_CTRL 0x0022
 #define SGTL5000_CHIP_ANA_CTRL 0x0024
@@ -4593,6 +4594,10 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_cmphex(id[0], ==, 0xa0);
     g_assert_cmphex(id[1], ==, 0x11);
 
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_PAD_STRENGTH, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x015f);
+
     /* SGTL5000_RESET: the active control defaults come from the data sheet. */
     for (i = 0; i < ARRAY_SIZE(active_registers); i++) {
         uint16_t expected;
@@ -4615,8 +4620,25 @@ static void test_came_xts7_sgtl5000(void)
                         expected);
     }
 
+    /* Table 23 documents these upper reserved bits as read/write. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_PAD_STRENGTH,
+                       (uint16_t[]){ 0xc15f }, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_PAD_STRENGTH, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0xc15f);
+
+    /* Captured Linux writes CHIP_PAD_STRENGTH=0x015f during probe. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_PAD_STRENGTH,
+                       (uint16_t[]){ 0x015f }, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_PAD_STRENGTH, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x015f);
+
     /* Start the ALSA control translation from documented reset defaults. */
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_PAD_STRENGTH, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x015f);
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_LINE_OUT_CTRL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
