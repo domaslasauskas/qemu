@@ -105,9 +105,11 @@ The machine-specific connections are:
   documented reset values and read-only masks from SGTL5000 Rev. 7, including
   ``CHIP_REF_CTRL`` VAG/bias/small-pop fields and AVC threshold and attack/decay
   rate register state. The conflicting
-  ``DAP_AVC_CTRL`` word remains generic. These registers expose state only: the
-  target's DAP enable bit is clear, and no DSP effects, AVC processing,
-  line-output signal or audio samples are generated. Analog
+  ``DAP_AVC_CTRL`` at ``0x0124`` resets to ``0x5100`` with RO mask
+  ``0x8cde`` from Table 56; captured Linux writes ``0x0510`` and regmap debugfs
+  shows that cache value. QEMU applies the documented RO bits; AVC processing,
+  line-output signal and audio samples are not modeled. These registers expose
+  state only: the target's DAP enable bit is clear, and no DSP effects, analog
   gain/routing, clocks, conversion and I2S audio data flow remain unmodeled.
   Captured ALSA controls and the regmap view do not prove analog output.
 * I2C2 address ``0x21``: ADV7280 main User-map control subset, reset and

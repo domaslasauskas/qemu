@@ -159,6 +159,10 @@ static void sgtl5000_register_reset_access(unsigned int offset,
         break;
     case SGTL5000_DAP_MIX_CHAN:
         break;
+    case SGTL5000_DAP_AVC_CTRL:
+        *reset = 0x5100;
+        *ro = 0x8cde;
+        break;
     case SGTL5000_DAP_AVC_THRESHOLD:
         *reset = 0x1473;
         break;
