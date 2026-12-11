@@ -148,10 +148,13 @@ The machine-specific connections are:
   policy.
 * I2C3 address ``0x55``: ST1633I probe registers, one injectable protocol-A
   contact with the captured four-byte stride, active-low GPIO1 pin 7 interrupt
-  and active-low GPIO4 pin 14 reset. Reset takes effect after GPIO4_14 is held
-  low for 1 us; a shorter pulse is ignored. The focused qtest covers pulse
-  qualification and reset of the report/register state. Migration preserves the
-  active contact, report coordinates and asserted GPIO interrupt.
+  and active-low GPIO4 pin 14 reset. The captured target reports
+  ``MAX_NUM_TOUCHES=1``; the ST1633i silicon itself supports up to five contacts,
+  but this model follows the target's one-contact configuration. Reset takes
+  effect after GPIO4_14 is held low for 1 us; a shorter pulse is ignored. The
+  focused qtest covers pulse qualification and reset of the report/register
+  state. Migration preserves the active contact, report coordinates and
+  asserted GPIO interrupt.
   The captured kernel registers the SITRONIX input device. Touch sensing and
   scan timing are not modeled.
 * GPIO5 pins 23 and 24: red and blue LEDs using QEMU's generic ``led`` device.
@@ -663,9 +666,11 @@ To start from the captured image and keep later guest writes in a raw file:
        -serial null -serial null -serial null -serial stdio
 
 The ST1633I child exposes QOM properties ``touch-active``, ``touch-x`` and
-``touch-y`` for one host-injected contact; coordinates are clamped to the
-captured 1024 by 600 panel. Its active report and IRQ are migration-tested at a
-completed I2C transaction boundary.
+``touch-y`` for one host-injected contact, matching the target's captured
+``MAX_NUM_TOUCHES=1`` setting; coordinates are clamped to the captured 1024 by
+600 panel. The ST1633i chip supports up to five contacts, but QEMU does not add
+those slots to this Came target model. Its active report and IRQ are
+migration-tested at a completed I2C transaction boundary.
 
 The shared SoC maps its ROM window, but this machine does not provide a
 firmware image or board flash contents for a ROM boot flow. The ARM Linux
@@ -774,10 +779,10 @@ Known limitations
   open-drain impedance; it uses a high inactive level. Analog lock detection,
   other interrupt causes, VST semantics, BT.656 output and IPU capture remain
   unmodeled. The captured kernel export has no successful ADV probe line. The
-  board display path is also unmodeled. The ST1633I reports
-  one host-injected contact but does not model capacitive sensing, scan timing,
-  gestures or multi-contact behavior. GPIO4_14 reset requires the 1 us low
-  pulse documented by the ST1633i datasheet.
+  board display path is also unmodeled. The ST1633I follows the target's
+  reported one-contact configuration; alternate panel/firmware contact counts,
+  capacitive sensing, scan timing and gestures are not modeled. GPIO4_14 reset
+  requires the 1 us low pulse documented by the ST1633i datasheet.
   The SGTL5000 I2C control interface and SSI1 are partial, as is the ASRC Linux
   initialization register subset. SSI1 models the captured probe controls and
   bounded TX FIFO0 storage/occupancy with a host shift stimulus, RX0/RX1
