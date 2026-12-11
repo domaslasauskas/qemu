@@ -462,6 +462,14 @@ the LDB DI0 root is enabled at 352 MHz. The sampled GIC IRQ38 count is
 cumulative and does not identify an IPU interrupt cause. The query did not
 read framebuffer pixels or reveal the framebuffer base address; this establishes
 configured scanout state, not QEMU pixel output or an active foreground overlay.
+The 1024x1200 virtual height provides two 1024x600 framebuffer pages. The
+captured Linux channel mapping uses IDMAC channel 23 for ``MEM_BG_SYNC`` and
+the driver marks individual buffers ready before waiting for a flip completion.
+QEMU currently stores CPMEM parameters but does not model IDMAC current-buffer
+or ready state. A CPMEM-only display surface would therefore select a page
+without evidence that it is the page currently scanned out. The display remains
+unrendered until channel selection, buffer readiness, and display fetch can be
+represented and verified together.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
