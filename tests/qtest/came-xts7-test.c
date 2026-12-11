@@ -48,6 +48,7 @@
 #define SGTL5000_CHIP_PLL_CTRL 0x0032
 #define SGTL5000_CHIP_CLK_TOP_CTRL 0x0034
 #define SGTL5000_CHIP_ANA_STATUS 0x0036
+#define SGTL5000_CHIP_SHORT_CTRL 0x003c
 #define SGTL5000_DAP_CTRL 0x0100
 #define SGTL5000_DAP_PEQ 0x0102
 #define SGTL5000_DAP_BASS_ENHANCE 0x0104
@@ -4528,6 +4529,7 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_PLL_CTRL, 0x5000, 0x0000 },
         { SGTL5000_CHIP_CLK_TOP_CTRL, 0x0000, 0xf000 },
         { SGTL5000_CHIP_ANA_STATUS, 0x0000, 0xffff },
+        { SGTL5000_CHIP_SHORT_CTRL, 0x0000, 0x8880 },
         { SGTL5000_DAP_CTRL, 0x0000, 0xffee },
         { SGTL5000_DAP_PEQ, 0x0000, 0xfff8 },
         { SGTL5000_DAP_BASS_ENHANCE, 0x0040, 0xfe8e },
@@ -4665,6 +4667,9 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_SHORT_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_REF_CTRL,
                        target_ref_ctrl, ARRAY_SIZE(target_ref_ctrl));
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
@@ -4675,6 +4680,9 @@ static void test_came_xts7_sgtl5000(void)
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_SHORT_CTRL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
 

@@ -28,6 +28,7 @@
 #define SGTL5000_CHIP_PLL_CTRL       0x0032
 #define SGTL5000_CHIP_CLK_TOP_CTRL   0x0034
 #define SGTL5000_CHIP_ANA_STATUS     0x0036
+#define SGTL5000_CHIP_SHORT_CTRL     0x003c
 #define SGTL5000_DAP_CTRL            0x0100
 #define SGTL5000_DAP_PEQ             0x0102
 #define SGTL5000_DAP_BASS_ENHANCE    0x0104
@@ -116,6 +117,9 @@ static void sgtl5000_register_reset_access(unsigned int offset,
         break;
     case SGTL5000_CHIP_ANA_STATUS:
         *ro = 0xffff;
+        break;
+    case SGTL5000_CHIP_SHORT_CTRL:
+        *ro = 0x8880;
         break;
     case SGTL5000_DAP_CTRL:
         *ro = 0xffee;

@@ -754,6 +754,9 @@ Known limitations
   ``CHIP_REF_CTRL`` at ``0x0028`` resets to zero with reserved bits 15:9
   read-only; the target reports ``0x0120``. Register fields are stored, but VAG
   voltage, analog bias and slow-ramp/pop effects are not modeled.
+  ``CHIP_SHORT_CTRL`` at ``0x003c`` resets to zero with reserved bits 15, 11
+  and 7 read-only; the target reports zero and captured Linux writes zero.
+  QEMU does not generate headphone short-detect status or analog trip events.
   ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
   read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
