@@ -149,9 +149,13 @@ The machine-specific connections are:
 
 The shared SoC also instantiates a separate partial i.MX6 GPC v1 model at
 ``0x020dc000``. It models IRQ mask registers IMR1–4 and the captured GPU/VPU
-power request and GPU PGC control/timing registers. It does not switch clocks,
-propagate resets, or change GPU/VPU power state. QEMU's existing GPCv2 model is
-for i.MX7 and i.MX6UL and is not used for this i.MX6Solo target.
+power request and GPU PGC control/timing registers. GPC_CNTR uses the
+Solo/DualLite manual reset value ``0x00100000``; bit 20 reads as one, bit 21
+stores the GPCIRQM interrupt/event-mask field, and request bits 1:0 self-clear.
+The mask is stored but not routed to interrupts in this model. The model does
+not switch clocks, route wake interrupts, produce PGC status, propagate resets,
+or change GPU/VPU power state. QEMU's existing GPCv2 model is for i.MX7 and
+i.MX6UL and is not used for this i.MX6Solo target.
 
 The shared SoC has a partial MMDC0 register model at ``0x021b0000``. It starts
 MDMISC and MAPSR from the captured boot DCD values and completes the Linux

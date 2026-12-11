@@ -18,6 +18,11 @@
 #define IMX6_GPC_GPU_PDNSCR           0x268
 #define IMX6_GPC_MMIO_SIZE            0x4000
 #define IMX6_GPC_REG_COUNT            (IMX6_GPC_MMIO_SIZE / sizeof(uint32_t))
+#define IMX6_GPC_CNTR_GPCIRQM         BIT(21)
+#define IMX6_GPC_CNTR_RESERVED_ONE    BIT(20)
+#define IMX6_GPC_CNTR_REQ_MASK        (BIT(1) | BIT(0))
+#define IMX6_GPC_CNTR_WRITE_MASK      (IMX6_GPC_CNTR_GPCIRQM | \
+                                       IMX6_GPC_CNTR_REQ_MASK)
 #define IMX6_GPC_GPU_PGC_CTRL_MASK    0x00000001
 #define IMX6_GPC_GPU_SEQ_MASK         0x00003f3f
 #define IMX6_GPC_GPU_VPU_PUP_REQ      BIT(1)
@@ -40,6 +45,15 @@ static uint64_t imx6_gpc_read_post(RegisterInfo *reg, uint64_t value)
     return value;
 }
 
+/* GPC_CNTR bit 20 reads as one, including state loaded from older migration. */
+static uint64_t imx6_gpc_cntr_read_post(RegisterInfo *reg, uint64_t value)
+{
+    value &= IMX6_GPC_CNTR_GPCIRQM | IMX6_GPC_CNTR_RESERVED_ONE;
+    value |= IMX6_GPC_CNTR_RESERVED_ONE;
+    trace_imx6_gpc_register_read(reg->access->addr, value);
+    return value;
+}
+
 static void imx6_gpc_write_post(RegisterInfo *reg, uint64_t value)
 {
     trace_imx6_gpc_register_write(reg->access->addr, value);
@@ -52,6 +66,8 @@ static void imx6_gpc_cntr_post_write(RegisterInfo *reg, uint64_t value)
 
     trace_imx6_gpc_register_write(reg->access->addr, value);
     *stored &= ~(IMX6_GPC_GPU_VPU_PUP_REQ | IMX6_GPC_GPU_VPU_PDN_REQ);
+    *stored &= IMX6_GPC_CNTR_GPCIRQM | IMX6_GPC_CNTR_RESERVED_ONE;
+    *stored |= IMX6_GPC_CNTR_RESERVED_ONE;
     trace_imx6_gpc_cntr_complete(value, *stored);
 }
 
@@ -124,6 +140,8 @@ static void imx6_gpc_reset(DeviceState *dev)
     memset(s->regs, 0, sizeof(s->regs));
     memset(s->unimp_reads, 0, sizeof(s->unimp_reads));
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
+    s->regs[IMX6_GPC_CNTR / sizeof(uint32_t)] =
+        IMX6_GPC_CNTR_RESERVED_ONE;
     trace_imx6_gpc_reset();
 }
 
@@ -132,7 +150,11 @@ static const RegisterAccessInfo imx6_gpc_known_regs[] = {
     {
         .name = "GPC_CNTR",
         .addr = IMX6_GPC_CNTR,
-        .post_read = imx6_gpc_read_post,
+        .ro = IMX6_GPC_CNTR_RESERVED_ONE,
+        .rsvd = ~(uint64_t)(IMX6_GPC_CNTR_WRITE_MASK |
+                            IMX6_GPC_CNTR_RESERVED_ONE),
+        .reset = IMX6_GPC_CNTR_RESERVED_ONE,
+        .post_read = imx6_gpc_cntr_read_post,
         .post_write = imx6_gpc_cntr_post_write,
     },
     /* GPC_IMR1_WRITE */
@@ -228,10 +250,23 @@ static void imx6_gpc_finalize(Object *obj)
     g_free(s->regs_info);
 }
 
+/* GPC v1 VMState predates the manual-backed CNTR masks. */
+static int imx6_gpc_post_load(void *opaque, int version_id)
+{
+    IMX6GPCState *s = opaque;
+    uint32_t *cntr = &s->regs[IMX6_GPC_CNTR / sizeof(uint32_t)];
+
+    (void)version_id;
+    *cntr = (*cntr & IMX6_GPC_CNTR_GPCIRQM) |
+            IMX6_GPC_CNTR_RESERVED_ONE;
+    return 0;
+}
+
 static const VMStateDescription vmstate_imx6_gpc = {
     .name = TYPE_IMX6_GPC,
     .version_id = 1,
     .minimum_version_id = 1,
+    .post_load = imx6_gpc_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IMX6GPCState, IMX6_GPC_REG_COUNT),
         VMSTATE_END_OF_LIST()

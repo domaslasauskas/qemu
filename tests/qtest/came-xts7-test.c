@@ -5098,8 +5098,8 @@ static void test_came_xts7_gpc(void)
                       "-trace enable=imx6_gpc_cntr_complete "
                       "-trace file=%s", trace_path);
 
-    /* GPC_RESET: zero is the deterministic model reset, not a TRM claim. */
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0);
+    /* GPC_CNTR reset is defined by the i.MX6Solo/DualLite Rev.3 manual. */
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
     /* GPC_IMR1_WRITE through GPC_IMR4_WRITE */
     for (i = 0; i < ARRAY_SIZE(imr_offsets); i++) {
         g_assert_cmphex(qtest_readl(qts, GPC_BASE + imr_offsets[i]), ==, 0);
@@ -5110,20 +5110,23 @@ static void test_came_xts7_gpc(void)
                         imr_values[i]);
     }
 
-    /* GPC_CNTR_POWER_REQUEST */
-    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00010001);
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
-    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00020002);
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00020000);
+    /* GPC_CNTR bit 20 reads one, bit 21 is GPCIRQM, bits 1:0 self-clear. */
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00200002);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00300000);
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00000001);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
 
-    /* Other CNTR bits pass through as emulator policy only. */
-    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00010000);
+    /* Reserved bits are ignored and the read-only-one bit cannot be cleared. */
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00300000);
+    qtest_writel(qts, GPC_BASE + GPC_CNTR, 0x00000000);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
     qtest_writeb(qts, GPC_BASE + GPC_CNTR, 0xff);
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
     qtest_writew(qts, GPC_BASE + GPC_CNTR, 0xffff);
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
     qtest_writel(qts, GPC_BASE + GPC_CNTR + 1, 0xffffffff);
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00010000);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
 
     /* PGC_GPU_CTRL_WRITE, PGC_GPU_PUPSCR_WRITE, PGC_GPU_PDNSCR_WRITE */
     qtest_writel(qts, GPC_BASE + GPC_GPU_PGC_CTRL, 0xffffffff);
@@ -5143,7 +5146,7 @@ static void test_came_xts7_gpc(void)
     g_assert_cmphex(qtest_readl(qts, GPC_BASE + 0x100), ==, 0);
 
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
-    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPC_BASE + GPC_CNTR), ==, 0x00100000);
     for (i = 0; i < ARRAY_SIZE(imr_offsets); i++) {
         g_assert_cmphex(qtest_readl(qts, GPC_BASE + imr_offsets[i]), ==, 0);
     }
@@ -5165,14 +5168,62 @@ static void test_came_xts7_gpc(void)
     g_assert_cmpuint(count_trace_events(trace,
                          "offset 0x100 is_write 1"), ==, 2);
     g_assert_cmpuint(count_trace_events(trace,
-                                        "imx6_gpc_cntr_complete"), ==, 3);
+                                        "imx6_gpc_cntr_complete"), ==, 4);
     g_assert_cmpuint(count_trace_events(trace,
-                                        "imx6_gpc_register_write"), ==, 10);
+                                        "imx6_gpc_register_write"), ==, 11);
     g_assert_nonnull(strstr(trace, "imx6_gpc_register_read"));
     g_assert_nonnull(strstr(trace, "imx6_gpc_reset"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
+}
+
+static void test_came_xts7_gpc_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    const char *legacy_binary = g_getenv("CAME_XTS7_GPC_LEGACY_QEMU");
+    g_autofree gchar *current_binary = g_strdup(g_getenv("QTEST_QEMU_BINARY"));
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-gpc-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    if (legacy_binary) {
+        g_assert_nonnull(current_binary);
+        g_setenv("QTEST_QEMU_BINARY", legacy_binary, TRUE);
+    }
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    if (legacy_binary) {
+        g_setenv("QTEST_QEMU_BINARY", current_binary, TRUE);
+        qtest_writel(src, GPC_BASE + GPC_CNTR, 0x80a5ffff);
+        g_assert_cmphex(qtest_readl(src, GPC_BASE + GPC_CNTR), ==,
+                        0x80a5fffc);
+    } else {
+        qtest_writel(src, GPC_BASE + GPC_CNTR, 0x00200003);
+        g_assert_cmphex(qtest_readl(src, GPC_BASE + GPC_CNTR), ==,
+                        0x00300000);
+    }
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, GPC_BASE + GPC_IMR4, 0xa55a0123);
+    pcf8563_migrate(src, dst, uri);
+
+    g_assert_cmphex(qtest_readl(dst, GPC_BASE + GPC_CNTR), ==, 0x00300000);
+    g_assert_cmphex(qtest_readl(dst, GPC_BASE + GPC_IMR4), ==, 0xa55a0123);
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, GPC_BASE + GPC_CNTR), ==, 0x00100000);
+    g_assert_cmphex(qtest_readl(dst, GPC_BASE + GPC_IMR4), ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
 }
 
 static void test_came_xts7_mmdc(void)
@@ -10707,6 +10758,8 @@ int main(int argc, char **argv)
                    test_came_xts7_adv7280_intrq_migration);
     qtest_add_func("came-xts7/sgtl5000", test_came_xts7_sgtl5000);
     qtest_add_func("came-xts7/gpc", test_came_xts7_gpc);
+    qtest_add_func("came-xts7/gpc-migration",
+                   test_came_xts7_gpc_migration);
     qtest_add_func("came-xts7/mmdc", test_came_xts7_mmdc);
     qtest_add_func("came-xts7/ssi1", test_came_xts7_ssi1);
     qtest_add_func("came-xts7/ssi1-irq", test_came_xts7_ssi1_irq);
