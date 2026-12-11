@@ -291,9 +291,9 @@ write bit self-clearing. Its register state does not clear or model a display
 processor pipe. Offsets outside the documented subsets below are logged as
 unimplemented. ``IPU_MEM_RST``
 at ``0x026000dc`` retains the 23 memory-enable bits and completes the
-documented START command synchronously. None of the IPU memories
-are modeled or cleared by that command. A read-only target probe after Linux
-initialization returned ``0x007fffff``. The shared IPU child stores the
+documented START command synchronously; enable bit 2 clears the stored CPMEM
+words. Other IPU memory banks are not modeled. A read-only target probe after
+Linux initialization returned ``0x007fffff``. The shared IPU child stores the
 documented DC map configuration words
 ``IPU_DC_MAP_CONF_0..26`` at IPU-relative offsets ``0x258108..0x258170``.
 Pointer words filter reserved bits 31 and 15; mapping-data words filter
@@ -382,10 +382,15 @@ The shared CCM derives the target-used LDB DI0 serializer-root clock
 separately from the divided IPU1 DI0
 pixel clock, which is connected to the partial IPU. The captured route produces
 352 MHz at the serializer root and 50,285,714 Hz at IPU1 DI0. These clock
-outputs do not configure or execute a display pipeline. IPU DMA, IDMAC, DMFC,
-DC/DI, framebuffer fetch, interrupt causes, LVDS bit serialization and
-electrical outputs, panel timing and rendered pixels remain unsupported, so
-this does not emulate the target's active 1024x600 display.
+outputs do not configure or execute a display pipeline. The IPUv3H CPMEM
+window stores the 160 rows of five 32-bit channel-parameter words at the
+documented 32-byte stride; reserved padding words remain unimplemented. The
+captured IPU driver writes and reads this memory while configuring framebuffer
+channels. ``IPU_MEM_RST`` clears this modeled CPMEM when enable bit 2 and START
+are written. CPMEM is storage only: IPU DMA, IDMAC scheduling, DMFC FIFO
+behavior, DC/DI execution, framebuffer fetch, flip IRQ causes, LVDS bit
+serialization and electrical outputs, panel timing and rendered pixels remain
+unsupported, so this does not emulate the target's active 1024x600 display.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
@@ -624,11 +629,13 @@ Known limitations
   unimplemented.
   ``DI0_SCR_CONF`` stores its documented screen-height field, but VSYNC
   calculation and anti-tearing behavior remain unsupported.
-  IPU registers beyond these subsets, DMA,
-  IDMAC, DMFC, DC/DI execution, interrupt causes and display output are not
-  modeled. ``IPU_MEM_RST`` does not clear modeled memory because no internal
-  IPU memories exist in this model. DC map words store configuration fields
-  only and do not perform pixel mapping. UGDE words store controls only; event
+  IPUv3H CPMEM provides sparse storage for 160 rows of five 32-bit words with
+  a 32-byte row stride. Reserved padding remains unimplemented; reset enable
+  bit 2 clears the stored parameter words. CPMEM does not execute channel
+  parameters. IPU registers beyond these subsets, DMA, IDMAC, DMFC, DC/DI
+  execution, interrupt causes and display output are not modeled. DC map words
+  store configuration fields only and do not perform pixel mapping. UGDE words
+  store controls only; event
   counters, triggers, priority arbitration and DC microcode remain unsupported.
 * IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
   plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
@@ -808,7 +815,8 @@ selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
 changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
 reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
-DC map pointer/data and target-observed UGDE register-0 storage/migration,
+CPMEM sparse channel-parameter storage/reset/migration, DC map pointer/data
+and target-observed UGDE register-0 storage/migration,
 DI0 base clock-generator field masks/reset/storage/migration,
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, the
 separate LDB DI0 serializer-root clock and its independent IPU/LDB gates,
@@ -832,8 +840,9 @@ References
 * Machine wiring: ``hw/arm/came-xts7.c``.
 * Shared SoC: ``hw/arm/fsl-imx6.c`` and ``include/hw/arm/fsl-imx6.h``.
 * Board verification: ``tests/qtest/came-xts7-test.c``.
-* IPUv3H register subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
-  §§38.5.1 (IPU_CONF), 38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
+* IPUv3H register and parameter-memory subsets: NXP i.MX 6Solo/6DualLite
+  Reference Manual, Rev. 3, §§38.4.2.10 (CPMEM), 38.5.1 (IPU_CONF),
+  38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
   38.5.194–195 (DI0 base clock generator), 38.5.197/206
   (DI0 sync-wave generator 2), 38.5.215 (DI0 data-wave generator),
   §§38.5.322–325 (DC_DISP_CONF1), 38.5.334–360 (DC map configuration),

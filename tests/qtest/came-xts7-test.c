@@ -130,6 +130,10 @@
 #define SSI1_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ssi1"
 #define SSI1_INPUT_CLOCK_QOM_PATH "/machine/soc/ssi1/ssi1"
 #define IPU1_BASE 0x02400000
+#define IPU1_CPMEM_BASE (IPU1_BASE + 0x00300000)
+#define IPU1_CPMEM_ROW_STRIDE 0x20
+#define IPU1_CPMEM_LAST_WORD \
+    (IPU1_CPMEM_BASE + 159 * IPU1_CPMEM_ROW_STRIDE + 16)
 #define IPU1_CONF (IPU1_BASE + 0x00200000)
 #define IPU1_CONF_MASK 0xfe401fef
 #define IPU1_DISP_GEN (IPU1_BASE + 0x00200000 + 0x000000c4)
@@ -8496,6 +8500,105 @@ static void test_came_xts7_ipu_conf(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_ipu_cpmem(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-cpmem-XXXXXX", &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M -d unimp,guest_errors "
+                      "-trace enable=imx6_ipu_cpmem_read "
+                      "-trace enable=imx6_ipu_cpmem_write "
+                      "-trace enable=imx6_ipu_unimplemented "
+                      "-trace enable=imx6_ipu_reset -trace file=%s",
+                      trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE + 4), ==, 0);
+    qtest_writel(qts, IPU1_CPMEM_BASE, 0x12345678);
+    qtest_writel(qts, IPU1_CPMEM_BASE + 4, 0x89abcdef);
+    qtest_writel(qts, IPU1_CPMEM_BASE + IPU1_CPMEM_ROW_STRIDE,
+                 0x0badc0de);
+    qtest_writel(qts, IPU1_CPMEM_BASE + 2 * IPU1_CPMEM_ROW_STRIDE,
+                 0xfeedface);
+    qtest_writel(qts, IPU1_CPMEM_LAST_WORD, 0x76543210);
+    qtest_writeb(qts, IPU1_CPMEM_BASE, 0x55);
+    g_assert_cmphex(qtest_readb(qts, IPU1_CPMEM_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE), ==, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE + 4), ==, 0x89abcdef);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE +
+                                IPU1_CPMEM_ROW_STRIDE), ==, 0x0badc0de);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE +
+                                2 * IPU1_CPMEM_ROW_STRIDE), ==, 0xfeedface);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_LAST_WORD), ==, 0x76543210);
+
+    qtest_writel(qts, IPU1_CPMEM_BASE + 0x14, 0x11223344);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE + 0x14), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE + 0x1400), ==, 0);
+
+    qtest_writel(qts, IPU1_MEM_RST, IPU1_MEM_RST_START | BIT(1));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE), ==, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_LAST_WORD), ==, 0x76543210);
+
+    qtest_writel(qts, IPU1_MEM_RST, IPU1_MEM_RST_START | BIT(2));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_LAST_WORD), ==, 0);
+
+    qtest_writel(qts, IPU1_CPMEM_BASE, 0x55aa55aa);
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    g_assert_cmphex(qtest_readl(qts, IPU1_CPMEM_BASE), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace, "imx6_ipu_cpmem_read"), >=, 9);
+    g_assert_cmpuint(count_trace_events(trace, "imx6_ipu_cpmem_write"), >=, 6);
+    g_assert_cmpuint(count_trace_events(trace,
+                                        "imx6_ipu_unimplemented"), ==, 3);
+    g_assert_nonnull(strstr(trace, "unimplemented write at offset 0x300014"));
+    g_assert_nonnull(strstr(trace, "unimplemented read at offset 0x300014"));
+    g_assert_nonnull(strstr(trace, "unimplemented read at offset 0x301400"));
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ipu_cpmem_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-cpmem-migration-XXXXXX", &path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IPU1_CPMEM_BASE + 4, 0x12345678);
+    qtest_writel(src, IPU1_CPMEM_LAST_WORD, 0x87654321);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CPMEM_BASE + 4), ==, 0x12345678);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CPMEM_LAST_WORD), ==, 0x87654321);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_conf_migration(void)
 {
     gchar *path = NULL;
@@ -10396,6 +10499,9 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/pwm-irq-migration",
                    test_came_xts7_pwm_irq_migration);
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
+    qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
+    qtest_add_func("came-xts7/ipu-cpmem-migration",
+                   test_came_xts7_ipu_cpmem_migration);
     qtest_add_func("came-xts7/ipu-conf-migration",
                    test_came_xts7_ipu_conf_migration);
     qtest_add_func("came-xts7/ipu-disp-gen",

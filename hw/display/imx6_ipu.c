@@ -11,6 +11,13 @@
 #include "trace.h"
 
 #define IPU_CM_BASE             0x00200000
+#define IPU_CPMEM_BASE          (IPU_CM_BASE + 0x00100000)
+#define IPU_CPMEM_ROW_COUNT     160
+#define IPU_CPMEM_ROW_STRIDE    0x20
+#define IPU_CPMEM_WORDS_PER_ROW 5
+#define IPU_CPMEM_SIZE          (IPU_CPMEM_ROW_COUNT * IPU_CPMEM_ROW_STRIDE)
+#define IPU_CPMEM_WORD_COUNT    (IPU_CPMEM_ROW_COUNT * \
+                                 IPU_CPMEM_WORDS_PER_ROW)
 #define IPU_CONF                0x00000000
 #define IPU_CONF_RW_MASK        0xfe401fef
 #define IPU_DISP_GEN            0x000000c4
@@ -79,6 +86,8 @@ struct IMX6IPUState {
 
     MemoryRegion container;
     MemoryRegion unimplemented;
+    MemoryRegion cpmem_mr;
+    uint32_t cpmem[IPU_CPMEM_WORD_COUNT];
     RegisterInfo conf_reg_info;
     uint32_t conf;
     RegisterInfo disp_gen_reg_info;
@@ -143,6 +152,76 @@ struct IMX6IPUState {
 static const MemoryRegionOps imx6_ipu_register_ops = {
     .read = register_read_memory,
     .write = register_write_memory,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+        .unaligned = false,
+    },
+    .impl = {
+        .min_access_size = 4,
+        .max_access_size = 4,
+        .unaligned = false,
+    },
+};
+
+static uint64_t imx6_ipu_unimplemented_read(void *opaque, hwaddr offset,
+                                            unsigned size);
+static void imx6_ipu_unimplemented_write(void *opaque, hwaddr offset,
+                                         uint64_t value, unsigned size);
+
+static bool imx6_ipu_cpmem_index(hwaddr offset, unsigned *index)
+{
+    unsigned int row, word;
+
+    if (offset >= IPU_CPMEM_SIZE || (offset & 3)) {
+        return false;
+    }
+
+    row = offset / IPU_CPMEM_ROW_STRIDE;
+    word = (offset % IPU_CPMEM_ROW_STRIDE) / sizeof(uint32_t);
+    if (word >= IPU_CPMEM_WORDS_PER_ROW) {
+        return false;
+    }
+
+    *index = row * IPU_CPMEM_WORDS_PER_ROW + word;
+    return true;
+}
+
+static uint64_t imx6_ipu_cpmem_read(void *opaque, hwaddr offset,
+                                    unsigned size)
+{
+    IMX6IPUState *s = IMX6_IPU(opaque);
+    unsigned int index;
+
+    if (!imx6_ipu_cpmem_index(offset, &index)) {
+        return imx6_ipu_unimplemented_read(opaque, IPU_CPMEM_BASE + offset,
+                                           size);
+    }
+
+    trace_imx6_ipu_cpmem_read(offset, s->cpmem[index]);
+    return s->cpmem[index];
+}
+
+static void imx6_ipu_cpmem_write(void *opaque, hwaddr offset, uint64_t value,
+                                 unsigned size)
+{
+    IMX6IPUState *s = IMX6_IPU(opaque);
+    unsigned int index;
+
+    if (!imx6_ipu_cpmem_index(offset, &index)) {
+        imx6_ipu_unimplemented_write(opaque, IPU_CPMEM_BASE + offset, value,
+                                     size);
+        return;
+    }
+
+    s->cpmem[index] = value;
+    trace_imx6_ipu_cpmem_write(offset, value);
+}
+
+static const MemoryRegionOps imx6_ipu_cpmem_ops = {
+    .read = imx6_ipu_cpmem_read,
+    .write = imx6_ipu_cpmem_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = {
         .min_access_size = 4,
@@ -232,6 +311,17 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     }
 }
 
+static uint64_t imx6_ipu_mem_rst_pre_write(RegisterInfo *reg, uint64_t value)
+{
+    IMX6IPUState *s = IMX6_IPU(reg->opaque);
+
+    if ((value & IPU_MEM_RST_START) && (value & BIT(2))) {
+        memset(s->cpmem, 0, sizeof(s->cpmem));
+    }
+
+    return value & ~IPU_MEM_RST_START;
+}
+
 static const RegisterAccessInfo imx6_ipu_conf_access[] = {
     {
         .name = "IPU_CONF",
@@ -259,9 +349,8 @@ static const RegisterAccessInfo imx6_ipu_mem_rst_access[] = {
         /* This register array is mapped at IPU_CM_BASE + IPU_MEM_RST. */
         .addr = 0,
         .rsvd = ~((uint64_t)(IPU_MEM_RST_ENABLE_MASK | IPU_MEM_RST_START)),
-        /* The command completes immediately; no internal memories are modeled. */
-        .w1c = IPU_MEM_RST_START,
         .reset = 0,
+        .pre_write = imx6_ipu_mem_rst_pre_write,
         .post_write = imx6_ipu_register_write_post,
     },
 };
@@ -640,6 +729,7 @@ static void imx6_ipu_reset(DeviceState *dev)
     register_reset(&s->di0_scr_conf_reg_info);
     memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
+    memset(s->cpmem, 0, sizeof(s->cpmem));
     trace_imx6_ipu_reset();
 }
 
@@ -694,6 +784,9 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
     if (version_id < 21) {
         /* Older streams treated DI0_DW_GEN_1 as unimplemented. */
         s->di0_dw_gen1 = 0;
+    }
+    if (version_id < 22) {
+        memset(s->cpmem, 0, sizeof(s->cpmem));
     }
     if (version_id < 13) {
         /* Older streams treated this step-repeat word as unimplemented. */
@@ -753,6 +846,11 @@ static void imx6_ipu_init(Object *obj)
                           FSL_IMX6_IPU_1_SIZE);
     memory_region_add_subregion_overlap(&s->container, 0,
                                         &s->unimplemented, 0);
+
+    memory_region_init_io(&s->cpmem_mr, obj, &imx6_ipu_cpmem_ops, s,
+                          "imx6-ipu-cpmem", IPU_CPMEM_SIZE);
+    memory_region_add_subregion_overlap(&s->container, IPU_CPMEM_BASE,
+                                        &s->cpmem_mr, 1);
 
     reg_array = register_init_block32(DEVICE(obj), imx6_ipu_conf_access,
                                       ARRAY_SIZE(imx6_ipu_conf_access),
@@ -1017,7 +1115,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 21,
+    .version_id = 22,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -1035,6 +1133,8 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_ARRAY_V(dc_disp_conf1, IMX6IPUState,
                                IPU_DC_DISP_CONF1_COUNT, 20),
         VMSTATE_UINT32_V(di0_dw_gen1, IMX6IPUState, 21),
+        VMSTATE_UINT32_ARRAY_V(cpmem, IMX6IPUState,
+                               IPU_CPMEM_WORD_COUNT, 22),
         VMSTATE_UINT32_V(di0_clkgen0, IMX6IPUState, 7),
         VMSTATE_UINT32_V(di0_clkgen1, IMX6IPUState, 7),
         VMSTATE_UINT32_V(di0_general, IMX6IPUState, 8),

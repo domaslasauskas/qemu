@@ -11,6 +11,8 @@ xenfb_input_connected(void *xendev, int abs_pointer_wanted) "%p abs %d"
 
 # imx6_ipu.c
 imx6_ipu_register_write(uint64_t offset, uint64_t value) "IPU register write offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_ipu_cpmem_read(uint64_t offset, uint64_t value) "CPMEM read offset 0x%" PRIx64 " value 0x%" PRIx64
+imx6_ipu_cpmem_write(uint64_t offset, uint64_t value) "CPMEM write offset 0x%" PRIx64 " value 0x%" PRIx64
 imx6_ipu_unimplemented(uint64_t offset, bool is_write, uint64_t value) "unimplemented offset 0x%" PRIx64 " write %d value 0x%" PRIx64
 imx6_ipu_reset(void) "reset"
 
