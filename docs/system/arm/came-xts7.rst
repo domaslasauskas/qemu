@@ -39,8 +39,10 @@ The CAAM at ``0x02100000`` remains an unimplemented SoC peripheral. The target
 has its ``caam`` controller driver and both ``caam_jr`` job-ring drivers bound;
 ``/proc/crypto`` lists CAAM-backed algorithms, and the accumulated IRQ count
 shows two interrupts on job ring 0 and none on ring 1 in the captured sample.
-These observations establish target use but do not identify the completed
-jobs or descriptor results. In QEMU's captured Linux boot, reads through the
+The driver bindings and registered algorithms do not establish that any
+cryptographic descriptor completed successfully; the IRQ counters are
+cumulative and do not identify a descriptor or its result. In QEMU's captured
+Linux boot, reads through the
 placeholder return an all-zero CAAM ID and both job rings fail their reset
 flush, so the Linux drivers do not initialize a usable job ring. The i.MX6
 secure-memory address ``0x00100000`` is currently a read-only ROM region; this
