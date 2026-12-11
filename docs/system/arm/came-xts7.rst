@@ -26,6 +26,15 @@ identity. Its USB PLL3 and PLL7 control words at ``0x020c8010`` and
 powered, matching the captured Linux driver's lock poll. This stores control
 and status state only; it does not generate PLL clocks or model lock time.
 
+The target's captured device tree disables all four USB controller nodes.
+Read-only inspection of the physical unit finds the USBMISC platform driver
+bound and both USB PHY devices present, but no USB controller platform device
+or USB interrupt. The USBNC register block at ``0x02184800`` is not modeled;
+the captured USB children therefore do not run the Linux per-controller
+USBMISC register callbacks. The shared USB core and PHY devices remain available.
+Enabling USB in a guest still requires the USBNC register subset and board
+connector, role, and power behavior.
+
 The CAAM at ``0x02100000`` remains an unimplemented SoC peripheral. The target
 has its ``caam`` controller driver and both ``caam_jr`` job-ring drivers bound;
 ``/proc/crypto`` lists CAAM-backed algorithms, and the accumulated IRQ count
