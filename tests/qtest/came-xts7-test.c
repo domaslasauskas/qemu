@@ -1267,6 +1267,116 @@ static void test_came_xts7_sdio(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_sdio_uf60xx_bootstrap(void)
+{
+    static const struct {
+        uint32_t address;
+        uint16_t value;
+    } clock_setup[] = {
+        { 0x1f038, 0x00ff },
+        { 0x1f018, 0x1fff },
+        { 0x1f44a, 0x001f },
+        { 0x1f008, 0x00ff },
+        { 0x1f004, 0x0fff },
+    };
+    QTestState *qts = qtest_init("-machine came-xts7");
+    uint32_t response;
+    unsigned int i;
+
+    came_xts7_sdio_prepare_function1(qts);
+
+    for (i = 0; i < ARRAY_SIZE(clock_setup); i++) {
+        uint32_t address = clock_setup[i].address;
+        uint16_t value = clock_setup[i].value;
+
+        response = came_xts7_sdio_fn1_cmd52(qts, true, address, value);
+        g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                                    SDIO_R5_OUT_OF_RANGE), ==, 0);
+        response = came_xts7_sdio_fn1_cmd52(qts, true, address + 1,
+                                             value >> 8);
+        g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_FUNCTION_NUMBER |
+                                    SDIO_R5_OUT_OF_RANGE), ==, 0);
+        response = came_xts7_sdio_fn1_cmd52(qts, false, address, 0);
+        g_assert_cmphex(response & 0xff, ==, value & 0xff);
+        response = came_xts7_sdio_fn1_cmd52(qts, false, address + 1, 0);
+        g_assert_cmphex(response & 0xff, ==, value >> 8);
+    }
+
+    /* UF60xx aliases MAILBOX2 to the SDIO HIP handshake. */
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f09a, 0x34);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f09b, 0x12);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09a, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x34);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09b, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x12);
+
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f03a, 0xcd);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f03b, 0xab);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f03a, 0);
+    g_assert_cmphex(response & 0xff, ==, 0xcd);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f03b, 0);
+    g_assert_cmphex(response & 0xff, ==, 0xab);
+
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f096, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f098, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f09c, 0x9a);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f09d, 0x78);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09c, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x9a);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09d, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x78);
+
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f03c, 0x78);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f03d, 0x56);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f03c, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x78);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f03d, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x56);
+
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f03e, 0);
+    g_assert_cmphex(response & SDIO_R5_OUT_OF_RANGE, !=, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f03e, 0xff);
+    g_assert_cmphex(response & SDIO_R5_ERROR, !=, 0);
+
+    /* Function disable resets the firmware mailboxes used by the driver. */
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x02 << 9), SDIO_CMD(52));
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x02 << 9) | 0x02, SDIO_CMD(52));
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09a, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+
+    /* CCCR ABORT function reset must clear the same firmware mailboxes. */
+    response = came_xts7_sdio_fn1_cmd52(qts, true, 0x1f09a, 0x5a);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    came_xts7_sdio_command(qts,
+        SDIO_CMD52_WRITE | (0x06 << 9) | 0x08, SDIO_CMD(52));
+    came_xts7_sdio_prepare_function1(qts);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09a, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+
+    qtest_system_reset(qts);
+    came_xts7_sdio_prepare_function1(qts);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f09a, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f03c, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(qts, false, 0x1f038, 0);
+    g_assert_cmphex(response & 0xff, ==, 0);
+
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_sdio_window(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7");
@@ -3586,6 +3696,10 @@ static void test_came_xts7_sdio_window_migration(void)
         came_xts7_sdio_window_argument(0x8000, sizeof(dmem_data), true),
         (uint8_t *)dmem_data, sizeof(dmem_data), true);
     g_assert_cmphex(response & (SDIO_R5_ERROR | SDIO_R5_OUT_OF_RANGE), ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(src, true, 0x1f038, 0x5a);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
+    response = came_xts7_sdio_fn1_cmd52(src, true, 0x1f098, 0xa5);
+    g_assert_cmphex(response & SDIO_R5_ERROR, ==, 0);
 
     qtest_qom_set_uint32(src, CSR_UNIFI_SDIO_QOM_PATH,
                          "pending-functions", 0x02);
@@ -3602,6 +3716,10 @@ static void test_came_xts7_sdio_window_migration(void)
                     0x2345);
     g_assert_cmphex(came_xts7_sdio_read_window_page(dst, 0x1f15c), ==,
                     0x6789);
+    response = came_xts7_sdio_fn1_cmd52(dst, false, 0x1f038, 0);
+    g_assert_cmphex(response & 0xff, ==, 0x5a);
+    response = came_xts7_sdio_fn1_cmd52(dst, false, 0x1f098, 0);
+    g_assert_cmphex(response & 0xff, ==, 0xa5);
     response = came_xts7_sdio_window_transfer(dst,
         came_xts7_sdio_window_argument(0x4000, sizeof(actual), false),
         actual, sizeof(actual), false);
@@ -10179,6 +10297,8 @@ int main(int argc, char **argv)
                    test_came_xts7_anatop_usb_plls_migration);
     qtest_add_func("came-xts7/sdio", test_came_xts7_sdio);
     qtest_add_func("came-xts7/sdio-window", test_came_xts7_sdio_window);
+    qtest_add_func("came-xts7/sdio-uf60xx-bootstrap",
+                   test_came_xts7_sdio_uf60xx_bootstrap);
     qtest_add_func("came-xts7/sdio-block", test_came_xts7_sdio_block);
     qtest_add_func("came-xts7/sdio-irq", test_came_xts7_sdio_irq);
     qtest_add_func("came-xts7/sdio-irq-migration",

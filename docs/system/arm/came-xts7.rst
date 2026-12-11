@@ -442,7 +442,13 @@ a pending function and the guest enables it in CCCR ``IENx``. The interrupt
 status and signal-enable gates use the existing SDHCI model. Physical valid
 selector limits and memory extents, firmware download, loader execution,
 HIP/shared-buffer behavior, firmware-generated causes, interrupt-period
-timing, WLAN packets and networking remain unmodeled. The
+timing, WLAN packets and networking remain unmodeled. For the UF60xx identity,
+the card accepts the five documented clock-startup register words and stores
+debug command, processor-select, and four mailbox words. MAILBOX2 aliases the
+SDIO HIP handshake and clears when function 1 is reset. These accesses do not
+start clocks or processors; firmware is not executed and the untouched MAILBOX1
+default is zero, so Linux normal-init still cannot complete wireless
+initialization. Guest writes to mailbox words are retained as register state. The
 ``pending-functions`` QOM property is a host-side stimulus for qtest and
 controlled experiments. A supplied eMMC root-partition image contains six
 CSR UniFi firmware files whose hashes match an earlier live-target inventory.

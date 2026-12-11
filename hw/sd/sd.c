@@ -215,6 +215,17 @@ struct SDState {
 #define CSR_UNIFI_VERSION_HI 0x1fd03
 #define CSR_UNIFI_WINDOW2_PAGE 0x1f15a
 #define CSR_UNIFI_WINDOW3_PAGE 0x1f15c
+#define CSR_UNIFI_DBG_EMU_CMD 0x1f03a
+#define CSR_UNIFI_HOST_PROC_SELECT 0x1f03c
+#define CSR_UNIFI_MAILBOX0 0x1f096
+#define CSR_UNIFI_MAILBOX1 0x1f098
+#define CSR_UNIFI_MAILBOX2 0x1f09a
+#define CSR_UNIFI_MAILBOX3 0x1f09c
+#define CSR_UNIFI_CLOCK_REG_COUNT 5
+#define CSR_UNIFI_MAILBOX0_INDEX (CSR_UNIFI_CLOCK_REG_COUNT + 2)
+#define CSR_UNIFI_MAILBOX_COUNT 4
+#define CSR_UNIFI_DIRECT_REG_COUNT (CSR_UNIFI_CLOCK_REG_COUNT + 2 + \
+                                    CSR_UNIFI_MAILBOX_COUNT)
 #define CSR_UNIFI_WINDOW2_BASE 0x4000
 #define CSR_UNIFI_WINDOW3_BASE 0x8000
 #define CSR_UNIFI_PAGE_SIZE 0x1000
@@ -247,6 +258,7 @@ typedef struct CsrUniFiState {
     bool irq_asserted;
     uint16_t window2_page;
     uint16_t window3_page;
+    uint16_t direct_regs[CSR_UNIFI_DIRECT_REG_COUNT];
     uint32_t program_page_count;
     uint32_t program_page_capacity;
     uint32_t *program_page_index;
@@ -256,6 +268,29 @@ typedef struct CsrUniFiState {
     uint32_t *dmem_page_index;
     CsrUniFiMemoryPage *dmem_pages;
 } CsrUniFiState;
+
+static const uint32_t csr_unifi_direct_reg_addrs[] = {
+    0x1f038, 0x1f018, 0x1f44a, 0x1f008, 0x1f004,
+    CSR_UNIFI_DBG_EMU_CMD, CSR_UNIFI_HOST_PROC_SELECT,
+    CSR_UNIFI_MAILBOX0, CSR_UNIFI_MAILBOX1, CSR_UNIFI_MAILBOX2,
+    CSR_UNIFI_MAILBOX3,
+};
+
+static uint16_t *csr_unifi_direct_reg(CsrUniFiState *s, uint32_t address,
+                                      unsigned *byte_offset)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(csr_unifi_direct_reg_addrs); i++) {
+        uint32_t base = csr_unifi_direct_reg_addrs[i];
+
+        if (address == base || address == base + 1) {
+            *byte_offset = address - base;
+            return &s->direct_regs[i];
+        }
+    }
+    return NULL;
+}
 
 static bool csr_unifi_fn1_version_access(uint32_t address, size_t length,
                                          bool increment, bool write);
@@ -386,6 +421,48 @@ static bool csr_unifi_fn1_window_access_valid(uint32_t address, size_t length,
     return address + last < base + CSR_UNIFI_PAGE_SIZE;
 }
 
+static bool csr_unifi_fn1_direct_access_valid(uint32_t address, size_t length,
+                                              bool increment)
+{
+    size_t i;
+
+    if (!length || (increment && length > 2) ||
+        length - 1 > UINT32_MAX - address) {
+        return false;
+    }
+    if (!increment) {
+        unsigned int j;
+
+        for (j = 0; j < ARRAY_SIZE(csr_unifi_direct_reg_addrs); j++) {
+            uint32_t base = csr_unifi_direct_reg_addrs[j];
+
+            if (length == 1 &&
+                (address == base || address == base + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    for (i = 0; i < length; i++) {
+        uint32_t current = address + i;
+        bool valid = false;
+        unsigned int j;
+
+        for (j = 0; j < ARRAY_SIZE(csr_unifi_direct_reg_addrs); j++) {
+            uint32_t base = csr_unifi_direct_reg_addrs[j];
+
+            if (current == base || current == base + 1) {
+                valid = true;
+                break;
+            }
+        }
+        if (!valid) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool csr_unifi_fn1_page_register_access_valid(uint32_t address,
                                                      size_t length,
                                                      bool increment)
@@ -404,6 +481,7 @@ static bool csr_unifi_fn1_cmd52_access_valid(uint32_t address, bool write)
         return !write;
     }
     return csr_unifi_fn1_page_register_access_valid(address, 1, true) ||
+           csr_unifi_fn1_direct_access_valid(address, 1, true) ||
            csr_unifi_fn1_window_access_valid(address, 1, true);
 }
 
@@ -416,6 +494,7 @@ static bool csr_unifi_fn1_cmd53_access_valid(uint32_t address, size_t length,
     }
     return csr_unifi_fn1_page_register_access_valid(address, length,
                                                      increment) ||
+           csr_unifi_fn1_direct_access_valid(address, length, increment) ||
            csr_unifi_fn1_window_access_valid(address, length, increment);
 }
 
@@ -3560,10 +3639,19 @@ static uint8_t csr_unifi_f0_read(CsrUniFiState *s, uint32_t address)
     return 0xff;
 }
 
+static void csr_unifi_reset_mailboxes(CsrUniFiState *s)
+{
+    memset(&s->direct_regs[CSR_UNIFI_MAILBOX0_INDEX], 0,
+           CSR_UNIFI_MAILBOX_COUNT * sizeof(s->direct_regs[0]));
+}
+
 static void csr_unifi_f0_write(CsrUniFiState *s, uint32_t address,
                                uint8_t value)
 {
     if (address == 0x02) {              /* IOEx */
+        if (s->function_enabled && !(value & 0x02)) {
+            csr_unifi_reset_mailboxes(s);
+        }
         s->cccr[0x02] = value & 0x02;
         s->cccr[0x03] = s->cccr[0x02];  /* IORx: function becomes ready */
         s->function_enabled = !!(s->cccr[0x02] & 0x02);
@@ -3574,6 +3662,7 @@ static void csr_unifi_f0_write(CsrUniFiState *s, uint32_t address,
         /* Ignore writes to the read-only pending interrupt bits. */
     } else if (address == 0x06) {       /* ABORT */
         if (value & 0x08) {
+            csr_unifi_reset_mailboxes(s);
             s->function_enabled = false;
             s->selected = false;
             s->cccr[0x02] = 0;
@@ -3607,12 +3696,18 @@ static bool csr_unifi_fn1_version_access(uint32_t address, size_t length,
 static uint8_t csr_unifi_fn1_read(CsrUniFiState *s, uint32_t address)
 {
     CsrUniFiMemoryPage *page;
+    uint16_t *reg;
+    unsigned int byte_offset;
 
     if (address == CSR_UNIFI_VERSION_LO) {
         return 0x22;
     }
     if (address == CSR_UNIFI_VERSION_HI) {
         return 0x3a;
+    }
+    reg = csr_unifi_direct_reg(s, address, &byte_offset);
+    if (reg) {
+        return byte_offset ? *reg >> 8 : *reg & 0xff;
     }
     if (address == CSR_UNIFI_WINDOW2_PAGE) {
         return s->window2_page & 0xff;
@@ -3655,7 +3750,19 @@ static void csr_unifi_fn1_write(CsrUniFiState *s, uint32_t address,
                                 uint8_t value)
 {
     CsrUniFiMemoryPage *page;
+    uint16_t *reg;
     uint16_t previous;
+    unsigned int byte_offset;
+
+    reg = csr_unifi_direct_reg(s, address, &byte_offset);
+    if (reg) {
+        if (byte_offset) {
+            *reg = (*reg & 0x00ff) | (value << 8);
+        } else {
+            *reg = (*reg & 0xff00) | value;
+        }
+        return;
+    }
 
     if (address == CSR_UNIFI_WINDOW2_PAGE ||
         address == CSR_UNIFI_WINDOW2_PAGE + 1) {
@@ -3748,6 +3855,7 @@ static void csr_unifi_reset(DeviceState *dev)
     csr_unifi_reset_sdio(s);
     s->window2_page = 0;
     s->window3_page = 0;
+    memset(s->direct_regs, 0, sizeof(s->direct_regs));
     csr_unifi_free_memory_pages(&s->program_pages, &s->program_page_count,
                                 &s->program_page_capacity,
                                 &s->program_page_index);
@@ -4064,6 +4172,7 @@ static int csr_unifi_pre_load(void *opaque)
 
     s->window2_page = 0;
     s->window3_page = 0;
+    memset(s->direct_regs, 0, sizeof(s->direct_regs));
     csr_unifi_free_memory_pages(&s->program_pages, &s->program_page_count,
                                 &s->program_page_capacity,
                                 &s->program_page_index);
@@ -4096,7 +4205,7 @@ static int csr_unifi_post_load(void *opaque, int version_id)
 
 static const VMStateDescription csr_unifi_vmstate = {
     .name = TYPE_CSR_UNIFI_SDIO,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .pre_load = csr_unifi_pre_load,
     .post_load = csr_unifi_post_load,
@@ -4114,6 +4223,8 @@ static const VMStateDescription csr_unifi_vmstate = {
         VMSTATE_UINT8_V(irq_pending, CsrUniFiState, 2),
         VMSTATE_UINT16_V(window2_page, CsrUniFiState, 3),
         VMSTATE_UINT16_V(window3_page, CsrUniFiState, 3),
+        VMSTATE_UINT16_ARRAY_V(direct_regs, CsrUniFiState,
+                               CSR_UNIFI_DIRECT_REG_COUNT, 4),
         VMSTATE_SINGLE(program_page_count, CsrUniFiState, 3,
                        vmstate_info_csr_unifi_page_count, uint32_t),
         VMSTATE_STRUCT_VARRAY_ALLOC(program_pages, CsrUniFiState,
