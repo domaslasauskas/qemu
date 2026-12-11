@@ -307,6 +307,18 @@ waiting for its flip interrupt. The current QEMU diagnostic also logs an
 ``ipu_task_thread`` NULL-pointer Oops after DMFC normal-mode setup; a current
 read-only target ``dmesg`` probe did not contain a matching Oops or DMFC line.
 The cause and this difference remain unresolved.
+The shared IPU child stores CSI1 compander control and selected constants at
+IPU-relative offsets ``0x238028..0x238064`` (physical ``0x02638028`` through
+``0x02638064``). This follows the captured Linux driver's IPUv3H ``0x200000``
+base fixup plus CSI1's ``0x38000`` register base and the manual's CSI1 offset.
+Constant words expose the two documented 9-bit fields; the control word is
+reserved and reads zero. These registers reset to zero and migrate in VMState
+v24. The register contract is qtest-covered. Round160 and Round162 QEMU
+diagnostic logs report writes at offset ``0x380028`` without the driver's base
+fixup; this address mismatch is unresolved, and neither run accesses these
+CSI1 words at ``0x238028``. They are not claimed as active target behavior.
+This does not implement companding, camera capture, sensor input, CSI timing,
+IDMAC, or camera DMA; those remain unsupported.
 The shared IPU child stores the
 documented DC map configuration words
 ``IPU_DC_MAP_CONF_0..26`` at IPU-relative offsets ``0x258108..0x258170``.
@@ -650,7 +662,10 @@ Known limitations
   their definition words and GENERAL1/GENERAL2/IC_CTRL fields store CPU-visible
   configuration only; FIFO allocation, arbitration, IDMAC requests and
   transfers remain unsupported. The DMFC read-channel, status and alternate
-  registers remain unimplemented. IPU registers beyond these subsets, DMA,
+  registers remain unimplemented. CSI1 CPD control and selected compander
+  constants store documented fields at the Linux-mapped address; active target
+  use remains unresolved. Processing and camera capture remain unsupported.
+  IPU registers beyond these subsets, DMA,
   IDMAC, DC/DI execution, interrupt causes and display output are not modeled.
   The current diagnostic logs an ``ipu_task_thread`` NULL-pointer Oops after
   DMFC normal-mode setup; the current Unit111 dmesg probe has no matching Oops

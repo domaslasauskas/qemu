@@ -92,6 +92,18 @@
 #define IPU_DMFC_GENERAL1_RW_MASK 0x01fffe63
 #define IPU_DMFC_GENERAL2_RW_MASK 0x1fff1fff
 #define IPU_DMFC_IC_CTRL_RW_MASK 0xfffffff7
+#define IPU_CSI1_BASE           (IPU_CM_BASE + 0x00038000)
+#define IPU_CSI1_CPD_CTRL       (IPU_CSI1_BASE + 0x28)
+#define IPU_CSI1_CPD_RC_0       (IPU_CSI1_BASE + 0x2c)
+#define IPU_CSI1_CPD_RC_1       (IPU_CSI1_BASE + 0x30)
+#define IPU_CSI1_CPD_RC_2       (IPU_CSI1_BASE + 0x34)
+#define IPU_CSI1_CPD_RC_3       (IPU_CSI1_BASE + 0x38)
+#define IPU_CSI1_CPD_RC_4       (IPU_CSI1_BASE + 0x3c)
+#define IPU_CSI1_CPD_GRC_1      (IPU_CSI1_BASE + 0x60)
+#define IPU_CSI1_CPD_GRC_2      (IPU_CSI1_BASE + 0x64)
+#define IPU_CSI1_CPD_REG_COUNT  6
+#define IPU_CSI1_CPD_GRC_COUNT  2
+#define IPU_CSI1_CPD_CONST_MASK 0x01ff01ff
 #define IPU_UNIMP_WORDS         (FSL_IMX6_IPU_1_SIZE / 4 / 64)
 
 struct IMX6IPUState {
@@ -103,6 +115,10 @@ struct IMX6IPUState {
     uint32_t cpmem[IPU_CPMEM_WORD_COUNT];
     RegisterInfo dmfc_reg_info[IPU_DMFC_REG_COUNT];
     uint32_t dmfc[IPU_DMFC_REG_COUNT];
+    RegisterInfo csi1_cpd_reg_info[IPU_CSI1_CPD_REG_COUNT];
+    uint32_t csi1_cpd[IPU_CSI1_CPD_REG_COUNT];
+    RegisterInfo csi1_grc_reg_info[IPU_CSI1_CPD_GRC_COUNT];
+    uint32_t csi1_grc[IPU_CSI1_CPD_GRC_COUNT];
     RegisterInfo conf_reg_info;
     uint32_t conf;
     RegisterInfo disp_gen_reg_info;
@@ -260,10 +276,18 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     uintptr_t data_start = (uintptr_t)&s->dc_map_data[0];
     uintptr_t conf1_start = (uintptr_t)&s->dc_disp_conf1[0];
     uintptr_t dmfc_start = (uintptr_t)&s->dmfc[0];
+    uintptr_t csi1_cpd_start = (uintptr_t)&s->csi1_cpd[0];
+    uintptr_t csi1_grc_start = (uintptr_t)&s->csi1_grc[0];
 
     if (data_addr >= dmfc_start &&
         data_addr < dmfc_start + sizeof(s->dmfc)) {
         offset = IPU_DMFC_BASE + data_addr - dmfc_start;
+    } else if (data_addr >= csi1_cpd_start &&
+               data_addr < csi1_cpd_start + sizeof(s->csi1_cpd)) {
+        offset = IPU_CSI1_CPD_CTRL + data_addr - csi1_cpd_start;
+    } else if (data_addr >= csi1_grc_start &&
+               data_addr < csi1_grc_start + sizeof(s->csi1_grc)) {
+        offset = IPU_CSI1_CPD_GRC_1 + data_addr - csi1_grc_start;
     } else if (data == &s->disp_gen) {
         offset = IPU_DISP_GEN;
     } else if (data == &s->mem_rst) {
@@ -396,6 +420,36 @@ static const RegisterAccessInfo imx6_ipu_dmfc_access[] = {
                     IPU_DMFC_GENERAL2_RW_MASK, 0),
     IPU_DMFC_ACCESS("DMFC_IC_CTRL", IPU_DMFC_IC_CTRL,
                     IPU_DMFC_IC_CTRL_RW_MASK, 0x00000002),
+};
+
+static const RegisterAccessInfo imx6_ipu_csi1_cpd_access[] = {
+    { .name = "CSI1_CPD_CTRL", .addr = 0x00,
+      .rsvd = UINT32_MAX, .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+    { .name = "CSI1_CPD_RC_0", .addr = 0x04,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+    { .name = "CSI1_CPD_RC_1", .addr = 0x08,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+    { .name = "CSI1_CPD_RC_2", .addr = 0x0c,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+    { .name = "CSI1_CPD_RC_3", .addr = 0x10,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+    { .name = "CSI1_CPD_RC_4", .addr = 0x14,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+};
+
+static const RegisterAccessInfo imx6_ipu_csi1_grc_access[] = {
+    { .name = "CSI1_CPD_GRC_1", .addr = 0x00,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
+    { .name = "CSI1_CPD_GRC_2", .addr = 0x04,
+      .rsvd = ~((uint64_t)IPU_CSI1_CPD_CONST_MASK), .reset = 0,
+      .post_write = imx6_ipu_register_write_post },
 };
 
 #define IPU_DC_MAP_PTR_ACCESS(index) \
@@ -743,6 +797,12 @@ static void imx6_ipu_reset(DeviceState *dev)
     for (unsigned int i = 1; i < IPU_DMFC_REG_COUNT; i++) {
         register_reset(&s->dmfc_reg_info[i]);
     }
+    for (unsigned int i = 0; i < IPU_CSI1_CPD_REG_COUNT; i++) {
+        register_reset(&s->csi1_cpd_reg_info[i]);
+    }
+    for (unsigned int i = 0; i < IPU_CSI1_CPD_GRC_COUNT; i++) {
+        register_reset(&s->csi1_grc_reg_info[i]);
+    }
     for (unsigned int i = 0; i < IPU_DC_MAP_PTR_COUNT; i++) {
         register_reset(&s->dc_map_ptr_reg_info[i]);
     }
@@ -792,6 +852,11 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
         s->dmfc[5] = 0x00000003;
         s->dmfc[6] = 0;
         s->dmfc[7] = 0x00000002;
+    }
+    if (version_id < 24) {
+        /* Earlier streams did not carry the captured CSI1 compander setup. */
+        memset(s->csi1_cpd, 0, sizeof(s->csi1_cpd));
+        memset(s->csi1_grc, 0, sizeof(s->csi1_grc));
     }
     if (version_id < 3) {
         /* Older streams treated this offset as unimplemented and read as 0. */
@@ -937,6 +1002,22 @@ static void imx6_ipu_init(Object *obj)
                                       &imx6_ipu_register_ops, false,
                                       IPU_DMFC_REG_COUNT * sizeof(uint32_t));
     memory_region_add_subregion_overlap(&s->container, IPU_DMFC_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_csi1_cpd_access,
+                                      ARRAY_SIZE(imx6_ipu_csi1_cpd_access),
+                                      s->csi1_cpd_reg_info, s->csi1_cpd,
+                                      &imx6_ipu_register_ops, false, 0x18);
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_CSI1_CPD_CTRL,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_csi1_grc_access,
+                                      ARRAY_SIZE(imx6_ipu_csi1_grc_access),
+                                      s->csi1_grc_reg_info, s->csi1_grc,
+                                      &imx6_ipu_register_ops, false, 0x08);
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_CSI1_CPD_GRC_1,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj),
                                       imx6_ipu_dc_map_ptr_access,
@@ -1178,7 +1259,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 23,
+    .version_id = 24,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -1200,6 +1281,10 @@ static const VMStateDescription vmstate_imx6_ipu = {
                                IPU_CPMEM_WORD_COUNT, 22),
         VMSTATE_UINT32_ARRAY_V(dmfc, IMX6IPUState,
                                IPU_DMFC_REG_COUNT, 23),
+        VMSTATE_UINT32_ARRAY_V(csi1_cpd, IMX6IPUState,
+                               IPU_CSI1_CPD_REG_COUNT, 24),
+        VMSTATE_UINT32_ARRAY_V(csi1_grc, IMX6IPUState,
+                               IPU_CSI1_CPD_GRC_COUNT, 24),
         VMSTATE_UINT32_V(di0_clkgen0, IMX6IPUState, 7),
         VMSTATE_UINT32_V(di0_clkgen1, IMX6IPUState, 7),
         VMSTATE_UINT32_V(di0_general, IMX6IPUState, 8),
