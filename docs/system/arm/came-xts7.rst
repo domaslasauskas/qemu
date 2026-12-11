@@ -97,14 +97,15 @@ The machine-specific connections are:
   ``input-locked`` stimulus supplies digital lock transitions for testing;
   it does not model analog detection. The raw ``intrq-level-high`` test
   property overrides the derived output. VST remains a raw GPIO stimulus.
-  A read-only survey of Unit111 on 2026-12-03 found the Linux ``adv7180``
-  driver bound and ``/dev/video0`` registered as ``Mxc Camera``. V4L2 reports
-  ``CSI IC MEM: ok`` and a 288x352 YU12 default capture format with a 720x576
-  crop, but zero read buffers; the sampled IPU and ADV7280 interrupt counters
-  did not change over two seconds. The target has no ``/dev/media0`` graph.
-  This confirms control-driver binding and capture-node registration, not an
-  active analog input or video stream. ADV7280 decode, BT.656, and the IPU
-  capture path remain unsupported.
+  Read-only Unit111 surveys on 2026-12-03 and 2026-12-11 find the Linux
+  ``adv7180`` I2C driver bound and ``/dev/video0`` registered as ``Mxc Camera``.
+  The latest V4L2 query reports ``CSI IC MEM`` as input 0, a 288x352 YU12
+  default capture format with a 720x576 crop, and zero read buffers; no process
+  was using ``/dev/video0`` and the target has no ``/dev/media0`` graph. The
+  captured Linux driver defines ``CSI IC MEM`` as its default input-table label;
+  the label and registered node do not prove an active input or stream. The
+  nonzero historical IPU/GPIO interrupt counts do not establish camera frames.
+  ADV7280 decode, BT.656, and the IPU capture path remain unsupported.
   I2C is unavailable during the approximately 2 ms
   software reset and while RESET_N is asserted. Tests honor ADI's recommended
   5 ms wait before register access after reset; that recommendation is not
