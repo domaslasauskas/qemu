@@ -307,6 +307,17 @@ waiting for its flip interrupt. The current QEMU diagnostic also logs an
 ``ipu_task_thread`` NULL-pointer Oops after DMFC normal-mode setup; a current
 read-only target ``dmesg`` probe did not contain a matching Oops or DMFC line.
 The cause and this difference remain unresolved.
+The shared IPU child also stores the 15 documented interrupt-enable words
+``IPU_INT_CTRL_1..15`` at physical ``0x0260003c..0x02600074``. They reset
+to zero, read reserved fields as zero and preserve writable enable bits across
+migration (VMState v25). This models control-register storage only: IPU
+interrupt status, cause generation, routing and GIC signaling remain
+unsupported. The target's observed IPU error interrupt count does not identify
+which source asserted it. CTRL9 bits 28:26 are modeled as stored enable bits,
+following the captured Linux driver's initialization and the target's live
+readback of ``0xdc000001``. The manual also says writing one clears each bit;
+the target probe did not test that write behavior, so this wording remains an
+unverified nuance documented in the Round164 register contract.
 The shared IPU child stores CSI1 compander control and selected constants at
 IPU-relative offsets ``0x238028..0x238064`` (physical ``0x02638028`` through
 ``0x02638064``). This follows the captured Linux driver's IPUv3H ``0x200000``
@@ -665,7 +676,12 @@ Known limitations
   registers remain unimplemented. CSI1 CPD control and selected compander
   constants store documented fields at the Linux-mapped address; active target
   use remains unresolved. Processing and camera capture remain unsupported.
-  IPU registers beyond these subsets, DMA,
+  IPU interrupt-enable words ``IPU_INT_CTRL_1..15`` store documented
+  writable bits only; CTRL9 bits 28:26 follow the stored-enable behavior seen
+  in the captured Linux driver and live target readback. The manual's separate
+  write-one-to-clear wording remains unverified. Interrupt status and all
+  IPU-generated interrupt causes remain unimplemented. IPU registers beyond
+  these subsets, DMA,
   IDMAC, DC/DI execution, interrupt causes and display output are not modeled.
   The current diagnostic logs an ``ipu_task_thread`` NULL-pointer Oops after
   DMFC normal-mode setup; the current Unit111 dmesg probe has no matching Oops

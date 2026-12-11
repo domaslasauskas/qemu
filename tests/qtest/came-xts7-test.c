@@ -130,6 +130,8 @@
 #define SSI1_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ssi1"
 #define SSI1_INPUT_CLOCK_QOM_PATH "/machine/soc/ssi1/ssi1"
 #define IPU1_BASE 0x02400000
+#define IPU1_INT_CTRL_BASE (IPU1_BASE + 0x0020003c)
+#define IPU1_INT_CTRL(n) (IPU1_INT_CTRL_BASE + ((n) - 1) * 4)
 #define IPU1_CPMEM_BASE (IPU1_BASE + 0x00300000)
 #define IPU1_CPMEM_ROW_STRIDE 0x20
 #define IPU1_CPMEM_LAST_WORD \
@@ -8596,6 +8598,74 @@ static void test_came_xts7_ipu_dmfc(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_int_ctrl(void)
+{
+    static const uint32_t masks[15] = {
+        0xbffeff2f, 0x001fff02, 0xbffeff2f, 0x001fff02,
+        0xbffeff2f, 0x001fff02, 0xbf8fffff, 0x00181e02,
+        0xdc000001, 0x777f000f, 0x0670182f, 0x0007ffff,
+        0xbffeff2f, 0x001fff02, UINT32_MAX,
+    };
+    gchar *path = NULL;
+    gchar *uri;
+    gchar *trace_path = NULL;
+    gchar *trace;
+    int fd;
+    QTestState *qts;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-int-ctrl-trace-XXXXXX",
+                         &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=imx6_ipu_int_ctrl_write "
+                      "-trace file=%s", trace_path);
+
+    /*
+     * Interrupt-control reset, writable-state, and reserved-zero readback;
+     * no interrupt causes are generated.
+     */
+    for (unsigned int i = 0; i < ARRAY_SIZE(masks); i++) {
+        hwaddr addr = IPU1_INT_CTRL(i + 1);
+
+        g_assert_cmphex(qtest_readl(qts, addr), ==, 0);
+        qtest_writel(qts, addr, UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, addr), ==, masks[i]);
+    }
+    qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
+    for (unsigned int i = 0; i < ARRAY_SIZE(masks); i++) {
+        g_assert_cmphex(qtest_readl(qts, IPU1_INT_CTRL(i + 1)), ==, 0);
+    }
+    qtest_quit(qts);
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_cmpuint(count_trace_events(trace,
+                                       "imx6_ipu_int_ctrl_write"),
+                     >=, 15);
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+
+    fd = g_file_open_tmp("came-xts7-ipu-int-ctrl-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    qts = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(qts, IPU1_INT_CTRL(5), 0x81234567);
+    pcf8563_migrate(qts, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_INT_CTRL(5)), ==,
+                    0x81234567 & masks[4]);
+    qtest_quit(dst);
+    qtest_quit(qts);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_csi1_cpd(void)
 {
     gchar *path = NULL;
@@ -10657,6 +10727,8 @@ int main(int argc, char **argv)
                    test_came_xts7_pwm_irq_migration);
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
     qtest_add_func("came-xts7/ipu-dmfc", test_came_xts7_ipu_dmfc);
+    qtest_add_func("came-xts7/ipu-int-ctrl",
+                   test_came_xts7_ipu_int_ctrl);
     qtest_add_func("came-xts7/ipu-csi1-cpd",
                    test_came_xts7_ipu_csi1_cpd);
     qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
