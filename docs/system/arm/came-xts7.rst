@@ -160,8 +160,15 @@ This does not implement DDR timing, refresh, self-refresh or physical power
 behavior. MMDC1 and MMDC0 registers outside that subset remain unimplemented.
 
 The shared SoC also maps a partial i.MX6 IOMUXC GPR child at ``0x020e0000``.
-It stores the documented GPR2 LDB control fields and GPR3 LVDS source selectors,
-and the SD4_DAT1 mux selector at ``0x344``. The live target reads GPR2 as
+It stores GPR0 and GPR1 with the Rev.3 reset values and writable/read-only/
+reserved masks, including the GPR1 MIPI IPU1/IPU2 gasket-versus-IOMUX
+selectors at bits 19 and 20, the documented GPR2 LDB control fields, GPR3 LVDS
+source selectors, and the SD4_DAT1 mux selector at ``0x344``. GPR0/GPR1 selector,
+interrupt, PCIe and EIM fields are storage only; they do not route clocks or
+DMA, generate interrupts or alter memory decode. The live target reads GPR0 as
+``0x00000000`` and GPR1 as ``0x48441005``; the latter differs from its manual
+reset value by setting TEST_POWERDOWN and GINT (bits 18 and 12); SYS_INT
+(bit 14) is clear. It reads GPR2 as
 ``0x00000221``, GPR3 as ``0x01e00000``, and selects SD4_DAT1 ALT2 for PWM3.
 The shared PWM3 output is routed to a logical SD4_DAT1 enabled/value pair only
 while ALT2 is selected. The same child models the SD4_DAT1 pad-control register
@@ -690,8 +697,9 @@ Known limitations
   store configuration fields only and do not perform pixel mapping. UGDE words
   store controls only; event
   counters, triggers, priority arbitration and DC microcode remain unsupported.
-* IOMUXC GPR support includes GPR2 LDB-control and GPR3 LVDS-source selectors,
-  plus SD4_DAT1 mux ``0x344`` and pad-control state ``0x72c``. The CCM models
+* IOMUXC GPR support includes GPR0/GPR1 storage, GPR2 LDB-control and GPR3
+  LVDS-source selectors, plus SD4_DAT1 mux ``0x344`` and pad-control state
+  ``0x72c``. The CCM models
   the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
   clock route, including its divider and gates. The target root is 352 MHz and
   IPU1 DI0 is 50,285,714 Hz. PWM3 is logically routed to SD4_DAT1 for ALT2;
@@ -874,7 +882,8 @@ and target-observed UGDE register-0 storage/migration,
 DI0 base clock-generator field masks/reset/storage/migration,
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, the
 separate LDB DI0 serializer-root clock and its independent IPU/LDB gates,
-parent/divider changes, reset and migration, and IOMUXC GPR2/GPR3 reset, masks,
+parent/divider changes, reset and migration, and IOMUXC GPR0/GPR1/GPR2/GPR3
+reset, masks,
 LVDS selectors, unsupported-offset logging and
 migration behavior; the SD4_DAT1 mux reset, ALT2 PWM3 route, ALT1/ALT5
 disconnection and reset behavior; and the SD4_DAT1 pad-control register reset,
