@@ -532,9 +532,13 @@ byte nor a requested firmware path is exposed. The read-only
 buffer geometry and cumulative SDIO-byte and card-interrupt counters. It does
 not report the requested XBV filename, transferred bytes per request, or
 card-side interrupt causes. No UniFi-specific debugfs entry is present. This
-does not identify the loaded image path or its transfer sequence. The
-clock/calendar model supports BCD time and date registers. Both remain partial
-models of their corresponding physical devices.
+does not identify the loaded image path or its transfer sequence. A fresh
+Round167 read-only SSH snapshot again verified the installed ``ap.xbv`` and
+``staonly.xbv`` files by SHA-256 against the archived target copies; it still
+does not expose which file the driver requested or what bytes reached the
+card. This adds firmware-file provenance, not a card-side response contract.
+The clock/calendar model supports BCD time and date registers. Both remain
+partial models of their corresponding physical devices.
 
 Boot options
 ------------
