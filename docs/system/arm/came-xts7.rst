@@ -294,6 +294,20 @@ at ``0x026000dc`` retains the 23 memory-enable bits and completes the
 documented START command synchronously; enable bit 2 clears the stored CPMEM
 words. Other IPU memory banks are not modeled. A read-only target probe after
 Linux initialization returned ``0x007fffff``. The shared IPU child stores the
+DMFC write-channel, display-processor-channel, channel-definition, GENERAL1,
+GENERAL2 and IC_CTRL configuration words at ``0x02660004..0x0266001c`` with
+the documented reset values and reserved-bit masks. This covers the captured
+Linux driver's register programming and read-modify-write setup. The DMFC
+configuration words do not execute FIFO allocation, arbitration, IDMAC
+requests or transfers; the DMFC read-channel register and status/alternate
+registers remain unimplemented. VMState v23 carries these words, and streams
+from earlier versions initialize them to their documented reset values. The
+captured framebuffer still times out
+waiting for its flip interrupt. The current QEMU diagnostic also logs an
+``ipu_task_thread`` NULL-pointer Oops after DMFC normal-mode setup; a current
+read-only target ``dmesg`` probe did not contain a matching Oops or DMFC line.
+The cause and this difference remain unresolved.
+The shared IPU child stores the
 documented DC map configuration words
 ``IPU_DC_MAP_CONF_0..26`` at IPU-relative offsets ``0x258108..0x258170``.
 Pointer words filter reserved bits 31 and 15; mapping-data words filter
@@ -632,8 +646,16 @@ Known limitations
   IPUv3H CPMEM provides sparse storage for 160 rows of five 32-bit words with
   a 32-byte row stride. Reserved padding remains unimplemented; reset enable
   bit 2 clears the stored parameter words. CPMEM does not execute channel
-  parameters. IPU registers beyond these subsets, DMA, IDMAC, DMFC, DC/DI
-  execution, interrupt causes and display output are not modeled. DC map words
+  parameters. DMFC write-channel/display-processor-channel configuration,
+  their definition words and GENERAL1/GENERAL2/IC_CTRL fields store CPU-visible
+  configuration only; FIFO allocation, arbitration, IDMAC requests and
+  transfers remain unsupported. The DMFC read-channel, status and alternate
+  registers remain unimplemented. IPU registers beyond these subsets, DMA,
+  IDMAC, DC/DI execution, interrupt causes and display output are not modeled.
+  The current diagnostic logs an ``ipu_task_thread`` NULL-pointer Oops after
+  DMFC normal-mode setup; the current Unit111 dmesg probe has no matching Oops
+  line. Its cause and the difference from hardware remain unresolved.
+  DC map words
   store configuration fields only and do not perform pixel mapping. UGDE words
   store controls only; event
   counters, triggers, priority arbitration and DC microcode remain unsupported.
@@ -815,7 +837,8 @@ selected PFD2 gate disable/enable, invalid PFD fractions, parent divider
 changes, reset and clock migration, PWM3 counter progression/prescaling/wrap,
 reset, gated-clock pause/resume, POUTC output transitions and migration,
 IPUv3H ``IPU_CONF`` mask/reset/placeholder and migration behavior, the
-CPMEM sparse channel-parameter storage/reset/migration, DC map pointer/data
+CPMEM sparse channel-parameter storage/reset/migration, DMFC configuration
+register reset/masks/storage/migration, DC map pointer/data
 and target-observed UGDE register-0 storage/migration,
 DI0 base clock-generator field masks/reset/storage/migration,
 CCM-to-IPU1 DI0 clock route, PFD/divider/gate changes and clock migration, the
@@ -847,7 +870,8 @@ References
   (DI0 sync-wave generator 2), 38.5.215 (DI0 data-wave generator),
   §§38.5.322–325 (DC_DISP_CONF1), 38.5.334–360 (DC map configuration),
   38.5.361 and 38.5.365 (UGDE event-register-0 control
-  words); Linux IPUv3 Common Module and display drivers.
+  words), 38.5.384–390 (DMFC configuration registers); Linux IPUv3 Common
+  Module and display drivers.
 * CCM display-clock subset: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §18.6.9, §18.6.12, §18.6.14, §18.7.17 and pp. 804–806; NXP Linux 3.14.28
   ``arch/arm/mach-imx/clk-imx6q.c``.

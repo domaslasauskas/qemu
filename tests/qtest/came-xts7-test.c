@@ -136,6 +136,14 @@
     (IPU1_CPMEM_BASE + 159 * IPU1_CPMEM_ROW_STRIDE + 16)
 #define IPU1_CONF (IPU1_BASE + 0x00200000)
 #define IPU1_CONF_MASK 0xfe401fef
+#define IPU1_DMFC_BASE (IPU1_BASE + 0x00260000)
+#define IPU1_DMFC_WR_CHAN (IPU1_DMFC_BASE + 0x04)
+#define IPU1_DMFC_WR_CHAN_DEF (IPU1_DMFC_BASE + 0x08)
+#define IPU1_DMFC_DP_CHAN (IPU1_DMFC_BASE + 0x0c)
+#define IPU1_DMFC_DP_CHAN_DEF (IPU1_DMFC_BASE + 0x10)
+#define IPU1_DMFC_GENERAL1 (IPU1_DMFC_BASE + 0x14)
+#define IPU1_DMFC_GENERAL2 (IPU1_DMFC_BASE + 0x18)
+#define IPU1_DMFC_IC_CTRL (IPU1_DMFC_BASE + 0x1c)
 #define IPU1_DISP_GEN (IPU1_BASE + 0x00200000 + 0x000000c4)
 #define IPU1_DISP_GEN_MASK 0x03ff007f
 #define IPU1_DISP_GEN_PIPE_CLR BIT(6)
@@ -8500,6 +8508,85 @@ static void test_came_xts7_ipu_conf(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_ipu_dmfc(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-dmfc-migration-XXXXXX", &path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_WR_CHAN), ==, 0);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_WR_CHAN_DEF), ==,
+                    0x20202020);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_DP_CHAN), ==, 0);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_DP_CHAN_DEF), ==,
+                    0x20202020);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_GENERAL1), ==, 3);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_GENERAL2), ==, 0);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_IC_CTRL), ==, 2);
+
+    qtest_writel(src, IPU1_DMFC_WR_CHAN, 0x00000090);
+    qtest_writel(src, IPU1_DMFC_WR_CHAN_DEF, 0x202020f6);
+    qtest_writel(src, IPU1_DMFC_DP_CHAN, 0x00009694);
+    qtest_writel(src, IPU1_DMFC_DP_CHAN_DEF, 0x2020f6f6);
+    qtest_writel(src, IPU1_DMFC_GENERAL1, UINT32_MAX);
+    qtest_writel(src, IPU1_DMFC_GENERAL2, 0x12345678);
+    qtest_writel(src, IPU1_DMFC_IC_CTRL, 0x12345678);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_WR_CHAN), ==, 0x90);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_WR_CHAN_DEF), ==,
+                    0x202020f6);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_DP_CHAN), ==, 0x9694);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_DP_CHAN_DEF), ==,
+                    0x2020f6f6);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_GENERAL1), ==,
+                    0x01fffe63);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_GENERAL2), ==,
+                    0x12345678 & 0x1fff1fff);
+    g_assert_cmphex(qtest_readl(src, IPU1_DMFC_IC_CTRL), ==,
+                    0x12345678 & 0xfffffff7);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_WR_CHAN), ==, 0x90);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_WR_CHAN_DEF), ==,
+                    0x202020f6);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_DP_CHAN), ==, 0x9694);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_DP_CHAN_DEF), ==,
+                    0x2020f6f6);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_GENERAL1), ==,
+                    0x01fffe63);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_GENERAL2), ==,
+                    0x12345678 & 0x1fff1fff);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_IC_CTRL), ==,
+                    0x12345678 & 0xfffffff7);
+
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_WR_CHAN), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_WR_CHAN_DEF), ==,
+                    0x20202020);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_DP_CHAN), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_DP_CHAN_DEF), ==,
+                    0x20202020);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_GENERAL1), ==, 3);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_GENERAL2), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_DMFC_IC_CTRL), ==, 2);
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_cpmem(void)
 {
     gchar *trace_path = NULL;
@@ -10499,6 +10586,7 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/pwm-irq-migration",
                    test_came_xts7_pwm_irq_migration);
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
+    qtest_add_func("came-xts7/ipu-dmfc", test_came_xts7_ipu_dmfc);
     qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
     qtest_add_func("came-xts7/ipu-cpmem-migration",
                    test_came_xts7_ipu_cpmem_migration);

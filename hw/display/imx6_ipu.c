@@ -79,6 +79,19 @@
 #define IPU_DI0_STP_REP9_RW_MASK 0x00000fff
 #define IPU_DI0_SCR_CONF        (IPU_CM_BASE + 0x00040170)
 #define IPU_DI0_SCR_CONF_RW_MASK 0x00000fff
+#define IPU_DMFC_BASE           (IPU_CM_BASE + 0x00060000)
+#define IPU_DMFC_REG_COUNT      8
+#define IPU_DMFC_WR_CHAN        0x04
+#define IPU_DMFC_WR_CHAN_DEF    0x08
+#define IPU_DMFC_DP_CHAN        0x0c
+#define IPU_DMFC_DP_CHAN_DEF    0x10
+#define IPU_DMFC_GENERAL1       0x14
+#define IPU_DMFC_GENERAL2       0x18
+#define IPU_DMFC_IC_CTRL        0x1c
+#define IPU_DMFC_DEF_RW_MASK    0xfefefefe
+#define IPU_DMFC_GENERAL1_RW_MASK 0x01fffe63
+#define IPU_DMFC_GENERAL2_RW_MASK 0x1fff1fff
+#define IPU_DMFC_IC_CTRL_RW_MASK 0xfffffff7
 #define IPU_UNIMP_WORDS         (FSL_IMX6_IPU_1_SIZE / 4 / 64)
 
 struct IMX6IPUState {
@@ -88,6 +101,8 @@ struct IMX6IPUState {
     MemoryRegion unimplemented;
     MemoryRegion cpmem_mr;
     uint32_t cpmem[IPU_CPMEM_WORD_COUNT];
+    RegisterInfo dmfc_reg_info[IPU_DMFC_REG_COUNT];
+    uint32_t dmfc[IPU_DMFC_REG_COUNT];
     RegisterInfo conf_reg_info;
     uint32_t conf;
     RegisterInfo disp_gen_reg_info;
@@ -244,8 +259,12 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     uintptr_t ptr_start = (uintptr_t)&s->dc_map_ptr[0];
     uintptr_t data_start = (uintptr_t)&s->dc_map_data[0];
     uintptr_t conf1_start = (uintptr_t)&s->dc_disp_conf1[0];
+    uintptr_t dmfc_start = (uintptr_t)&s->dmfc[0];
 
-    if (data == &s->disp_gen) {
+    if (data_addr >= dmfc_start &&
+        data_addr < dmfc_start + sizeof(s->dmfc)) {
+        offset = IPU_DMFC_BASE + data_addr - dmfc_start;
+    } else if (data == &s->disp_gen) {
         offset = IPU_DISP_GEN;
     } else if (data == &s->mem_rst) {
         offset = IPU_MEM_RST;
@@ -353,6 +372,30 @@ static const RegisterAccessInfo imx6_ipu_mem_rst_access[] = {
         .pre_write = imx6_ipu_mem_rst_pre_write,
         .post_write = imx6_ipu_register_write_post,
     },
+};
+
+#define IPU_DMFC_ACCESS(reg, offset, mask, reset_value) \
+    { \
+        .name = (reg), \
+        .addr = (offset), \
+        .rsvd = ~((uint64_t)(mask)), \
+        .reset = (reset_value), \
+        .post_write = imx6_ipu_register_write_post, \
+    }
+
+static const RegisterAccessInfo imx6_ipu_dmfc_access[] = {
+    IPU_DMFC_ACCESS("DMFC_WR_CHAN", IPU_DMFC_WR_CHAN, UINT32_MAX, 0),
+    IPU_DMFC_ACCESS("DMFC_WR_CHAN_DEF", IPU_DMFC_WR_CHAN_DEF,
+                    IPU_DMFC_DEF_RW_MASK, 0x20202020),
+    IPU_DMFC_ACCESS("DMFC_DP_CHAN", IPU_DMFC_DP_CHAN, UINT32_MAX, 0),
+    IPU_DMFC_ACCESS("DMFC_DP_CHAN_DEF", IPU_DMFC_DP_CHAN_DEF,
+                    IPU_DMFC_DEF_RW_MASK, 0x20202020),
+    IPU_DMFC_ACCESS("DMFC_GENERAL1", IPU_DMFC_GENERAL1,
+                    IPU_DMFC_GENERAL1_RW_MASK, 0x00000003),
+    IPU_DMFC_ACCESS("DMFC_GENERAL2", IPU_DMFC_GENERAL2,
+                    IPU_DMFC_GENERAL2_RW_MASK, 0),
+    IPU_DMFC_ACCESS("DMFC_IC_CTRL", IPU_DMFC_IC_CTRL,
+                    IPU_DMFC_IC_CTRL_RW_MASK, 0x00000002),
 };
 
 #define IPU_DC_MAP_PTR_ACCESS(index) \
@@ -697,6 +740,9 @@ static void imx6_ipu_reset(DeviceState *dev)
     register_reset(&s->conf_reg_info);
     register_reset(&s->disp_gen_reg_info);
     register_reset(&s->mem_rst_reg_info);
+    for (unsigned int i = 1; i < IPU_DMFC_REG_COUNT; i++) {
+        register_reset(&s->dmfc_reg_info[i]);
+    }
     for (unsigned int i = 0; i < IPU_DC_MAP_PTR_COUNT; i++) {
         register_reset(&s->dc_map_ptr_reg_info[i]);
     }
@@ -737,6 +783,16 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
 {
     IMX6IPUState *s = opaque;
 
+    if (version_id < 23) {
+        /* Earlier streams did not carry DMFC state. */
+        s->dmfc[1] = 0;
+        s->dmfc[2] = 0x20202020;
+        s->dmfc[3] = 0;
+        s->dmfc[4] = 0x20202020;
+        s->dmfc[5] = 0x00000003;
+        s->dmfc[6] = 0;
+        s->dmfc[7] = 0x00000002;
+    }
     if (version_id < 3) {
         /* Older streams treated this offset as unimplemented and read as 0. */
         s->disp_gen = 0;
@@ -874,6 +930,13 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(uint32_t));
     memory_region_add_subregion_overlap(&s->container,
                                         IPU_CM_BASE + IPU_MEM_RST,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj), imx6_ipu_dmfc_access,
+                                      ARRAY_SIZE(imx6_ipu_dmfc_access),
+                                      s->dmfc_reg_info, s->dmfc,
+                                      &imx6_ipu_register_ops, false,
+                                      IPU_DMFC_REG_COUNT * sizeof(uint32_t));
+    memory_region_add_subregion_overlap(&s->container, IPU_DMFC_BASE,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj),
                                       imx6_ipu_dc_map_ptr_access,
@@ -1115,7 +1178,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 22,
+    .version_id = 23,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -1135,6 +1198,8 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_V(di0_dw_gen1, IMX6IPUState, 21),
         VMSTATE_UINT32_ARRAY_V(cpmem, IMX6IPUState,
                                IPU_CPMEM_WORD_COUNT, 22),
+        VMSTATE_UINT32_ARRAY_V(dmfc, IMX6IPUState,
+                               IPU_DMFC_REG_COUNT, 23),
         VMSTATE_UINT32_V(di0_clkgen0, IMX6IPUState, 7),
         VMSTATE_UINT32_V(di0_clkgen1, IMX6IPUState, 7),
         VMSTATE_UINT32_V(di0_general, IMX6IPUState, 8),
