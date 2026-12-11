@@ -449,10 +449,19 @@ window stores the 160 rows of five 32-bit channel-parameter words at the
 documented 32-byte stride; reserved padding words remain unimplemented. The
 captured IPU driver writes and reads this memory while configuring framebuffer
 channels. ``IPU_MEM_RST`` clears this modeled CPMEM when enable bit 2 and START
-are written. CPMEM is storage only: IPU DMA, IDMAC scheduling, DMFC FIFO
-behavior, DC/DI execution, framebuffer fetch, flip IRQ causes, LVDS bit
-serialization and electrical outputs, panel timing and rendered pixels remain
-unsupported, so this does not emulate the target's active 1024x600 display.
+are written. The shared IPU also stores ``IDMAC_CHA_EN_1/2`` and the buffer
+ready maps for channels 0–63. ``IPU_GPR`` bits 31–28 select write-one-to-clear
+or write-one-to-set behavior for these maps. The register also stores its
+documented alternate-map selectors, DI clock acknowledgment, channel-2 ready
+selectors and general-purpose bits. Only the four buffer-ready maps described
+above have ready-bit storage; alternate and channel-2 maps have no storage or
+processing. The captured Linux driver writes ``0xf0300000`` to select W1C for
+the four modeled maps. This is register state only:
+QEMU does not process a channel, clear its ready bits on transfer, or advance
+the read-only current-buffer pointer. DMFC FIFO behavior, DC/DI execution,
+framebuffer fetch, flip IRQ causes, LVDS bit serialization and electrical
+outputs, panel timing, and rendered pixels remain unsupported, so this does not
+emulate the target's active 1024x600 display.
 A fresh read-only Unit111 snapshot confirms the display path is configured:
 ``fb0`` is ``DISP3 BG`` at ``U:1024x600p-44``, 32 bits per pixel, virtual
 size 1024x1200 and stride 4096, with blank state 0. The ``mxc_sdc_fb`` driver
@@ -465,11 +474,11 @@ configured scanout state, not QEMU pixel output or an active foreground overlay.
 The 1024x1200 virtual height provides two 1024x600 framebuffer pages. The
 captured Linux channel mapping uses IDMAC channel 23 for ``MEM_BG_SYNC`` and
 the driver marks individual buffers ready before waiting for a flip completion.
-QEMU currently stores CPMEM parameters but does not model IDMAC current-buffer
-or ready state. A CPMEM-only display surface would therefore select a page
-without evidence that it is the page currently scanned out. The display remains
-unrendered until channel selection, buffer readiness, and display fetch can be
-represented and verified together.
+QEMU stores the IDMAC channel-enable and buffer-ready registers, but does not
+process the channel or advance the read-only current-buffer status. A CPMEM-only
+display surface would therefore select a page without evidence that it is the
+page currently scanned out. The display remains unrendered until current-page
+selection and framebuffer fetch are represented and verified together.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable

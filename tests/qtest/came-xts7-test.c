@@ -130,6 +130,13 @@
 #define SSI1_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ssi1"
 #define SSI1_INPUT_CLOCK_QOM_PATH "/machine/soc/ssi1/ssi1"
 #define IPU1_BASE 0x02400000
+#define IPU1_IDMAC_CHA_EN1 (IPU1_BASE + 0x00008004)
+#define IPU1_IDMAC_CHA_EN2 (IPU1_BASE + 0x00008008)
+#define IPU1_GPR (IPU1_BASE + 0x002000e4)
+#define IPU1_CHA_BUF0_RDY0 (IPU1_BASE + 0x00200268)
+#define IPU1_CHA_BUF0_RDY1 (IPU1_BASE + 0x0020026c)
+#define IPU1_CHA_BUF1_RDY0 (IPU1_BASE + 0x00200270)
+#define IPU1_CHA_BUF1_RDY1 (IPU1_BASE + 0x00200274)
 #define IPU1_INT_CTRL_BASE (IPU1_BASE + 0x0020003c)
 #define IPU1_INT_CTRL(n) (IPU1_INT_CTRL_BASE + ((n) - 1) * 4)
 #define IPU1_CPMEM_BASE (IPU1_BASE + 0x00300000)
@@ -8527,6 +8534,130 @@ static void test_came_xts7_pwm_irq_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_channel_ready(void)
+{
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+    static const hwaddr ready_map[] = {
+        IPU1_CHA_BUF0_RDY0, IPU1_CHA_BUF0_RDY1,
+        IPU1_CHA_BUF1_RDY0, IPU1_CHA_BUF1_RDY1,
+    };
+    static const unsigned ready_gpr_bit[] = { 28, 29, 30, 31 };
+    uint32_t channel23 = BIT(23);
+    unsigned i;
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN2), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_GPR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY1), ==, 0);
+
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, channel23);
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN2, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN1), ==, channel23);
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN2), ==, BIT(5));
+
+    /* Other documented IPU_GPR fields retain their guest-visible bits. */
+    qtest_writel(qts, IPU1_GPR, 0x00cabcde);
+    g_assert_cmphex(qtest_readl(qts, IPU1_GPR), ==, 0x00cabcde);
+    qtest_writel(qts, IPU1_GPR, 0);
+
+    /* GPR reset selects write-one-to-set for the channel-ready maps. */
+    qtest_writel(qts, IPU1_CHA_BUF0_RDY0, channel23);
+    qtest_writel(qts, IPU1_CHA_BUF0_RDY1, BIT(5));
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY0, channel23);
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY1, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY0), ==, channel23);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY1), ==, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0), ==, channel23);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY1), ==, BIT(5));
+
+    /* Each W1C selector controls its own map in the manual's bit order. */
+    qtest_writel(qts, IPU1_GPR, 0xf0000000);
+    qtest_writel(qts, IPU1_CHA_BUF0_RDY0, channel23);
+    qtest_writel(qts, IPU1_CHA_BUF0_RDY1, BIT(5));
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY0, channel23);
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY1, BIT(5));
+    for (i = 0; i < ARRAY_SIZE(ready_map); i++) {
+        qtest_writel(qts, IPU1_GPR, BIT(ready_gpr_bit[i]));
+        qtest_writel(qts, ready_map[i], BIT(7));
+        g_assert_cmphex(qtest_readl(qts, ready_map[i]), ==, 0);
+        qtest_writel(qts, IPU1_GPR, 0);
+        qtest_writel(qts, ready_map[i], BIT(7));
+        g_assert_cmphex(qtest_readl(qts, ready_map[i]), ==, BIT(7));
+        qtest_writel(qts, IPU1_GPR, BIT(ready_gpr_bit[i]));
+        qtest_writel(qts, ready_map[i], BIT(7));
+        g_assert_cmphex(qtest_readl(qts, ready_map[i]), ==, 0);
+    }
+
+    /* Linux selects write-one-to-clear for all four maps via IPU_GPR. */
+    qtest_writel(qts, IPU1_GPR, 0xf0300000);
+    g_assert_cmphex(qtest_readl(qts, IPU1_GPR), ==, 0xf0300000);
+    qtest_writel(qts, IPU1_CHA_BUF0_RDY0, channel23);
+    qtest_writel(qts, IPU1_CHA_BUF0_RDY1, BIT(5));
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY0, channel23);
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY1, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY1), ==, 0);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN2), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_GPR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF0_RDY1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY1), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ipu_channel_ready_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-channel-ready-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+
+    qtest_writel(src, IPU1_IDMAC_CHA_EN1, BIT(23));
+    qtest_writel(src, IPU1_IDMAC_CHA_EN2, BIT(5));
+    qtest_writel(src, IPU1_CHA_BUF0_RDY0, BIT(23));
+    qtest_writel(src, IPU1_CHA_BUF1_RDY1, BIT(5));
+    qtest_writel(src, IPU1_GPR, 0xf0300000);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_IDMAC_CHA_EN1), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_IDMAC_CHA_EN2), ==, BIT(5));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF0_RDY0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF1_RDY1), ==, BIT(5));
+    g_assert_cmphex(qtest_readl(dst, IPU1_GPR), ==, 0xf0300000);
+
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, IPU1_IDMAC_CHA_EN1), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_IDMAC_CHA_EN2), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF0_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF1_RDY1), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_GPR), ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_conf(void)
 {
     gchar *trace_path = NULL;
@@ -10824,6 +10955,10 @@ int main(int argc, char **argv)
                    test_came_xts7_pwm_migration);
     qtest_add_func("came-xts7/pwm-irq-migration",
                    test_came_xts7_pwm_irq_migration);
+    qtest_add_func("came-xts7/ipu-channel-ready",
+                   test_came_xts7_ipu_channel_ready);
+    qtest_add_func("came-xts7/ipu-channel-ready-migration",
+                   test_came_xts7_ipu_channel_ready_migration);
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
     qtest_add_func("came-xts7/ipu-dmfc", test_came_xts7_ipu_dmfc);
     qtest_add_func("came-xts7/ipu-int-ctrl",
