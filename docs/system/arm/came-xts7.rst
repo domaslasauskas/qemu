@@ -454,7 +454,14 @@ malformatted SNAP headers and discarded unknown frames. These observations
 confirm that the archived patch-1727 file is consistent with the live firmware
 identity, but do not prove which path was selected or which bytes were
 downloaded. These runtime observations do not add firmware, HIP or packet
-behavior to the model. The
+behavior to the model. A 2026-12-11 read-only sample reports ``wlan0`` operstate
+``up``, carrier 1, wireless quality fields ``23 / -68 / -92``, and cumulative
+interface counters of 469080 RX packets, 15147 TX packets, 78365099 RX bytes
+and 17334925 TX bytes; its RX error counter is 4323. The matching SDIO driver
+is bound, but this snapshot does not identify the peer, associate the
+accumulated MMC IRQ count with Wi-Fi traffic, or show successful packet
+forwarding. The target lacks ``iwconfig`` and ``ifconfig``. These facts do not
+add firmware, HIP or packet behavior to the model. The
 clock/calendar model supports BCD time and date registers. Both remain partial
 models of their corresponding physical devices.
 
