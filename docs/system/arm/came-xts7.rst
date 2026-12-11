@@ -26,6 +26,21 @@ identity. Its USB PLL3 and PLL7 control words at ``0x020c8010`` and
 powered, matching the captured Linux driver's lock poll. This stores control
 and status state only; it does not generate PLL clocks or model lock time.
 
+The CAAM at ``0x02100000`` remains an unimplemented SoC peripheral. The target
+has its ``caam`` controller driver and both ``caam_jr`` job-ring drivers bound;
+``/proc/crypto`` lists CAAM-backed algorithms, and the accumulated IRQ count
+shows two interrupts on job ring 0 and none on ring 1 in the captured sample.
+These observations establish target use but do not identify the completed
+jobs or descriptor results. In QEMU's captured Linux boot, reads through the
+placeholder return an all-zero CAAM ID and both job rings fail their reset
+flush, so the Linux drivers do not initialize a usable job ring. The i.MX6
+secure-memory address ``0x00100000`` is currently a read-only ROM region; this
+does not model CAAM access control or secure-memory commands. A CAAM model needs
+the versioned global and job-ring register contract, DMA descriptor and result
+semantics, error reporting, interrupt behavior, and secure-memory behavior
+before CAAM algorithms can be presented as functional. No cryptographic job
+execution is modeled.
+
 The machine-specific connections are:
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
