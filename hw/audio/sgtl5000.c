@@ -39,6 +39,10 @@
 #define SGTL5000_DAP_EQ_BAND4        0x011e
 #define SGTL5000_DAP_MAIN_CHAN       0x0120
 #define SGTL5000_DAP_MIX_CHAN        0x0122
+#define SGTL5000_DAP_AVC_CTRL        0x0124
+#define SGTL5000_DAP_AVC_THRESHOLD   0x0126
+#define SGTL5000_DAP_AVC_ATTACK      0x0128
+#define SGTL5000_DAP_AVC_DECAY       0x012a
 #define SGTL5000_MAX_REG_OFFSET      0x013a
 #define SGTL5000_REG_COUNT           (SGTL5000_MAX_REG_OFFSET / 2 + 1)
 #define SGTL5000_CHIP_ID_VALUE       0xa011
@@ -46,7 +50,7 @@
 static void sgtl5000_register_reset_access(unsigned int offset,
                                            uint16_t *reset, uint16_t *ro)
 {
-    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-45, 49-55. */
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-45, 49-59. */
     *reset = 0;
     *ro = 0;
 
@@ -138,6 +142,17 @@ static void sgtl5000_register_reset_access(unsigned int offset,
         *reset = 0x8000;
         break;
     case SGTL5000_DAP_MIX_CHAN:
+        break;
+    case SGTL5000_DAP_AVC_THRESHOLD:
+        *reset = 0x1473;
+        break;
+    case SGTL5000_DAP_AVC_ATTACK:
+        *reset = 0x0028;
+        *ro = 0xf000;
+        break;
+    case SGTL5000_DAP_AVC_DECAY:
+        *reset = 0x0050;
+        *ro = 0xf000;
         break;
     default:
         break;

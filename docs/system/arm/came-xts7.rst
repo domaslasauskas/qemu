@@ -102,9 +102,11 @@ The machine-specific connections are:
   ADC/headphone controls, analog routing/zero-cross control and microphone
   gain. The target-visible ``DAP_CTRL``, ``DAP_PEQ``, bass-enhance,
   ``DAP_AUDIO_EQ``, surround, EQ-band and channel-volume words also use
-  documented reset values and read-only masks from SGTL5000 Rev. 7. These
-  registers expose state only: the target's DAP enable bit is clear, and no
-  DSP effects, line-output signal or audio samples are generated. Analog
+  documented reset values and read-only masks from SGTL5000 Rev. 7, including
+  AVC threshold and attack/decay rate register state. The conflicting
+  ``DAP_AVC_CTRL`` word remains generic. These registers expose state only: the
+  target's DAP enable bit is clear, and no DSP effects, AVC processing,
+  line-output signal or audio samples are generated. Analog
   gain/routing, clocks, conversion and I2S audio data flow remain unmodeled.
   Captured ALSA controls and the regmap view do not prove analog output.
 * I2C2 address ``0x21``: ADV7280 main User-map control subset, reset and

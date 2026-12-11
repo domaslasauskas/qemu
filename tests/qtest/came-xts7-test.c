@@ -59,6 +59,10 @@
 #define SGTL5000_DAP_EQ_BAND4 0x011e
 #define SGTL5000_DAP_MAIN_CHAN 0x0120
 #define SGTL5000_DAP_MIX_CHAN 0x0122
+#define SGTL5000_DAP_AVC_CTRL 0x0124
+#define SGTL5000_DAP_AVC_THRESHOLD 0x0126
+#define SGTL5000_DAP_AVC_ATTACK 0x0128
+#define SGTL5000_DAP_AVC_DECAY 0x012a
 #define SGTL5000_MAX_REG_OFFSET 0x013a
 #define GPIO5_BASE 0x020ac000
 #define GPIO4_BASE 0x020a8000
@@ -4532,6 +4536,9 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_DAP_EQ_BAND4, 0x002f, 0xff80 },
         { SGTL5000_DAP_MAIN_CHAN, 0x8000, 0x0000 },
         { SGTL5000_DAP_MIX_CHAN, 0x0000, 0x0000 },
+        { SGTL5000_DAP_AVC_THRESHOLD, 0x1473, 0x0000 },
+        { SGTL5000_DAP_AVC_ATTACK, 0x0028, 0xf000 },
+        { SGTL5000_DAP_AVC_DECAY, 0x0050, 0xf000 },
     };
     static const struct {
         uint16_t offset;
@@ -4551,6 +4558,9 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_DAP_EQ_BAND4, 0x002f, 0x002f },
         { SGTL5000_DAP_MAIN_CHAN, 0x8000, 0x8000 },
         { SGTL5000_DAP_MIX_CHAN, 0x0000, 0x0000 },
+        { SGTL5000_DAP_AVC_THRESHOLD, 0x1473, 0x1473 },
+        { SGTL5000_DAP_AVC_ATTACK, 0x0028, 0x0028 },
+        { SGTL5000_DAP_AVC_DECAY, 0x0050, 0x0050 },
     };
     uint8_t id[2];
     uint8_t words[4];
@@ -4628,6 +4638,18 @@ static void test_came_xts7_sgtl5000(void)
         g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
                         target_dap_registers[i].target);
     }
+
+    /* AVC_CTRL remains generic: its live value conflicts with Table 56. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_DAP_AVC_CTRL,
+                       (uint16_t[]){ 0x0510 }, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_DAP_AVC_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0510);
+    sgtl5000_i2c_write(&i2c, SGTL5000_DAP_AVC_CTRL,
+                       (uint16_t[]){ 0x51ff }, 1);
+    sgtl5000_i2c_read(&i2c, SGTL5000_DAP_AVC_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x51ff);
 
     /* Captured Linux sets CHIP_LINREG_CTRL.D_PROGRAMMING to 0x8. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_LINREG_CTRL,
@@ -4813,6 +4835,8 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x0032 value=0x8312"));
     g_assert_nonnull(strstr(trace, "reg=0x0034 value=0x0008"));
     g_assert_nonnull(strstr(trace, "reg=0x0104 value=0x0060"));
+    g_assert_nonnull(strstr(trace, "reg=0x0124 value=0x0510"));
+    g_assert_nonnull(strstr(trace, "reg=0x0124 value=0x51ff"));
     for (i = 0; i < ARRAY_SIZE(target_dap_registers); i++) {
         g_autofree gchar *expected =
             g_strdup_printf("reg=0x%04x value=0x%04x",
