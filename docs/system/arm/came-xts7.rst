@@ -453,6 +453,15 @@ are written. CPMEM is storage only: IPU DMA, IDMAC scheduling, DMFC FIFO
 behavior, DC/DI execution, framebuffer fetch, flip IRQ causes, LVDS bit
 serialization and electrical outputs, panel timing and rendered pixels remain
 unsupported, so this does not emulate the target's active 1024x600 display.
+A fresh read-only Unit111 snapshot confirms the display path is configured:
+``fb0`` is ``DISP3 BG`` at ``U:1024x600p-44``, 32 bits per pixel, virtual
+size 1024x1200 and stride 4096, with blank state 0. The ``mxc_sdc_fb`` driver
+also registers ``fb1`` as ``DISP3 FG``, but that sample reports no current mode
+for it. The IPU1 DI0 and LDB DI0 divided clocks are enabled at 50,285,714 Hz;
+the LDB DI0 root is enabled at 352 MHz. The sampled GIC IRQ38 count is
+cumulative and does not identify an IPU interrupt cause. The query did not
+read framebuffer pixels or reveal the framebuffer base address; this establishes
+configured scanout state, not QEMU pixel output or an active foreground overlay.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
