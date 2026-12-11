@@ -46,6 +46,19 @@
 #define SGTL5000_CHIP_ANA_POWER 0x0030
 #define SGTL5000_CHIP_PLL_CTRL 0x0032
 #define SGTL5000_CHIP_CLK_TOP_CTRL 0x0034
+#define SGTL5000_DAP_CTRL 0x0100
+#define SGTL5000_DAP_PEQ 0x0102
+#define SGTL5000_DAP_BASS_ENHANCE 0x0104
+#define SGTL5000_DAP_BASS_ENH_CTRL 0x0106
+#define SGTL5000_DAP_AUDIO_EQ 0x0108
+#define SGTL5000_DAP_SURROUND 0x010a
+#define SGTL5000_DAP_EQ_BAND0 0x0116
+#define SGTL5000_DAP_EQ_BAND1 0x0118
+#define SGTL5000_DAP_EQ_BAND2 0x011a
+#define SGTL5000_DAP_EQ_BAND3 0x011c
+#define SGTL5000_DAP_EQ_BAND4 0x011e
+#define SGTL5000_DAP_MAIN_CHAN 0x0120
+#define SGTL5000_DAP_MIX_CHAN 0x0122
 #define SGTL5000_MAX_REG_OFFSET 0x013a
 #define GPIO5_BASE 0x020ac000
 #define GPIO4_BASE 0x020a8000
@@ -4506,6 +4519,38 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_ANA_POWER, 0x7060, 0x0000 },
         { SGTL5000_CHIP_PLL_CTRL, 0x5000, 0x0000 },
         { SGTL5000_CHIP_CLK_TOP_CTRL, 0x0000, 0xf000 },
+        { SGTL5000_DAP_CTRL, 0x0000, 0xffee },
+        { SGTL5000_DAP_PEQ, 0x0000, 0xfff8 },
+        { SGTL5000_DAP_BASS_ENHANCE, 0x0040, 0xfe8e },
+        { SGTL5000_DAP_BASS_ENH_CTRL, 0x051f, 0xc080 },
+        { SGTL5000_DAP_AUDIO_EQ, 0x0000, 0xfffc },
+        { SGTL5000_DAP_SURROUND, 0x0040, 0xff8c },
+        { SGTL5000_DAP_EQ_BAND0, 0x002f, 0xff80 },
+        { SGTL5000_DAP_EQ_BAND1, 0x002f, 0xff80 },
+        { SGTL5000_DAP_EQ_BAND2, 0x002f, 0xff80 },
+        { SGTL5000_DAP_EQ_BAND3, 0x002f, 0xff80 },
+        { SGTL5000_DAP_EQ_BAND4, 0x002f, 0xff80 },
+        { SGTL5000_DAP_MAIN_CHAN, 0x8000, 0x0000 },
+        { SGTL5000_DAP_MIX_CHAN, 0x0000, 0x0000 },
+    };
+    static const struct {
+        uint16_t offset;
+        uint16_t reset;
+        uint16_t target;
+    } target_dap_registers[] = {
+        { SGTL5000_DAP_CTRL, 0x0000, 0x0000 },
+        { SGTL5000_DAP_PEQ, 0x0000, 0x0000 },
+        { SGTL5000_DAP_BASS_ENHANCE, 0x0040, 0x0040 },
+        { SGTL5000_DAP_BASS_ENH_CTRL, 0x051f, 0x051f },
+        { SGTL5000_DAP_AUDIO_EQ, 0x0000, 0x0000 },
+        { SGTL5000_DAP_SURROUND, 0x0040, 0x0040 },
+        { SGTL5000_DAP_EQ_BAND0, 0x002f, 0x002f },
+        { SGTL5000_DAP_EQ_BAND1, 0x002f, 0x002f },
+        { SGTL5000_DAP_EQ_BAND2, 0x002f, 0x002f },
+        { SGTL5000_DAP_EQ_BAND3, 0x002f, 0x002f },
+        { SGTL5000_DAP_EQ_BAND4, 0x002f, 0x002f },
+        { SGTL5000_DAP_MAIN_CHAN, 0x8000, 0x8000 },
+        { SGTL5000_DAP_MIX_CHAN, 0x0000, 0x0000 },
     };
     uint8_t id[2];
     uint8_t words[4];
@@ -4561,6 +4606,28 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_LINE_OUT_VOL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0404);
+
+    /* DAP registers expose documented state; the DSP itself is not modeled. */
+    for (i = 0; i < ARRAY_SIZE(target_dap_registers); i++) {
+        sgtl5000_i2c_read(&i2c, target_dap_registers[i].offset, readback,
+                          sizeof(readback));
+        g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
+                        target_dap_registers[i].reset);
+        if (target_dap_registers[i].offset == SGTL5000_DAP_BASS_ENHANCE) {
+            sgtl5000_i2c_write(&i2c, SGTL5000_DAP_BASS_ENHANCE,
+                               (uint16_t[]){ 0x0060 }, 1);
+            sgtl5000_i2c_read(&i2c, SGTL5000_DAP_BASS_ENHANCE, readback,
+                              sizeof(readback));
+            g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
+                            0x0060);
+        }
+        sgtl5000_i2c_write(&i2c, target_dap_registers[i].offset,
+                           (uint16_t[]){ target_dap_registers[i].target }, 1);
+        sgtl5000_i2c_read(&i2c, target_dap_registers[i].offset, readback,
+                          sizeof(readback));
+        g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==,
+                        target_dap_registers[i].target);
+    }
 
     /* Captured Linux sets CHIP_LINREG_CTRL.D_PROGRAMMING to 0x8. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_LINREG_CTRL,
@@ -4745,6 +4812,15 @@ static void test_came_xts7_sgtl5000(void)
     g_assert_nonnull(strstr(trace, "reg=0x002e value=0x0404"));
     g_assert_nonnull(strstr(trace, "reg=0x0032 value=0x8312"));
     g_assert_nonnull(strstr(trace, "reg=0x0034 value=0x0008"));
+    g_assert_nonnull(strstr(trace, "reg=0x0104 value=0x0060"));
+    for (i = 0; i < ARRAY_SIZE(target_dap_registers); i++) {
+        g_autofree gchar *expected =
+            g_strdup_printf("reg=0x%04x value=0x%04x",
+                            target_dap_registers[i].offset,
+                            target_dap_registers[i].target);
+
+        g_assert_nonnull(strstr(trace, expected));
+    }
     g_assert_nonnull(strstr(trace, "reg=0x0006 value=0x01cd"));
     g_assert_nonnull(strstr(trace, "reg=0x0030 value=0x57fb"));
     g_assert_cmpuint(count_trace_events(trace,

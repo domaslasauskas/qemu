@@ -100,13 +100,13 @@ The machine-specific connections are:
   ``CHIP_PLL_CTRL``, ``CHIP_CLK_TOP_CTRL``, ``CHIP_LINE_OUT_CTRL``,
   ``CHIP_LINE_OUT_VOL``, ``CHIP_ADCDAC_CTRL``, DAC volume, analog
   ADC/headphone controls, analog routing/zero-cross control and microphone
-  gain. Reset values and documented read-only masks from the SGTL5000 Rev. 7
-  data sheet are modeled for those registers. The line-output words expose
-  register state only; no line-output signal or audio samples are generated.
-  The captured
-  Linux controls map to these words, but analog gain/routing, clocks, conversion
-  and I2S audio data flow are not modeled; the target ALSA control snapshot does
-  not prove raw register values or signal output.
+  gain. The target-visible ``DAP_CTRL``, ``DAP_PEQ``, bass-enhance,
+  ``DAP_AUDIO_EQ``, surround, EQ-band and channel-volume words also use
+  documented reset values and read-only masks from SGTL5000 Rev. 7. These
+  registers expose state only: the target's DAP enable bit is clear, and no
+  DSP effects, line-output signal or audio samples are generated. Analog
+  gain/routing, clocks, conversion and I2S audio data flow remain unmodeled.
+  Captured ALSA controls and the regmap view do not prove analog output.
 * I2C2 address ``0x21``: ADV7280 main User-map control subset, reset and
   power-down controls, with captured GPIO3 pin 19 power-down, GPIO4 pin 11
   reset, GPIO1 pin 4 INTRQ and GPIO4 pin 15 VST wiring. User STATUS1 lock

@@ -26,6 +26,19 @@
 #define SGTL5000_CHIP_ANA_POWER      0x0030
 #define SGTL5000_CHIP_PLL_CTRL       0x0032
 #define SGTL5000_CHIP_CLK_TOP_CTRL   0x0034
+#define SGTL5000_DAP_CTRL            0x0100
+#define SGTL5000_DAP_PEQ             0x0102
+#define SGTL5000_DAP_BASS_ENHANCE    0x0104
+#define SGTL5000_DAP_BASS_ENH_CTRL  0x0106
+#define SGTL5000_DAP_AUDIO_EQ        0x0108
+#define SGTL5000_DAP_SURROUND        0x010a
+#define SGTL5000_DAP_EQ_BAND0        0x0116
+#define SGTL5000_DAP_EQ_BAND1        0x0118
+#define SGTL5000_DAP_EQ_BAND2        0x011a
+#define SGTL5000_DAP_EQ_BAND3        0x011c
+#define SGTL5000_DAP_EQ_BAND4        0x011e
+#define SGTL5000_DAP_MAIN_CHAN       0x0120
+#define SGTL5000_DAP_MIX_CHAN        0x0122
 #define SGTL5000_MAX_REG_OFFSET      0x013a
 #define SGTL5000_REG_COUNT           (SGTL5000_MAX_REG_OFFSET / 2 + 1)
 #define SGTL5000_CHIP_ID_VALUE       0xa011
@@ -33,7 +46,7 @@
 static void sgtl5000_register_reset_access(unsigned int offset,
                                            uint16_t *reset, uint16_t *ro)
 {
-    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-35. */
+    /* SGTL5000_CONTROL_WORD_WRITE: NXP Rev. 7 Tables 17-22, 24-45, 49-55. */
     *reset = 0;
     *ro = 0;
 
@@ -91,6 +104,40 @@ static void sgtl5000_register_reset_access(unsigned int offset,
         break;
     case SGTL5000_CHIP_CLK_TOP_CTRL:
         *ro = 0xf000;
+        break;
+    case SGTL5000_DAP_CTRL:
+        *ro = 0xffee;
+        break;
+    case SGTL5000_DAP_PEQ:
+        *ro = 0xfff8;
+        break;
+    case SGTL5000_DAP_BASS_ENHANCE:
+        *reset = 0x0040;
+        *ro = 0xfe8e;
+        break;
+    case SGTL5000_DAP_BASS_ENH_CTRL:
+        *reset = 0x051f;
+        *ro = 0xc080;
+        break;
+    case SGTL5000_DAP_AUDIO_EQ:
+        *ro = 0xfffc;
+        break;
+    case SGTL5000_DAP_SURROUND:
+        *reset = 0x0040;
+        *ro = 0xff8c;
+        break;
+    case SGTL5000_DAP_EQ_BAND0:
+    case SGTL5000_DAP_EQ_BAND1:
+    case SGTL5000_DAP_EQ_BAND2:
+    case SGTL5000_DAP_EQ_BAND3:
+    case SGTL5000_DAP_EQ_BAND4:
+        *reset = 0x002f;
+        *ro = 0xff80;
+        break;
+    case SGTL5000_DAP_MAIN_CHAN:
+        *reset = 0x8000;
+        break;
+    case SGTL5000_DAP_MIX_CHAN:
         break;
     default:
         break;
