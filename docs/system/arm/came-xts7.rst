@@ -97,10 +97,13 @@ The machine-specific connections are:
 * I2C2 address ``0x0a``: SGTL5000 read-only chip ID and a register-accurate
   control subset for ``CHIP_DIG_POWER``, ``CHIP_SSS_CTRL``,
   ``CHIP_LINREG_CTRL``, ``CHIP_CLK_CTRL``, ``CHIP_I2S_CTRL``,
-  ``CHIP_PLL_CTRL``, ``CHIP_CLK_TOP_CTRL``, ``CHIP_ADCDAC_CTRL``, DAC volume,
-  analog ADC/headphone controls, analog routing/zero-cross control and
-  microphone gain. Reset values and documented read-only masks are modeled
-  for those registers. The captured
+  ``CHIP_PLL_CTRL``, ``CHIP_CLK_TOP_CTRL``, ``CHIP_LINE_OUT_CTRL``,
+  ``CHIP_LINE_OUT_VOL``, ``CHIP_ADCDAC_CTRL``, DAC volume, analog
+  ADC/headphone controls, analog routing/zero-cross control and microphone
+  gain. Reset values and documented read-only masks from the SGTL5000 Rev. 7
+  data sheet are modeled for those registers. The line-output words expose
+  register state only; no line-output signal or audio samples are generated.
+  The captured
   Linux controls map to these words, but analog gain/routing, clocks, conversion
   and I2S audio data flow are not modeled; the target ALSA control snapshot does
   not prove raw register values or signal output.
