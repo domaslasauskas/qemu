@@ -42,6 +42,7 @@
 #define SGTL5000_CHIP_ANA_ADC_CTRL 0x0020
 #define SGTL5000_CHIP_ANA_HP_CTRL 0x0022
 #define SGTL5000_CHIP_ANA_CTRL 0x0024
+#define SGTL5000_CHIP_REF_CTRL 0x0028
 #define SGTL5000_CHIP_MIC_CTRL 0x002a
 #define SGTL5000_CHIP_ANA_POWER 0x0030
 #define SGTL5000_CHIP_PLL_CTRL 0x0032
@@ -4500,6 +4501,7 @@ static void test_came_xts7_sgtl5000(void)
     const uint16_t target_adc_volume[] = { 0x00a0 };
     const uint16_t target_hp_volume[] = { 0x4040 };
     const uint16_t target_analog_ctrl[] = { 0x0022, 0x0026 };
+    const uint16_t target_ref_ctrl[] = { 0x0120 };
     const uint16_t target_mic_ctrl[] = { 0x0002 };
     const uint16_t alternate_id[] = { 0xdead };
     const uint16_t outside_value[] = { 0xbeef };
@@ -4518,6 +4520,7 @@ static void test_came_xts7_sgtl5000(void)
         { SGTL5000_CHIP_ANA_ADC_CTRL, 0x0000, 0xfe00 },
         { SGTL5000_CHIP_ANA_HP_CTRL, 0x1818, 0x8080 },
         { SGTL5000_CHIP_ANA_CTRL, 0x0111, 0xfe88 },
+        { SGTL5000_CHIP_REF_CTRL, 0x0000, 0xfe00 },
         { SGTL5000_CHIP_MIC_CTRL, 0x0000, 0xfc8c },
         { SGTL5000_CHIP_LINE_OUT_CTRL, 0x0000, 0xf0c0 },
         { SGTL5000_CHIP_LINE_OUT_VOL, 0x0404, 0xe0e0 },
@@ -4659,8 +4662,19 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_STATUS, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_REF_CTRL,
+                       target_ref_ctrl, ARRAY_SIZE(target_ref_ctrl));
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0120);
     qtest_qmp_assert_success(qts, "{ 'execute': 'system_reset' }");
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_ANA_STATUS, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0000);
 
@@ -4682,6 +4696,13 @@ static void test_came_xts7_sgtl5000(void)
     sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_LINE_OUT_VOL, readback,
                       sizeof(readback));
     g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0404);
+
+    /* Captured Linux sets CHIP_REF_CTRL.VAG_VAL from the measured VDDA. */
+    sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_REF_CTRL,
+                       target_ref_ctrl, ARRAY_SIZE(target_ref_ctrl));
+    sgtl5000_i2c_read(&i2c, SGTL5000_CHIP_REF_CTRL, readback,
+                      sizeof(readback));
+    g_assert_cmphex(((uint16_t)readback[0] << 8) | readback[1], ==, 0x0120);
 
     /* CHIP_SSS_CTRL.I2S_SELECT is write-only and reads back as zero. */
     sgtl5000_i2c_write(&i2c, SGTL5000_CHIP_SSS_CTRL, all_ones, 1);

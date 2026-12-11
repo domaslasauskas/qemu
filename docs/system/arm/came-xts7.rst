@@ -103,7 +103,8 @@ The machine-specific connections are:
   gain. The target-visible ``DAP_CTRL``, ``DAP_PEQ``, bass-enhance,
   ``DAP_AUDIO_EQ``, surround, EQ-band and channel-volume words also use
   documented reset values and read-only masks from SGTL5000 Rev. 7, including
-  AVC threshold and attack/decay rate register state. The conflicting
+  ``CHIP_REF_CTRL`` VAG/bias/small-pop fields and AVC threshold and attack/decay
+  rate register state. The conflicting
   ``DAP_AVC_CTRL`` word remains generic. These registers expose state only: the
   target's DAP enable bit is clear, and no DSP effects, AVC processing,
   line-output signal or audio samples are generated. Analog
@@ -750,6 +751,9 @@ Known limitations
   regmap reports ``0x0017``, including a PLL-lock indication and reserved low
   bits that differ from the manual. QEMU does not synthesize PLL-lock or
   headphone-short status.
+  ``CHIP_REF_CTRL`` at ``0x0028`` resets to zero with reserved bits 15:9
+  read-only; the target reports ``0x0120``. Register fields are stored, but VAG
+  voltage, analog bias and slow-ramp/pop effects are not modeled.
   ``CHIP_I2S_CTRL`` reads as ``0x01b0`` at offset ``0x0006``; its reset and
   read-only bits 15:9 are modeled, but framing and samples are not.
   GPIO keys and red/blue LEDs are wired to their captured GPIO pins.
