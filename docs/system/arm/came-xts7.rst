@@ -19,6 +19,14 @@ The machine reuses the devices instantiated by ``TYPE_FSL_IMX6`` in
 ``hw/arm/fsl-imx6.c``. These include the Cortex-A9 CPUs, GIC, UARTs, I2C,
 USDHC, FEC, GPIO, timers, SPI, and USB controllers.
 
+The i.MX6 reference manual defines AIPSTZ1/2 access-control registers, but the
+Unit111 live device tree contains only ``reg`` properties for those nodes,
+without ``compatible`` or ``status``. Linux exposes no AIPSTZ resource in
+``/proc/iomem``, and the captured i.MX6 boot does not call the BSP's AIPSTZ
+configuration helper. A read-only ``/dev/mem`` probe faults before returning
+register values. The board retains unimplemented windows there; full master
+privilege/access-firewall behavior remains unsupported for bare-metal guests.
+
 The shared ANATOP model retains the captured ``DIGPROG=0x00610003`` family
 identity. Its USB PLL3 and PLL7 control words at ``0x020c8010`` and
 ``0x020c8020`` implement the documented writable fields and reset value
