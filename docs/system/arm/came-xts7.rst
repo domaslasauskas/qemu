@@ -336,9 +336,10 @@ The shared IPU child also stores the 15 documented interrupt-enable words
 ``IPU_INT_CTRL_1..15`` at physical ``0x0260003c..0x02600074``. They reset
 to zero, read reserved fields as zero and preserve writable enable bits across
 migration (VMState v25). This models control-register storage only: IPU
-interrupt status, cause generation, routing and GIC signaling remain
-unsupported. The target's observed IPU error interrupt count does not identify
-which source asserted it. CTRL9 bits 28:26 are modeled as stored enable bits,
+event producers, routing and GIC signaling remain unsupported; the separate
+``IPU_INT_STAT`` words are modeled as zero-reset W1C status storage. The
+target's observed IPU error interrupt count does not identify which source
+asserted it. CTRL9 bits 28:26 are modeled as stored enable bits,
 following the captured Linux driver's initialization and the target's live
 readback of ``0xdc000001``. The manual also says writing one clears each bit;
 the target probe did not test that write behavior, so this wording remains an
@@ -462,6 +463,14 @@ manual-defined read-only ``IPU_CUR_BUF_0/1`` words are mapped at their
 documented addresses and remain at reset value zero; QEMU does not advance
 them or select a framebuffer page. The physical target returned zero from
 ``IPU_CUR_BUF_0`` in eight reads while fb0 was active.
+The 15 ``IPU_INT_STAT`` words are mapped at ``0x02600200`` through
+``0x02600238`` with manual-defined per-register W1C and reserved-bit masks,
+and zero reset.
+Reads trace and log that interrupt event generation is unsupported, so these
+words remain zero in QEMU. The live Unit111 probe observed channel-23 bit 23
+set in status registers 1, 3, 7 and 13, and ``0x00ff400c`` in register 15;
+eight later read-only samples retained bit 23 in registers 1, 3, 7 and 13.
+This confirms active hardware status, not QEMU event generation or GIC IRQs.
 DMFC FIFO behavior, DC/DI execution,
 framebuffer fetch, flip IRQ causes, LVDS bit serialization and electrical
 outputs, panel timing, and rendered pixels remain unsupported, so this does not
@@ -740,8 +749,9 @@ Known limitations
   IPU interrupt-enable words ``IPU_INT_CTRL_1..15`` store documented
   writable bits only; CTRL9 bits 28:26 follow the stored-enable behavior seen
   in the captured Linux driver and live target readback. The manual's separate
-  write-one-to-clear wording remains unverified. Interrupt status and all
-  IPU-generated interrupt causes remain unimplemented. IPU registers beyond
+  write-one-to-clear wording remains unverified. The 15 manual-defined W1C
+  ``IPU_INT_STAT`` words are mapped with zero reset; their event producers and
+  IPU GIC interrupt causes remain unimplemented. IPU registers beyond
   these subsets, DMA,
   IDMAC, DC/DI execution, interrupt causes and display output are not modeled.
   The current diagnostic logs an ``ipu_task_thread`` NULL-pointer Oops after

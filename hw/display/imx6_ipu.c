@@ -19,6 +19,8 @@
 #define IPU_CHA_BUF1_RDY_BASE   (IPU_CM_BASE + 0x00000270)
 #define IPU_CUR_BUF_0           (IPU_CM_BASE + 0x0000023c)
 #define IPU_CUR_BUF_1           (IPU_CM_BASE + 0x00000240)
+#define IPU_INT_STAT_BASE       (IPU_CM_BASE + 0x00000200)
+#define IPU_INT_STAT_COUNT      15
 #define IPU_CPMEM_BASE          (IPU_CM_BASE + 0x00100000)
 #define IPU_CPMEM_ROW_COUNT     160
 #define IPU_CPMEM_ROW_STRIDE    0x20
@@ -135,6 +137,8 @@ struct IMX6IPUState {
     uint32_t dmfc[IPU_DMFC_REG_COUNT];
     RegisterInfo int_ctrl_reg_info[IPU_INT_CTRL_COUNT];
     uint32_t int_ctrl[IPU_INT_CTRL_COUNT];
+    RegisterInfo int_stat_reg_info[IPU_INT_STAT_COUNT];
+    uint32_t int_stat[IPU_INT_STAT_COUNT];
     RegisterInfo csi1_cpd_reg_info[IPU_CSI1_CPD_REG_COUNT];
     uint32_t csi1_cpd[IPU_CSI1_CPD_REG_COUNT];
     RegisterInfo csi1_grc_reg_info[IPU_CSI1_CPD_GRC_COUNT];
@@ -318,12 +322,16 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     uintptr_t csi1_cpd_start = (uintptr_t)&s->csi1_cpd[0];
     uintptr_t csi1_grc_start = (uintptr_t)&s->csi1_grc[0];
     uintptr_t int_ctrl_start = (uintptr_t)&s->int_ctrl[0];
+    uintptr_t int_stat_start = (uintptr_t)&s->int_stat[0];
     bool int_ctrl_write = false;
 
     if (data_addr >= int_ctrl_start &&
         data_addr < int_ctrl_start + sizeof(s->int_ctrl)) {
         offset = IPU_INT_CTRL_BASE + data_addr - int_ctrl_start;
         int_ctrl_write = true;
+    } else if (data_addr >= int_stat_start &&
+               data_addr < int_stat_start + sizeof(s->int_stat)) {
+        offset = IPU_INT_STAT_BASE + data_addr - int_stat_start;
     } else if (data_addr >= dmfc_start &&
         data_addr < dmfc_start + sizeof(s->dmfc)) {
         offset = IPU_DMFC_BASE + data_addr - dmfc_start;
@@ -417,6 +425,16 @@ static uint64_t imx6_ipu_current_buffer_post_read(RegisterInfo *reg,
                   "IPU current-buffer progression is not implemented\n");
     trace_imx6_ipu_current_buffer_read(reg->access->addr + IPU_CUR_BUF_0,
                                        value);
+    return value;
+}
+
+static uint64_t imx6_ipu_int_stat_post_read(RegisterInfo *reg,
+                                             uint64_t value)
+{
+    qemu_log_mask(LOG_UNIMP,
+                  "IPU interrupt status event generation is not implemented\n");
+    trace_imx6_ipu_int_stat_read(reg->access->addr + IPU_INT_STAT_BASE,
+                                 value);
     return value;
 }
 
@@ -584,6 +602,33 @@ static const RegisterAccessInfo imx6_ipu_int_ctrl_access[] = {
     IPU_INT_CTRL_ACCESS(13, "IPU_INT_CTRL_14", 0x001fff02),
     IPU_INT_CTRL_ACCESS(14, "IPU_INT_CTRL_15", UINT32_MAX),
 };
+
+#define IPU_INT_STAT_ACCESS(index, mask) \
+    { .name = "IPU_INT_STAT", \
+      .addr = (index) * sizeof(uint32_t), \
+      .rsvd = ~((uint64_t)(mask)), .w1c = (mask), .reset = 0, \
+      .post_read = imx6_ipu_int_stat_post_read, \
+      .post_write = imx6_ipu_register_write_post }
+
+static const RegisterAccessInfo imx6_ipu_int_stat_access[] = {
+    IPU_INT_STAT_ACCESS(0, 0xbffeff2f),
+    IPU_INT_STAT_ACCESS(1, 0x001fff02),
+    IPU_INT_STAT_ACCESS(2, 0xbffeff2f),
+    IPU_INT_STAT_ACCESS(3, 0x001fff02),
+    IPU_INT_STAT_ACCESS(4, 0xbffeff2f),
+    IPU_INT_STAT_ACCESS(5, 0x001fff02),
+    IPU_INT_STAT_ACCESS(6, 0xbf8fffff),
+    IPU_INT_STAT_ACCESS(7, 0x00181e02),
+    IPU_INT_STAT_ACCESS(8, 0xdc000001),
+    IPU_INT_STAT_ACCESS(9, 0x777f000f),
+    IPU_INT_STAT_ACCESS(10, 0x0670182f),
+    IPU_INT_STAT_ACCESS(11, 0x0007ffff),
+    IPU_INT_STAT_ACCESS(12, 0xbffeff2f),
+    IPU_INT_STAT_ACCESS(13, 0x001fff02),
+    IPU_INT_STAT_ACCESS(14, UINT32_MAX),
+};
+
+#undef IPU_INT_STAT_ACCESS
 
 static const RegisterAccessInfo imx6_ipu_csi1_cpd_access[] = {
     { .name = "CSI1_CPD_CTRL", .addr = 0x00,
@@ -973,6 +1018,9 @@ static void imx6_ipu_reset(DeviceState *dev)
     for (unsigned int i = 0; i < IPU_INT_CTRL_COUNT; i++) {
         register_reset(&s->int_ctrl_reg_info[i]);
     }
+    for (unsigned int i = 0; i < IPU_INT_STAT_COUNT; i++) {
+        register_reset(&s->int_stat_reg_info[i]);
+    }
     for (unsigned int i = 0; i < IPU_CSI1_CPD_REG_COUNT; i++) {
         register_reset(&s->csi1_cpd_reg_info[i]);
     }
@@ -1227,6 +1275,14 @@ static void imx6_ipu_init(Object *obj)
                                       &imx6_ipu_register_ops, false,
                                       sizeof(s->int_ctrl));
     memory_region_add_subregion_overlap(&s->container, IPU_INT_CTRL_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_int_stat_access,
+                                      ARRAY_SIZE(imx6_ipu_int_stat_access),
+                                      s->int_stat_reg_info, s->int_stat,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->int_stat));
+    memory_region_add_subregion_overlap(&s->container, IPU_INT_STAT_BASE,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj),
                                       imx6_ipu_csi1_cpd_access,
