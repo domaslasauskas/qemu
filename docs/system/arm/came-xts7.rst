@@ -85,7 +85,14 @@ The machine-specific connections are:
   transfers. On i.MX uSDHC, the model maps MIX_CTRL bit 7 to the standard
   Auto CMD23 transfer-mode state and preserves ARGUMENT2 writes made before
   that mode is enabled, matching the captured Linux driver. Auto CMD23 error
-  status reporting and DDR signal timing are not modeled.
+  status reporting and DDR signal timing are not modeled. Read-only Unit111
+  inspection confirms 4096 sectors per boot area; sysfs marks both block
+  devices read-only and their first sectors are zero-filled. Linux reports
+  ``unknown partition table`` without an I/O error. The post-Auto-CMD23
+  diagnostic boot reports the same. Earlier
+  boot-area I/O errors coincided with card-wide MMC timeouts and are absent
+  from the corrected boot; its ``ro``/``noload`` root still does not verify
+  Linux filesystem writes.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
   set; Linux enables ``SRTC_ENV`` during probe. The modeled subset includes
