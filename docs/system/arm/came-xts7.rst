@@ -201,6 +201,13 @@ DT selects ALT3 and live read-only target values match the captured pinctrl
 profile. This register storage does not electrically route the pads or model
 AUDMUX/SSI signal flow or audio samples. Other IOMUXC pad groups remain
 unimplemented.
+For the enabled I2C controller using the captured ``i2c3grp-4`` pin group,
+the shared IOMUXC child also stores GPIO05, EIM_DATA18 and GPIO00 mux/pad words
+and the I2C3 SCL/SDA input-daisy selectors. Captured Linux pinctrl decodes its
+``0x40000000`` SION config marker into mux bit 4 and removes the marker from
+the pad-control value; the decoded values match the read-only target sample.
+These are register values only and do not provide electrical I2C signaling or
+touch data transport.
 
 The FEC at ``0x02188000`` uses the shared i.MX FEC model and exposes MDIO PHY
 identifier registers ``0x0007:0xc0f1``, matching the target Linux MDIO probe
@@ -771,8 +778,10 @@ Known limitations
 * IOMUXC GPR support includes GPR0/GPR1 storage, GPR2 LDB-control and GPR3
   LVDS-source selectors, SD4_DAT1 mux ``0x344`` and pad-control state
   ``0x72c``, and the captured AUDMUX4 DISP0_DATA20..23 mux, pad-control and
-  daisy-select words. These are register-storage subsets; pad electrical
-  effects and AUDMUX/SSI audio signal flow remain unsupported. The CCM models
+  daisy-select words, plus the active I2C3 ``i2c3grp-4`` mux, pad-control and
+  SCL/SDA input-daisy words. These are register-storage subsets; pad electrical
+  effects, AUDMUX/SSI audio flow and I2C/touch signaling remain unsupported.
+  The CCM models
   the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
   clock route, including its divider and gates. The target root is 352 MHz and
   IPU1 DI0 is 50,285,714 Hz. PWM3 is logically routed to SD4_DAT1 for ALT2;
@@ -1003,6 +1012,10 @@ References
 * AUDMUX4 IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.53–§37.4.57, §37.4.250–§37.4.253 and §37.4.482–§37.4.487; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only live target probe.
+* I2C3 IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §§37.4.79, 37.4.127, 37.4.136, 37.4.323, 37.4.371, 37.4.380 and
+  37.4.537–37.4.538; captured ``imx6dl-pinfunc.h``, ``pinctrl-imx.c`` SION
+  decoding, diagnostic DTS and read-only live target probe.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
 * GPU block overview: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§9.7–9.8. These sections do not specify the Vivante core register values
