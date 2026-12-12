@@ -208,6 +208,11 @@ and the I2C3 SCL/SDA input-daisy selectors. Captured Linux pinctrl decodes its
 the pad-control value; the decoded values match the read-only target sample.
 These are register values only and do not provide electrical I2C signaling or
 touch data transport.
+For the active I2C controller at ``0x021a4000``, the shared IOMUXC child stores
+the captured KEY_COL3/KEY_ROW3 I2C2 mux, pad-control and SCL/SDA selector words.
+Linux's SION marker is decoded into mux bit 4, and the one-bit selectors match
+the captured and live target profile. This remains register storage; the pins
+are not electrically routed by this model.
 The active ST1633I interrupt and reset pin groups also store the GPIO_7 and
 KEY_COL4 mux and pad-control words. Their ALT5 and pad-control values match
 the captured DTS, manual resets, and read-only target sample. This storage does
@@ -1020,6 +1025,10 @@ References
   §§37.4.79, 37.4.127, 37.4.136, 37.4.323, 37.4.371, 37.4.380 and
   37.4.537–37.4.538; captured ``imx6dl-pinfunc.h``, ``pinctrl-imx.c`` SION
   decoding, diagnostic DTS and read-only live target probe.
+* I2C2 IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §§37.4.144, 37.4.149, 37.4.394, 37.4.399, 37.4.535 and 37.4.536; captured
+  ``imx6dl-pinfunc.h``, ``pinctrl-imx.c`` SION decoding, diagnostic DTS and
+  read-only live target probe.
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples at
