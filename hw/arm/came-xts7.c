@@ -13,6 +13,7 @@
 #include "hw/nvram/eeprom_at24c.h"
 #include "hw/rtc/pcf8563.h"
 #include "hw/audio/sgtl5000.h"
+#include "hw/display/imx6_gpu.h"
 #include "hw/input/st1633i.h"
 #include "hw/sd/sd.h"
 #include "system/block-backend.h"
@@ -28,6 +29,7 @@ struct CameXts7MachineState {
     MachineState parent_obj;
 
     FslIMX6State soc;
+    DeviceState *gpu;
     struct arm_boot_info bootinfo;
     bool floorcall_pressed;
     bool alarminput_pressed;
@@ -68,7 +70,6 @@ static const struct {
     { "imx6-lcdif",        0x020f8000, 0x00004000 },
     { "imx6-dma-apbh",     0x00110000, 0x00002000 },
     { "imx6-gpmi-nand",     0x00112000, 0x00004000 },
-    { "imx6-gpu",          0x00130000, 0x00008000 },
     { "imx6-caam",         0x02100000, 0x00040000 },
     { "imx6-aipstz-2",     0x0217c000, 0x00004000 },
     { "imx6-usbmisc",      0x02184800, 0x00000200 },
@@ -239,6 +240,19 @@ static void came_xts7_init(MachineState *machine)
     object_property_set_uint(OBJECT(s->soc.mmdc), "boot-mapsr",
                              0x00011006, &error_fatal);
     sysbus_realize(SYS_BUS_DEVICE(&s->soc), &error_fatal);
+
+    /* The captured DT has independent 3D and 2D Vivante register windows. */
+    s->gpu = qdev_new(TYPE_IMX6_GPU);
+    object_property_add_child(OBJECT(machine), "gpu", OBJECT(s->gpu));
+    sysbus_realize(SYS_BUS_DEVICE(s->gpu), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->gpu), 0, IMX6_GPU_3D_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->gpu), 1, IMX6_GPU_2D_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->gpu), 0,
+                       qdev_get_gpio_in(DEVICE(&s->soc.a9mpcore),
+                                        FSL_IMX6_GPU3D_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->gpu), 1,
+                       qdev_get_gpio_in(DEVICE(&s->soc.a9mpcore),
+                                        FSL_IMX6_R2D_IRQ));
 
     /* These active DT ranges are absent from TYPE_FSL_IMX6, so keep them
      * visible as unimplemented instead of implying that they are modeled.

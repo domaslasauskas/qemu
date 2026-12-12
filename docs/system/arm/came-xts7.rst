@@ -62,6 +62,14 @@ execution is modeled.
 
 The machine-specific connections are:
 
+* Vivante GPU: the supplied DTB's GC880 3D and GC320 2D windows are mapped at
+  ``0x00130000`` and ``0x00134000`` with their captured IRQ lines. The model
+  implements the vendor driver's probe identity, reset-ready/idle polls, and
+  retained initialization-register writes so the GPU-enabled kernel can boot
+  to the userspace marker. Its compatibility revisions are not measured target
+  values. GPU command execution, DMA/MMU, interrupt causes, 3D acceleration and
+  visible display output remain unsupported.
+
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
 * USDHC2: partial CSR UniFi SDIO discovery, function-1 page selectors and
   memory-window accesses, and generic card-interrupt delivery. Its common CIS
@@ -754,21 +762,42 @@ zero-filled RPMB content is only a placeholder.
        -display none -monitor none \
        -serial null -serial null -serial null -serial stdio
 
-With the supplied DTB, the captured kernel reaches eMMC partition enumeration
-but does not reach a root mount or exercise the SGTL5000. With a diagnostic
-DTB that disables the graphics/display path, it reads eMMC p2, mounts ext4
+For a deterministic supplied-DTB probe/init smoke boot, use the captured
+kernel and DTB with a read-only root and marker init:
+
+::
+
+   qemu-system-arm -M came-xts7 -m 512M -smp 1 \
+       -kernel /path/to/uImage -dtb /path/to/uImage.dtb \
+       -append "console=ttymxc3,115200 root=/dev/mmcblk2p2 ro rootfstype=ext4 \
+       rootflags=noload rootwait init=/bin/echo -e \
+       \\x43\\x41\\x4d\\x45\\x5f\\x58\\x54\\x53\\x37\\x5f\\x55\\x53\\x45\\\
+       \\x52\\x53\\x50\\x41\\x43\\x45\\x5f\\x52\\x45\\x41\\x44\\x59" \
+       -drive file=/path/to/emmc.img,if=sd,index=2,format=raw,snapshot=on \
+       -nic none -display none -monitor none \
+       -serial null -serial null -serial null -serial stdio
+
+The success markers are one active CPU, the read-only ext4 root mount and
+the post-mount ``CAME_XTS7_USERSPACE_READY`` output from ``/bin/echo``. The
+marker confirms kernel boot progress with
+the GPU node enabled, not successful rendering or display.
+
+The original supplied-DTB boot before Round 205 reached eMMC partition
+enumeration but did not mount p2. The diagnostic DTB that disables the
+graphics/display path reads eMMC p2, mounts ext4
 read-only, probes SGTL5000 revision ``0x11``, maps it to SSI1, registers ALSA
 card ``imx6q-icore-sgtl5000``, and emits the configured userspace marker.
 That diagnostic boot does not model the disabled graphics/display path or
 prove audio streaming. Firmware or ROM boot is not modeled.
 
 A one-CPU differential boot with only the supplied DTB's GPU node disabled
-also reads p2, mounts root read-only and reaches the marker; the original DTB
-with that node enabled times out after partition enumeration. This localizes
-the boot gap to the GPU-enabled configuration, but does not identify the
-missing GPU register or behavior. The Came machine currently exposes the GPU
-window as an unimplemented placeholder, so this result is diagnostic only and
-does not validate the supplied boot path.
+reads p2, mounts root read-only and reaches the marker. Before the GPU model,
+the enabled-node boot timed out while the galcore driver repeatedly polled
+reset/idle status. Round 205 maps the GC880 and GC320 windows and supplies the
+matching driver's probe/init compatibility path. With that model, the
+unmodified supplied DTB boots through one-CPU startup, mounts p2 read-only,
+and reaches ``CAME_XTS7_USERSPACE_READY``. The model is not evidence of
+successful galcore construction, GPU work, or rendered output.
 
 The matching Linux 3.14.28 Vivante driver source identifies the DT resources as
 separate 3D and 2D register regions at ``0x00130000`` and ``0x00134000`` with
@@ -780,17 +809,22 @@ DTB boot log reports that the optional VG clock is unavailable; the target
 DTB does not provide the clock name requested by that driver. The available
 i.MX6 reference manual describes the GPU blocks but does not specify their
 internal Vivante register reset values or identify the target feature register
-contents. A separate open-source Linux driver implements a GC880 identification
-and software reset sequence, but that sequence does not establish this board's
-silicon readbacks or reset effects. The captured SDL clock driver declares the
+contents. The matching vendor driver and a separate open-source Linux driver
+identify register offsets and a software reset sequence, but neither
+establishes this board's silicon readbacks or reset effects. Round 205 gives
+the driver compatible GC880/GC320 model and revision words, conservative zero
+feature fields, and ready/idle status. The selected revisions are compatibility
+policy, not measured target values; QEMU retains generic register writes only
+for initialization and does not execute commands or generate GPU interrupts.
+The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
 A read-only target clock summary shows the selector on PFD0, the GPU2D gate
-parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. This clock
-framework state does not prove usable GPU hardware or explain the remaining
-GPU-enabled boot stall. The GPU model remains unimplemented until target-matched
-internal register semantics are established. Graphics command execution,
-memory translation and GPU interrupt causes are also unsupported.
+parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. The model
+does not repair this Linux clock-parent request or claim powered/clocked GPU
+operation. Graphics command execution, memory translation, GPU interrupt
+causes, full 3D acceleration, and visible display output are separate open
+goals.
 
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the

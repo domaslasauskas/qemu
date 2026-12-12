@@ -5,6 +5,7 @@
 #include "libqtest.h"
 #include "libqos/i2c.h"
 #include "hw/i2c/imx_i2c.h"
+#include "hw/display/imx6_gpu.h"
 #include "qemu/bcd.h"
 #include "qemu/units.h"
 #include "qobject/qdict.h"
@@ -12737,6 +12738,98 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_gpu_identity(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x20), ==, 0x0880);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x24), ==, 0x5106);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x20), ==, 0x0320);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x24), ==, 0x5007);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x1c), ==, 0);
+    qtest_writel(qts, IMX6_GPU_3D_BASE + 0x20, 0);
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x24, 0);
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x1c, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x20), ==, 0x0880);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x24), ==, 0x5007);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x1c), ==, 0);
+    qtest_writel(qts, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x418, 0x50607080);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x418), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x418), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x20), ==, 0x0880);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x20), ==, 0x0320);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_probe_reset(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    const uint64_t core = IMX6_GPU_3D_BASE;
+
+    /* Match the matching galcore reset sequence and its ready polls. */
+    qtest_writel(qts, core + 0x104, 0);
+    qtest_writel(qts, core + 0x10c, 0x015b0880);
+    qtest_writel(qts, core + 0x10c, 0x015b0881);
+    qtest_writel(qts, core + 0x10c, 0x015b0880);
+    qtest_writel(qts, core, 0x00000b00);
+    qtest_writel(qts, core, 0x00000900);
+    qtest_writel(qts, core, 0x00080900);
+    qtest_writel(qts, core, 0x00081900);
+    qtest_writel(qts, core, 0x00080900);
+    qtest_writel(qts, core, 0x00000900);
+    g_assert_cmphex(qtest_readl(qts, core + 0x04) & 1, ==, 1);
+    g_assert_cmphex(qtest_readl(qts, core) & 0x00030000, ==, 0x00030000);
+
+    /* The 2D core has the same probe/reset contract in its own window. */
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x104, 0);
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x10c, 0x015b0880);
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x10c, 0x015b0881);
+    qtest_writel(qts, IMX6_GPU_2D_BASE + 0x10c, 0x015b0880);
+    qtest_writel(qts, IMX6_GPU_2D_BASE, 0x00000b00);
+    qtest_writel(qts, IMX6_GPU_2D_BASE, 0x00000900);
+    qtest_writel(qts, IMX6_GPU_2D_BASE, 0x00080900);
+    qtest_writel(qts, IMX6_GPU_2D_BASE, 0x00081900);
+    qtest_writel(qts, IMX6_GPU_2D_BASE, 0x00080900);
+    qtest_writel(qts, IMX6_GPU_2D_BASE, 0x00000900);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x04) & 1, ==, 1);
+    g_assert_cmphex(qtest_readl(qts, core), ==, 0x00030900);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-gpu-migration-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
+    qtest_writel(src, IMX6_GPU_2D_BASE + 0x418, 0x50607080);
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x418), ==,
+                    0x10203040);
+    g_assert_cmphex(qtest_readl(dst, IMX6_GPU_2D_BASE + 0x418), ==,
+                    0x50607080);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -12960,5 +13053,11 @@ int main(int argc, char **argv)
                    test_came_xts7_iomuxc_gpr);
     qtest_add_func("came-xts7/iomuxc-gpr-migration",
                    test_came_xts7_iomuxc_gpr_migration);
+    qtest_add_func("came-xts7/gpu-identity",
+                   test_came_xts7_gpu_identity);
+    qtest_add_func("came-xts7/gpu-probe-reset",
+                   test_came_xts7_gpu_probe_reset);
+    qtest_add_func("came-xts7/gpu-migration",
+                   test_came_xts7_gpu_migration);
     return g_test_run();
 }
