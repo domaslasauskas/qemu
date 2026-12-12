@@ -309,6 +309,32 @@
 #define IOMUXC_USDHC2_SELECT_MASK 0x00000001
 #define IOMUXC_USDHC2_MUX_RESET 0x00000005
 #define IOMUXC_USDHC2_PAD_RESET 0x0001b0b0
+#define IOMUXC_USDHC3_MUX_CMD (IOMUXC_GPR_BASE + 0x310)
+#define IOMUXC_USDHC3_MUX_CLK (IOMUXC_GPR_BASE + 0x30c)
+#define IOMUXC_USDHC3_MUX_DAT0 (IOMUXC_GPR_BASE + 0x314)
+#define IOMUXC_USDHC3_MUX_DAT1 (IOMUXC_GPR_BASE + 0x318)
+#define IOMUXC_USDHC3_MUX_DAT2 (IOMUXC_GPR_BASE + 0x31c)
+#define IOMUXC_USDHC3_MUX_DAT3 (IOMUXC_GPR_BASE + 0x320)
+#define IOMUXC_USDHC3_MUX_DAT4 (IOMUXC_GPR_BASE + 0x324)
+#define IOMUXC_USDHC3_MUX_DAT5 (IOMUXC_GPR_BASE + 0x328)
+#define IOMUXC_USDHC3_MUX_DAT6 (IOMUXC_GPR_BASE + 0x32c)
+#define IOMUXC_USDHC3_MUX_DAT7 (IOMUXC_GPR_BASE + 0x330)
+#define IOMUXC_USDHC3_PAD_CMD (IOMUXC_GPR_BASE + 0x6f8)
+#define IOMUXC_USDHC3_PAD_CLK (IOMUXC_GPR_BASE + 0x6f4)
+#define IOMUXC_USDHC3_PAD_DAT0 (IOMUXC_GPR_BASE + 0x6fc)
+#define IOMUXC_USDHC3_PAD_DAT1 (IOMUXC_GPR_BASE + 0x700)
+#define IOMUXC_USDHC3_PAD_DAT2 (IOMUXC_GPR_BASE + 0x704)
+#define IOMUXC_USDHC3_PAD_DAT3 (IOMUXC_GPR_BASE + 0x708)
+#define IOMUXC_USDHC3_PAD_DAT4 (IOMUXC_GPR_BASE + 0x70c)
+#define IOMUXC_USDHC3_PAD_DAT5 (IOMUXC_GPR_BASE + 0x710)
+#define IOMUXC_USDHC3_PAD_DAT6 (IOMUXC_GPR_BASE + 0x714)
+#define IOMUXC_USDHC3_PAD_DAT7 (IOMUXC_GPR_BASE + 0x718)
+#define IOMUXC_USDHC3_SELECT_CLK (IOMUXC_GPR_BASE + 0x934)
+#define IOMUXC_USDHC3_MUX_MASK 0x00000017
+#define IOMUXC_USDHC3_PAD_MASK 0x0001f8f9
+#define IOMUXC_USDHC3_SELECT_MASK 0x00000001
+#define IOMUXC_USDHC3_MUX_RESET 0x00000005
+#define IOMUXC_USDHC3_PAD_RESET 0x0001b0b0
 #define IOMUXC_TOUCH_GPIO_MUX_IRQ (IOMUXC_GPR_BASE + 0x238)
 #define IOMUXC_TOUCH_GPIO_MUX_RESET (IOMUXC_GPR_BASE + 0x254)
 #define IOMUXC_TOUCH_GPIO_PAD_IRQ (IOMUXC_GPR_BASE + 0x608)
@@ -11117,6 +11143,24 @@ static void test_came_xts7_iomuxc_gpr(void)
         0x00017050, 0x00010050, 0x00017050,
         0x00017050, 0x00017050, 0x00017050,
     };
+    static const hwaddr usdhc3_mux[] = {
+        IOMUXC_USDHC3_MUX_CMD, IOMUXC_USDHC3_MUX_CLK,
+        IOMUXC_USDHC3_MUX_DAT0, IOMUXC_USDHC3_MUX_DAT1,
+        IOMUXC_USDHC3_MUX_DAT2, IOMUXC_USDHC3_MUX_DAT3,
+        IOMUXC_USDHC3_MUX_DAT4, IOMUXC_USDHC3_MUX_DAT5,
+        IOMUXC_USDHC3_MUX_DAT6, IOMUXC_USDHC3_MUX_DAT7,
+    };
+    static const hwaddr usdhc3_pad[] = {
+        IOMUXC_USDHC3_PAD_CMD, IOMUXC_USDHC3_PAD_CLK,
+        IOMUXC_USDHC3_PAD_DAT0, IOMUXC_USDHC3_PAD_DAT1,
+        IOMUXC_USDHC3_PAD_DAT2, IOMUXC_USDHC3_PAD_DAT3,
+        IOMUXC_USDHC3_PAD_DAT4, IOMUXC_USDHC3_PAD_DAT5,
+        IOMUXC_USDHC3_PAD_DAT6, IOMUXC_USDHC3_PAD_DAT7,
+    };
+    static const uint32_t usdhc3_pad_values[] = {
+        0x00017059, 0x00010059, 0x00017059, 0x00017059, 0x00017059,
+        0x00017059, 0x00017059, 0x00017059, 0x00017059, 0x00017059,
+    };
     static const hwaddr touch_gpio_mux[] = {
         IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
     };
@@ -11431,6 +11475,29 @@ static void test_came_xts7_iomuxc_gpr(void)
                     IOMUXC_USDHC2_SELECT_MASK);
     qtest_writel(qts, IOMUXC_USDHC2_SELECT_CLK, 1);
     g_assert_cmphex(qtest_readl(qts, IOMUXC_USDHC2_SELECT_CLK), ==, 1);
+    for (i = 0; i < ARRAY_SIZE(usdhc3_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, usdhc3_mux[i]), ==,
+                        IOMUXC_USDHC3_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, usdhc3_pad[i]), ==,
+                        IOMUXC_USDHC3_PAD_RESET);
+        qtest_writel(qts, usdhc3_mux[i], UINT32_MAX);
+        qtest_writel(qts, usdhc3_pad[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, usdhc3_mux[i]), ==,
+                        IOMUXC_USDHC3_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, usdhc3_pad[i]), ==,
+                        IOMUXC_USDHC3_PAD_MASK);
+        qtest_writel(qts, usdhc3_mux[i], 0);
+        qtest_writel(qts, usdhc3_pad[i], usdhc3_pad_values[i]);
+        g_assert_cmphex(qtest_readl(qts, usdhc3_mux[i]), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, usdhc3_pad[i]), ==,
+                        usdhc3_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_USDHC3_SELECT_CLK), ==, 0);
+    qtest_writel(qts, IOMUXC_USDHC3_SELECT_CLK, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_USDHC3_SELECT_CLK), ==,
+                    IOMUXC_USDHC3_SELECT_MASK);
+    qtest_writel(qts, IOMUXC_USDHC3_SELECT_CLK, 1);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_USDHC3_SELECT_CLK), ==, 1);
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -11522,6 +11589,28 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         0x00017050, 0x00017050, 0x00017050,
     };
     static const uint32_t usdhc2_select_value = 1;
+    static const hwaddr usdhc3_mux[] = {
+        IOMUXC_USDHC3_MUX_CMD, IOMUXC_USDHC3_MUX_CLK,
+        IOMUXC_USDHC3_MUX_DAT0, IOMUXC_USDHC3_MUX_DAT1,
+        IOMUXC_USDHC3_MUX_DAT2, IOMUXC_USDHC3_MUX_DAT3,
+        IOMUXC_USDHC3_MUX_DAT4, IOMUXC_USDHC3_MUX_DAT5,
+        IOMUXC_USDHC3_MUX_DAT6, IOMUXC_USDHC3_MUX_DAT7,
+    };
+    static const hwaddr usdhc3_pad[] = {
+        IOMUXC_USDHC3_PAD_CMD, IOMUXC_USDHC3_PAD_CLK,
+        IOMUXC_USDHC3_PAD_DAT0, IOMUXC_USDHC3_PAD_DAT1,
+        IOMUXC_USDHC3_PAD_DAT2, IOMUXC_USDHC3_PAD_DAT3,
+        IOMUXC_USDHC3_PAD_DAT4, IOMUXC_USDHC3_PAD_DAT5,
+        IOMUXC_USDHC3_PAD_DAT6, IOMUXC_USDHC3_PAD_DAT7,
+    };
+    static const uint32_t usdhc3_mux_values[] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    static const uint32_t usdhc3_pad_values[] = {
+        0x17059, 0x10059, 0x17059, 0x17059, 0x17059,
+        0x17059, 0x17059, 0x17059, 0x17059, 0x17059,
+    };
+    static const uint32_t usdhc3_select_value = 1;
     static const hwaddr touch_gpio_mux[] = {
         IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
     };
@@ -11579,6 +11668,11 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         qtest_writel(src, usdhc2_pad[i], usdhc2_pad_values[i]);
     }
     qtest_writel(src, IOMUXC_USDHC2_SELECT_CLK, usdhc2_select_value);
+    for (i = 0; i < ARRAY_SIZE(usdhc3_mux); i++) {
+        qtest_writel(src, usdhc3_mux[i], usdhc3_mux_values[i]);
+        qtest_writel(src, usdhc3_pad[i], usdhc3_pad_values[i]);
+    }
+    qtest_writel(src, IOMUXC_USDHC3_SELECT_CLK, usdhc3_select_value);
     for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
         qtest_writel(src, touch_gpio_mux[i], touch_gpio_mux_values[i]);
         qtest_writel(src, touch_gpio_pad[i], touch_gpio_pad_values[i]);
@@ -11607,6 +11701,14 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     }
     g_assert_cmphex(qtest_readl(src, IOMUXC_USDHC2_SELECT_CLK), ==,
                     usdhc2_select_value);
+    for (i = 0; i < ARRAY_SIZE(usdhc3_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, usdhc3_mux[i]), ==,
+                        usdhc3_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, usdhc3_pad[i]), ==,
+                        usdhc3_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(src, IOMUXC_USDHC3_SELECT_CLK), ==,
+                    usdhc3_select_value);
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR1), ==,
@@ -11690,6 +11792,14 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     }
     g_assert_cmphex(qtest_readl(dst, IOMUXC_USDHC2_SELECT_CLK), ==,
                     usdhc2_select_value);
+    for (i = 0; i < ARRAY_SIZE(usdhc3_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, usdhc3_mux[i]), ==,
+                        usdhc3_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, usdhc3_pad[i]), ==,
+                        usdhc3_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(dst, IOMUXC_USDHC3_SELECT_CLK), ==,
+                    usdhc3_select_value);
 
     qtest_quit(dst);
     qtest_quit(src);

@@ -225,6 +225,12 @@ read-only target values agree with the ALT0 pin function and DAISY 1 selector.
 Captured Linux detects an SDIO card on this controller. This register storage
 does not model electrical SDIO signaling, Wi-Fi module firmware or network
 behavior.
+For the active eight-bit USDHC3 controller at ``0x02198000``, the shared
+IOMUXC child stores the selected ``usdhc3grp-1`` SD3_CMD, SD3_CLK and
+SD3_DAT0-DAT7 mux and pad-control words, plus the SD3_CLK input selector.
+Captured Linux enumerates the eMMC on this controller and mounts its root
+partition. The stored pin words do not model electrical pad effects or eMMC
+signaling and data transfers.
 The active ST1633I interrupt and reset pin groups also store the GPIO_7 and
 KEY_COL4 mux and pad-control words. Their ALT5 and pad-control values match
 the captured DTS, manual resets, and read-only target sample. This storage does
@@ -1049,6 +1055,10 @@ References
   Rev. 3, §§37.4.185–37.4.190, 37.4.435–37.4.440 and 37.4.582; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS, Linux SDIO enumeration and read-only
   live target probe.
+* USDHC3 eMMC IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual,
+  Rev. 3, §§37.4.191–37.4.200, 37.4.441–37.4.450 and 37.4.583; captured
+  ``imx6dl-pinfunc.h``, diagnostic DTS/Linux eMMC boot log and read-only live
+  target probe.
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples.
