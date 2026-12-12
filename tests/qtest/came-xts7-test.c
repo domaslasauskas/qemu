@@ -280,6 +280,17 @@
 #define IOMUXC_I2C2_SELECT_MASK 0x00000001
 #define IOMUXC_I2C2_MUX_RESET 0x00000005
 #define IOMUXC_I2C2_PAD_RESET 0x0001b0b0
+#define IOMUXC_I2C1_MUX_EIM_D21 (IOMUXC_GPR_BASE + 0x158)
+#define IOMUXC_I2C1_MUX_EIM_D28 (IOMUXC_GPR_BASE + 0x174)
+#define IOMUXC_I2C1_PAD_EIM_D21 (IOMUXC_GPR_BASE + 0x528)
+#define IOMUXC_I2C1_PAD_EIM_D28 (IOMUXC_GPR_BASE + 0x544)
+#define IOMUXC_I2C1_SELECT_SCL (IOMUXC_GPR_BASE + 0x868)
+#define IOMUXC_I2C1_SELECT_SDA (IOMUXC_GPR_BASE + 0x86c)
+#define IOMUXC_I2C1_MUX_MASK 0x00000017
+#define IOMUXC_I2C1_PAD_MASK 0x0001f8f9
+#define IOMUXC_I2C1_SELECT_MASK 0x00000001
+#define IOMUXC_I2C1_MUX_RESET 0x00000005
+#define IOMUXC_I2C1_PAD_RESET 0x0001b0b0
 #define IOMUXC_TOUCH_GPIO_MUX_IRQ (IOMUXC_GPR_BASE + 0x238)
 #define IOMUXC_TOUCH_GPIO_MUX_RESET (IOMUXC_GPR_BASE + 0x254)
 #define IOMUXC_TOUCH_GPIO_PAD_IRQ (IOMUXC_GPR_BASE + 0x608)
@@ -11062,6 +11073,18 @@ static void test_came_xts7_iomuxc_gpr(void)
     static const uint32_t i2c2_mux_values[] = { 0x14, 0x14 };
     static const uint32_t i2c2_pad_values[] = { 0x0001b8b1, 0x0001b8b1 };
     static const uint32_t i2c2_select_values[] = { 1, 1 };
+    static const hwaddr i2c1_mux[] = {
+        IOMUXC_I2C1_MUX_EIM_D21, IOMUXC_I2C1_MUX_EIM_D28,
+    };
+    static const hwaddr i2c1_pad[] = {
+        IOMUXC_I2C1_PAD_EIM_D21, IOMUXC_I2C1_PAD_EIM_D28,
+    };
+    static const hwaddr i2c1_select[] = {
+        IOMUXC_I2C1_SELECT_SCL, IOMUXC_I2C1_SELECT_SDA,
+    };
+    static const uint32_t i2c1_mux_values[] = { 0x16, 0x11 };
+    static const uint32_t i2c1_pad_values[] = { 0x0001b8b1, 0x0001b8b1 };
+    static const uint32_t i2c1_select_values[] = { 1, 1 };
     static const hwaddr touch_gpio_mux[] = {
         IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
     };
@@ -11120,6 +11143,31 @@ static void test_came_xts7_iomuxc_gpr(void)
                         i2c2_pad_values[i]);
         g_assert_cmphex(qtest_readl(qts, i2c2_select[i]), ==,
                         i2c2_select_values[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(i2c1_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, i2c1_mux[i]), ==,
+                        IOMUXC_I2C1_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, i2c1_pad[i]), ==,
+                        IOMUXC_I2C1_PAD_RESET);
+        g_assert_cmphex(qtest_readl(qts, i2c1_select[i]), ==, 0);
+        qtest_writel(qts, i2c1_mux[i], UINT32_MAX);
+        qtest_writel(qts, i2c1_pad[i], UINT32_MAX);
+        qtest_writel(qts, i2c1_select[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, i2c1_mux[i]), ==,
+                        IOMUXC_I2C1_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, i2c1_pad[i]), ==,
+                        IOMUXC_I2C1_PAD_MASK);
+        g_assert_cmphex(qtest_readl(qts, i2c1_select[i]), ==,
+                        IOMUXC_I2C1_SELECT_MASK);
+        qtest_writel(qts, i2c1_mux[i], i2c1_mux_values[i]);
+        qtest_writel(qts, i2c1_pad[i], i2c1_pad_values[i]);
+        qtest_writel(qts, i2c1_select[i], i2c1_select_values[i]);
+        g_assert_cmphex(qtest_readl(qts, i2c1_mux[i]), ==,
+                        i2c1_mux_values[i]);
+        g_assert_cmphex(qtest_readl(qts, i2c1_pad[i]), ==,
+                        i2c1_pad_values[i]);
+        g_assert_cmphex(qtest_readl(qts, i2c1_select[i]), ==,
+                        i2c1_select_values[i]);
     }
 
     /* The active AUDMUX4 pin group exposes four mux, pad, and daisy words. */
@@ -11321,6 +11369,13 @@ static void test_came_xts7_iomuxc_gpr(void)
                         IOMUXC_I2C2_PAD_RESET);
         g_assert_cmphex(qtest_readl(qts, i2c2_select[i]), ==, 0);
     }
+    for (i = 0; i < ARRAY_SIZE(i2c1_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, i2c1_mux[i]), ==,
+                        IOMUXC_I2C1_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, i2c1_pad[i]), ==,
+                        IOMUXC_I2C1_PAD_RESET);
+        g_assert_cmphex(qtest_readl(qts, i2c1_select[i]), ==, 0);
+    }
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -11384,6 +11439,18 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     static const uint32_t i2c2_mux_values[] = { 0x12, 0x12 };
     static const uint32_t i2c2_pad_values[] = { 0x000130b0, 0x000110b0 };
     static const uint32_t i2c2_select_values[] = { 1, 1 };
+    static const hwaddr i2c1_mux[] = {
+        IOMUXC_I2C1_MUX_EIM_D21, IOMUXC_I2C1_MUX_EIM_D28,
+    };
+    static const hwaddr i2c1_pad[] = {
+        IOMUXC_I2C1_PAD_EIM_D21, IOMUXC_I2C1_PAD_EIM_D28,
+    };
+    static const hwaddr i2c1_select[] = {
+        IOMUXC_I2C1_SELECT_SCL, IOMUXC_I2C1_SELECT_SDA,
+    };
+    static const uint32_t i2c1_mux_values[] = { 0x16, 0x11 };
+    static const uint32_t i2c1_pad_values[] = { 0x0001b8b1, 0x0001b8b1 };
+    static const uint32_t i2c1_select_values[] = { 1, 1 };
     static const hwaddr touch_gpio_mux[] = {
         IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
     };
@@ -11431,6 +11498,11 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         qtest_writel(src, i2c2_pad[i], i2c2_pad_values[i]);
         qtest_writel(src, i2c2_select[i], i2c2_select_values[i]);
     }
+    for (i = 0; i < ARRAY_SIZE(i2c1_mux); i++) {
+        qtest_writel(src, i2c1_mux[i], i2c1_mux_values[i]);
+        qtest_writel(src, i2c1_pad[i], i2c1_pad_values[i]);
+        qtest_writel(src, i2c1_select[i], i2c1_select_values[i]);
+    }
     for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
         qtest_writel(src, touch_gpio_mux[i], touch_gpio_mux_values[i]);
         qtest_writel(src, touch_gpio_pad[i], touch_gpio_pad_values[i]);
@@ -11442,6 +11514,14 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
                         i2c2_pad_values[i]);
         g_assert_cmphex(qtest_readl(src, i2c2_select[i]), ==,
                         i2c2_select_values[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(i2c1_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, i2c1_mux[i]), ==,
+                        i2c1_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, i2c1_pad[i]), ==,
+                        i2c1_pad_values[i]);
+        g_assert_cmphex(qtest_readl(src, i2c1_select[i]), ==,
+                        i2c1_select_values[i]);
     }
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
@@ -11509,6 +11589,14 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
                         i2c2_pad_values[i]);
         g_assert_cmphex(qtest_readl(dst, i2c2_select[i]), ==,
                         i2c2_select_values[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(i2c1_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, i2c1_mux[i]), ==,
+                        i2c1_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, i2c1_pad[i]), ==,
+                        i2c1_pad_values[i]);
+        g_assert_cmphex(qtest_readl(dst, i2c1_select[i]), ==,
+                        i2c1_select_values[i]);
     }
 
     qtest_quit(dst);
