@@ -92,7 +92,12 @@ The machine-specific connections are:
   diagnostic boot reports the same. Earlier
   boot-area I/O errors coincided with card-wide MMC timeouts and are absent
   from the corrected boot; its ``ro``/``noload`` root still does not verify
-  Linux filesystem writes.
+  Linux filesystem writes. A separate captured Linux boot with ``rw`` and
+  QEMU ``snapshot=on`` completed ext4 journal recovery and mounted in ordered
+  data mode. Its SD trace records 82 CMD25 writes in the diagnostic p2 extent;
+  each follows a nonzero CMD23 block count, with no MMC/I/O or lost-page-write
+  errors. The backing image hash stayed unchanged. This verifies guest-side
+  writes in a disposable snapshot, not durable writes to the physical target.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
   set; Linux enables ``SRTC_ENV`` during probe. The modeled subset includes
