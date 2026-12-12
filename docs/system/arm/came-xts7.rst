@@ -1148,6 +1148,12 @@ References
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples.
+* A fresh 2026-12-12 Unit111 pinctrl debugfs inventory reports 64 owned pins
+  across 13 function/group pairs: AUDMUX4, FEC, hog, I2C1/2/3, CSI0, PWM3,
+  UART3/4 and USDHC1/2/3. These pairs match the active GPR register subsets
+  already recorded above. Ownership and pad readback do not establish
+  electrical routing or endpoint traffic; no additional active group was
+  identified in this sample.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
 * GPU block overview: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§9.7–9.8. These sections do not specify the Vivante core register values
