@@ -231,6 +231,12 @@ SD3_DAT0-DAT7 mux and pad-control words, plus the SD3_CLK input selector.
 Captured Linux enumerates the eMMC on this controller and mounts its root
 partition. The stored pin words do not model electrical pad effects or eMMC
 signaling and data transfers.
+For the enabled four-bit USDHC1 controller at ``0x02190000``, the shared
+IOMUXC child stores the selected ``usdhc1grp-2`` SD1_CMD, SD1_CLK and
+SD1_DAT0-DAT3 mux and pad-control words, plus the SD1_CLK input selector.
+Captured Linux enumerates an SD card on this controller, while the current
+read-only target sample has no mmc0 card inserted. The stored words do not
+model SD pad effects or card signaling and transfers.
 The active ST1633I interrupt and reset pin groups also store the GPIO_7 and
 KEY_COL4 mux and pad-control words. Their ALT5 and pad-control values match
 the captured DTS, manual resets, and read-only target sample. This storage does
@@ -1058,6 +1064,10 @@ References
 * USDHC3 eMMC IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.191–37.4.200, 37.4.441–37.4.450 and 37.4.583; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS/Linux eMMC boot log and read-only live
+  target probe.
+* USDHC1 SD-slot IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual,
+  Rev. 3, §§37.4.179–37.4.184, 37.4.429–37.4.434 and 37.4.580; captured
+  ``imx6dl-pinfunc.h``, diagnostic DTS/SD-card enumeration and read-only live
   target probe.
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
