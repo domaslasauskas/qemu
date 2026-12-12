@@ -866,6 +866,11 @@ Known limitations
   registers remain unimplemented. CSI1 CPD control and selected compander
   constants store documented fields at the Linux-mapped address; active target
   use remains unresolved. Processing and camera capture remain unsupported.
+  CSI0 sensor configuration, sensor/actual frame sizes, output-frame control
+  and CCIR code 1 store the captured driver's manual-defined setup fields.
+  CSI0 force-EOF self-clears and logs as unimplemented because the model has
+  no frame-event producer. Sensor input, decimation effects, CSI/SMFC/IDMAC
+  transfers, frame status/interrupts and camera pixels remain unsupported.
   IPU interrupt-enable words ``IPU_INT_CTRL_1..15`` store documented
   writable bits only; CTRL9 bits 28:26 follow the stored-enable behavior seen
   in the captured Linux driver and live target readback. The manual's separate
@@ -1100,7 +1105,8 @@ References
 * Board verification: ``tests/qtest/came-xts7-test.c``.
 * IPUv3H register and parameter-memory subsets: NXP i.MX 6Solo/6DualLite
   Reference Manual, Rev. 3, §§38.4.2.10 (CPMEM), 38.5.1 (IPU_CONF),
-  38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST) and
+  38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST), §§38.5.151–156
+  (CSI0 setup registers) and
   38.5.194–195 (DI0 base clock generator), 38.5.197/206
   (DI0 sync-wave generator 2), 38.5.215 (DI0 data-wave generator),
   §§38.5.322–325 (DC_DISP_CONF1), 38.5.334–360 (DC map configuration),

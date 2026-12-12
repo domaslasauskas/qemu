@@ -178,6 +178,11 @@
 #define IPU1_CSI1_CPD_RC4 (IPU1_CSI1_BASE + 0x3c)
 #define IPU1_CSI1_CPD_GRC1 (IPU1_CSI1_BASE + 0x60)
 #define IPU1_CSI1_CPD_GRC2 (IPU1_CSI1_BASE + 0x64)
+#define IPU1_CSI0_SENS_CONF (IPU1_BASE + 0x00230000)
+#define IPU1_CSI0_SENS_FRM_SIZE (IPU1_BASE + 0x00230004)
+#define IPU1_CSI0_ACT_FRM_SIZE (IPU1_BASE + 0x00230008)
+#define IPU1_CSI0_OUT_FRM_CTRL (IPU1_BASE + 0x0023000c)
+#define IPU1_CSI0_CCIR_CODE_1 (IPU1_BASE + 0x00230014)
 #define IPU1_DISP_GEN (IPU1_BASE + 0x00200000 + 0x000000c4)
 #define IPU1_DISP_GEN_MASK 0x03ff007f
 #define IPU1_DISP_GEN_PIPE_CLR BIT(6)
@@ -9579,6 +9584,87 @@ static void test_came_xts7_ipu_csi1_cpd(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_csi0_setup(void)
+{
+    const hwaddr regs[] = {
+        IPU1_CSI0_SENS_CONF, IPU1_CSI0_SENS_FRM_SIZE,
+        IPU1_CSI0_ACT_FRM_SIZE, IPU1_CSI0_OUT_FRM_CTRL,
+        IPU1_CSI0_CCIR_CODE_1,
+    };
+    const uint32_t masks[] = {
+        0x9fffffff, 0x0fff1fff, 0x0fff1fff, 0xdfff0fff, 0x013f0fff,
+    };
+    const uint32_t captured[] = {
+        0x00000a00, 0x027002cf, 0x01df027f, 0, 0,
+    };
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M -d unimp");
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(regs); i++) {
+        g_assert_cmphex(qtest_readl(qts, regs[i]), ==, 0);
+        qtest_writel(qts, regs[i], captured[i]);
+        g_assert_cmphex(qtest_readl(qts, regs[i]), ==, captured[i]);
+    }
+    qtest_writel(qts, IPU1_CSI0_SENS_CONF, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CSI0_SENS_CONF), ==, masks[0]);
+    for (unsigned int i = 1; i < ARRAY_SIZE(regs); i++) {
+        qtest_writel(qts, regs[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, regs[i]), ==, masks[i]);
+    }
+    qtest_writel(qts, IPU1_CSI0_SENS_CONF, 0x20000000);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CSI0_SENS_CONF), ==, 0);
+    qtest_system_reset(qts);
+    for (unsigned int i = 0; i < ARRAY_SIZE(regs); i++) {
+        g_assert_cmphex(qtest_readl(qts, regs[i]), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ipu_csi0_setup_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    const hwaddr regs[] = {
+        IPU1_CSI0_SENS_CONF, IPU1_CSI0_SENS_FRM_SIZE,
+        IPU1_CSI0_ACT_FRM_SIZE, IPU1_CSI0_OUT_FRM_CTRL,
+        IPU1_CSI0_CCIR_CODE_1,
+    };
+    const uint32_t values[] = {
+        0x00000a00, 0x027002cf, 0x01df027f, 0x12345678, 0x01020304,
+    };
+    const uint32_t masks[] = {
+        0x9fffffff, 0x0fff1fff, 0x0fff1fff, 0xdfff0fff, 0x013f0fff,
+    };
+
+    fd = g_file_open_tmp("came-xts7-ipu-csi0-setup-migration-XXXXXX", &path,
+                         NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(regs); i++) {
+        qtest_writel(src, regs[i], values[i]);
+    }
+    pcf8563_migrate(src, dst, uri);
+    for (unsigned int i = 0; i < ARRAY_SIZE(regs); i++) {
+        g_assert_cmphex(qtest_readl(dst, regs[i]), ==, values[i] & masks[i]);
+    }
+    qtest_system_reset(dst);
+    for (unsigned int i = 0; i < ARRAY_SIZE(regs); i++) {
+        g_assert_cmphex(qtest_readl(dst, regs[i]), ==, 0);
+    }
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_cpmem(void)
 {
     gchar *trace_path = NULL;
@@ -12655,6 +12741,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_int_ctrl);
     qtest_add_func("came-xts7/ipu-csi1-cpd",
                    test_came_xts7_ipu_csi1_cpd);
+    qtest_add_func("came-xts7/ipu-csi0-setup",
+                   test_came_xts7_ipu_csi0_setup);
+    qtest_add_func("came-xts7/ipu-csi0-setup-migration",
+                   test_came_xts7_ipu_csi0_setup_migration);
     qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
     qtest_add_func("came-xts7/ipu-cpmem-migration",
                    test_came_xts7_ipu_cpmem_migration);
