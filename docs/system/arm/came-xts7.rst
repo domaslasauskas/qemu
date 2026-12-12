@@ -457,8 +457,12 @@ selectors and general-purpose bits. Only the four buffer-ready maps described
 above have ready-bit storage; alternate and channel-2 maps have no storage or
 processing. The captured Linux driver writes ``0xf0300000`` to select W1C for
 the four modeled maps. This is register state only:
-QEMU does not process a channel, clear its ready bits on transfer, or advance
-the read-only current-buffer pointer. DMFC FIFO behavior, DC/DI execution,
+QEMU does not process a channel or clear its ready bits on transfer. The
+manual-defined read-only ``IPU_CUR_BUF_0/1`` words are mapped at their
+documented addresses and remain at reset value zero; QEMU does not advance
+them or select a framebuffer page. The physical target returned zero from
+``IPU_CUR_BUF_0`` in eight reads while fb0 was active.
+DMFC FIFO behavior, DC/DI execution,
 framebuffer fetch, flip IRQ causes, LVDS bit serialization and electrical
 outputs, panel timing, and rendered pixels remain unsupported, so this does not
 emulate the target's active 1024x600 display.

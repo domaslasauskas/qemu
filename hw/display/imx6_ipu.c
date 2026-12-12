@@ -17,6 +17,8 @@
 #define IPU_GPR_RW_MASK         UINT32_MAX
 #define IPU_CHA_BUF0_RDY_BASE   (IPU_CM_BASE + 0x00000268)
 #define IPU_CHA_BUF1_RDY_BASE   (IPU_CM_BASE + 0x00000270)
+#define IPU_CUR_BUF_0           (IPU_CM_BASE + 0x0000023c)
+#define IPU_CUR_BUF_1           (IPU_CM_BASE + 0x00000240)
 #define IPU_CPMEM_BASE          (IPU_CM_BASE + 0x00100000)
 #define IPU_CPMEM_ROW_COUNT     160
 #define IPU_CPMEM_ROW_STRIDE    0x20
@@ -124,9 +126,11 @@ struct IMX6IPUState {
     uint32_t idmac_cha_en[2];
     uint32_t gpr;
     uint32_t channel_ready[4];
+    uint32_t current_buffer[2];
     RegisterInfo idmac_cha_en_reg_info[2];
     RegisterInfo gpr_reg_info;
     RegisterInfo channel_ready_reg_info[4];
+    RegisterInfo current_buffer_reg_info[2];
     RegisterInfo dmfc_reg_info[IPU_DMFC_REG_COUNT];
     uint32_t dmfc[IPU_DMFC_REG_COUNT];
     RegisterInfo int_ctrl_reg_info[IPU_INT_CTRL_COUNT];
@@ -406,6 +410,16 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     }
 }
 
+static uint64_t imx6_ipu_current_buffer_post_read(RegisterInfo *reg,
+                                                   uint64_t value)
+{
+    qemu_log_mask(LOG_UNIMP,
+                  "IPU current-buffer progression is not implemented\n");
+    trace_imx6_ipu_current_buffer_read(reg->access->addr + IPU_CUR_BUF_0,
+                                       value);
+    return value;
+}
+
 static uint64_t imx6_ipu_mem_rst_pre_write(RegisterInfo *reg, uint64_t value)
 {
     IMX6IPUState *s = IMX6_IPU(reg->opaque);
@@ -478,6 +492,23 @@ static const RegisterAccessInfo imx6_ipu_channel_ready_access[] = {
         .addr = 3 * sizeof(uint32_t),
         .pre_write = imx6_ipu_channel_ready_pre_write,
         .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_current_buffer_access[] = {
+    {
+        .name = "IPU_CUR_BUF_0",
+        .addr = 0,
+        .ro = UINT32_MAX,
+        .reset = 0,
+        .post_read = imx6_ipu_current_buffer_post_read,
+    },
+    {
+        .name = "IPU_CUR_BUF_1",
+        .addr = sizeof(uint32_t),
+        .ro = UINT32_MAX,
+        .reset = 0,
+        .post_read = imx6_ipu_current_buffer_post_read,
     },
 };
 
@@ -931,6 +962,9 @@ static void imx6_ipu_reset(DeviceState *dev)
     for (unsigned int i = 0; i < ARRAY_SIZE(s->channel_ready_reg_info); i++) {
         register_reset(&s->channel_ready_reg_info[i]);
     }
+    for (unsigned int i = 0; i < ARRAY_SIZE(s->current_buffer_reg_info); i++) {
+        register_reset(&s->current_buffer_reg_info[i]);
+    }
     register_reset(&s->disp_gen_reg_info);
     register_reset(&s->mem_rst_reg_info);
     for (unsigned int i = 1; i < IPU_DMFC_REG_COUNT; i++) {
@@ -1153,6 +1187,16 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(s->channel_ready));
     memory_region_add_subregion_overlap(&s->container,
                                         IPU_CHA_BUF0_RDY_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_current_buffer_access,
+                                      ARRAY_SIZE(
+                                          imx6_ipu_current_buffer_access),
+                                      s->current_buffer_reg_info,
+                                      s->current_buffer,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->current_buffer));
+    memory_region_add_subregion_overlap(&s->container, IPU_CUR_BUF_0,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj), imx6_ipu_disp_gen_access,
                                       ARRAY_SIZE(imx6_ipu_disp_gen_access),

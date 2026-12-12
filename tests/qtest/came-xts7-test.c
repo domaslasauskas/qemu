@@ -137,6 +137,8 @@
 #define IPU1_CHA_BUF0_RDY1 (IPU1_BASE + 0x0020026c)
 #define IPU1_CHA_BUF1_RDY0 (IPU1_BASE + 0x00200270)
 #define IPU1_CHA_BUF1_RDY1 (IPU1_BASE + 0x00200274)
+#define IPU1_CUR_BUF_0 (IPU1_BASE + 0x0020023c)
+#define IPU1_CUR_BUF_1 (IPU1_BASE + 0x00200240)
 #define IPU1_INT_CTRL_BASE (IPU1_BASE + 0x0020003c)
 #define IPU1_INT_CTRL(n) (IPU1_INT_CTRL_BASE + ((n) - 1) * 4)
 #define IPU1_CPMEM_BASE (IPU1_BASE + 0x00300000)
@@ -8614,6 +8616,46 @@ static void test_came_xts7_ipu_channel_ready(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_ipu_current_buffer(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-current-buffer-XXXXXX",
+                         &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=imx6_ipu_current_buffer_read "
+                      "-trace file=%s", trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_CUR_BUF_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CUR_BUF_1), ==, 0);
+
+    qtest_writel(qts, IPU1_CUR_BUF_0, BIT(23));
+    qtest_writel(qts, IPU1_CUR_BUF_1, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CUR_BUF_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CUR_BUF_1), ==, 0);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CUR_BUF_0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CUR_BUF_1), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                            "current-buffer read offset 0x20023c value 0"));
+    g_assert_nonnull(strstr(trace,
+                            "current-buffer read offset 0x200240 value 0"));
+    unlink(trace_path);
+    g_free(trace);
+    g_free(trace_path);
+}
+
 static void test_came_xts7_ipu_channel_ready_migration(void)
 {
     gchar *path = NULL;
@@ -10957,6 +10999,8 @@ int main(int argc, char **argv)
                    test_came_xts7_pwm_irq_migration);
     qtest_add_func("came-xts7/ipu-channel-ready",
                    test_came_xts7_ipu_channel_ready);
+    qtest_add_func("came-xts7/ipu-current-buffer",
+                   test_came_xts7_ipu_current_buffer);
     qtest_add_func("came-xts7/ipu-channel-ready-migration",
                    test_came_xts7_ipu_channel_ready_migration);
     qtest_add_func("came-xts7/ipu-conf", test_came_xts7_ipu_conf);
