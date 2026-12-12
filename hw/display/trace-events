@@ -15,6 +15,7 @@ imx6_gpu_register_write(uint32_t core, uint64_t offset, uint32_t value) "GPU cor
 imx6_gpu_reset(void) "GPU reset"
 imx6_gpu_command_submit(uint32_t core, uint64_t address, uint32_t prefetch) "GPU core %u command submit address 0x%" PRIx64 " prefetch %u"
 imx6_gpu_command_complete(uint32_t core, uint64_t address) "GPU core %u command complete address 0x%" PRIx64
+imx6_gpu_draw_2d(uint32_t core, uint32_t address, uint32_t rectangles, uint64_t pixels, uint32_t color) "GPU core %u DRAW_2D destination 0x%08x rectangles %u pixels %" PRIu64 " color 0x%08x"
 imx6_ipu_register_write(uint64_t offset, uint64_t value) "IPU register write offset 0x%" PRIx64 " value 0x%" PRIx64
 imx6_ipu_int_ctrl_write(uint64_t offset, uint64_t value) "IPU interrupt-enable write offset 0x%" PRIx64 " value 0x%" PRIx64
 imx6_ipu_int_stat_read(uint64_t offset, uint64_t value) "IPU interrupt-status read offset 0x%" PRIx64 " value 0x%" PRIx64

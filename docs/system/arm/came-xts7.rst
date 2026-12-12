@@ -66,9 +66,12 @@ The machine-specific connections are:
   ``0x00130000`` and ``0x00134000`` with their captured IRQ lines. The model
   implements the vendor driver's probe identity, reset-ready/idle polls, and
   retained initialization-register writes so the GPU-enabled kernel can boot
-  to the userspace marker. Its compatibility revisions are not measured target
-  values. GPU command execution, DMA/MMU, interrupt causes, 3D acceleration and
-  visible display output remain unsupported.
+  to the userspace marker. Read-only target debugfs reports GC880 revision
+  ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
+  streams with LOAD_STATE, NOP, END, and one solid X8R8G8B8 CLEAR rectangle
+  operation into guest RAM. GPU MMU translation, completion IRQ causes, other
+  2D operations, GC880 command
+  execution, 3D acceleration and visible display output remain unsupported.
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
 * USDHC2: partial CSR UniFi SDIO discovery, function-1 page selectors and
@@ -844,20 +847,25 @@ identify register offsets and a software reset sequence, but neither
 establishes this board's silicon readbacks or reset effects. Round 205 gives
 the driver-compatible GC880/GC320 model and revision words, conservative zero
 feature fields, and ready/idle status. Round 206's device-node check confirms
-the driver registration path under QEMU. The selected revisions are
-compatibility policy, not measured target values. Round 208 adds a bounded
-GC320 front-end command subset: guest RAM command buffers may load the GC320
-2D-engine state with ``LOAD_STATE``, skip ``NOP``, and stop on ``END``. The
-current DMA address advances to the 64-bit-aligned end of the stream, and the
-loaded state is visible through the GC320 register window. Qtest demonstrates
-this command path, system reset, and migration. The supplied Linux boot has not
-yet submitted a captured GPU workload; command execution uses direct system
-physical addresses and does not implement the GPU MMU. ``DRAW_2D`` raster
-operations, completion interrupts, GC880 commands, rendered pixels, full 3D
-acceleration, and visible display output remain open goals. The command format
-and 2D register state names follow public Etnaviv command-stream and 2D state
-descriptions; the implementation evidence packet
-records the exact source revisions and register references.
+the driver registration path under QEMU. A read-only target debugfs sample
+reports GC880 model/revision ``880/0x5106`` and GC320 ``320/0x5007``; it shows
+an idle GPU and does not capture a command buffer. Round 208 adds a
+bounded GC320 front-end command subset: guest RAM command buffers may load the
+GC320 2D-engine state with ``LOAD_STATE``, skip ``NOP``, and stop on ``END``.
+The current DMA address advances to the 64-bit-aligned end of the stream, and
+loaded state is visible through the GC320 register window. Round 209 adds the
+FE ``DRAW_2D`` rectangle packet and a bounded solid-clear operation for clipped,
+linear X8R8G8B8 destination pixels in guest RAM. It requires the PE1.0 clear
+byte mask to select every byte and both clear-pattern words to match;
+unsupported formats and state are rejected. Qtests cover pixel writes,
+clip/sentinel behavior, unsupported state, reset and migration. These qtests do
+not prove that the captured Linux userspace submits this command. Command and
+destination accesses use direct system physical addresses and do not implement
+the GPU MMU. Other ``DRAW_2D`` operations, completion interrupts, GC880 commands,
+full 3D acceleration and visible display output remain open goals. The command
+format and 2D register state names follow public Etnaviv command-stream and 2D
+state descriptions; the implementation evidence packet records exact source
+references.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

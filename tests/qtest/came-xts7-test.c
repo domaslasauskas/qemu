@@ -29,6 +29,14 @@
 #define GPU2D_FE_COMMAND_ADDRESS (IMX6_GPU_2D_BASE + 0x654)
 #define GPU2D_FE_DMA_ADDRESS (IMX6_GPU_2D_BASE + 0x664)
 #define GPU2D_DE_DEST_ADDRESS (IMX6_GPU_2D_BASE + 0x1228)
+#define GPU2D_DE_DEST_STRIDE (IMX6_GPU_2D_BASE + 0x122c)
+#define GPU2D_DE_DEST_CONFIG (IMX6_GPU_2D_BASE + 0x1234)
+#define GPU2D_DE_CLIP_TOP_LEFT (IMX6_GPU_2D_BASE + 0x1260)
+#define GPU2D_DE_CLIP_BOTTOM_RIGHT (IMX6_GPU_2D_BASE + 0x1264)
+#define GPU2D_DE_CLEAR_BYTE_MASK (IMX6_GPU_2D_BASE + 0x1268)
+#define GPU2D_DE_CLEAR_PIXEL_LOW (IMX6_GPU_2D_BASE + 0x1270)
+#define GPU2D_DE_CLEAR_PIXEL_HIGH (IMX6_GPU_2D_BASE + 0x1274)
+#define GPU2D_DRAW2D_COMMAND_SIZE 112
 #define GPU3D_FE_CONTROL (IMX6_GPU_3D_BASE + 0x658)
 #define ADV7280_ADDR 0x21
 #define PCF8563_ADDR 0x51
@@ -12804,6 +12812,165 @@ static void test_came_xts7_gpu_probe_reset(void)
     qtest_quit(qts);
 }
 
+static size_t gpu_build_draw2d_clear(uint8_t *commands, uint32_t dest,
+                                    uint32_t stride, uint32_t config,
+                                    uint32_t clip_tl, uint32_t clip_br,
+                                    uint32_t clear_mask, uint32_t color_low,
+                                    uint32_t color_high, uint32_t rect_tl,
+                                    uint32_t rect_br)
+{
+    uint32_t state[20] = { 0 };
+    size_t word = 0;
+    unsigned int i;
+
+    memset(commands, 0, GPU2D_DRAW2D_COMMAND_SIZE);
+    state[0] = dest;
+    state[1] = stride;
+    state[3] = config;
+    state[14] = clip_tl;
+    state[15] = clip_br;
+    state[16] = clear_mask;
+    state[18] = color_low;
+    state[19] = color_high;
+
+    stl_le_p(commands + word++ * 4,
+             (1U << 27) | (ARRAY_SIZE(state) << 16) |
+             (0x1228U / sizeof(uint32_t)));
+    for (i = 0; i < ARRAY_SIZE(state); i++) {
+        stl_le_p(commands + word++ * 4, state[i]);
+    }
+    word = (word + 1) & ~1U;
+    stl_le_p(commands + word++ * 4, (4U << 27) | (1U << 8));
+    word = (word + 1) & ~1U;
+    stl_le_p(commands + word++ * 4, rect_tl);
+    stl_le_p(commands + word++ * 4, rect_br);
+    stl_le_p(commands + word++ * 4, 2U << 27);
+    word = (word + 1) & ~1U;
+    return word * sizeof(uint32_t);
+}
+
+static void gpu_submit_commands(QTestState *qts, uint64_t command_address,
+                                const uint8_t *commands, size_t command_size)
+{
+    qtest_memwrite(qts, command_address, commands, command_size);
+    qtest_writel(qts, GPU2D_FE_COMMAND_ADDRESS, command_address);
+    qtest_writel(qts, GPU2D_FE_CONTROL,
+                 (1U << 16) | (command_size / 8));
+}
+
+static void test_came_xts7_gpu_draw2d_clear(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_COMMAND_SIZE];
+    uint8_t initial[8 * 4 * sizeof(uint32_t)];
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    const uint32_t color = 0xff332211;
+    size_t command_size;
+    unsigned int x, y;
+
+    memset(initial, 0xa5, sizeof(initial));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, (1U << 16) | 1, (4U << 16) | 6,
+        0xff, color, color, 0, (3U << 16) | 5);
+    g_assert_cmpuint(command_size, ==, sizeof(commands));
+    gpu_submit_commands(qts, command_address, commands, command_size);
+
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_ADDRESS), ==, dest);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_STRIDE), ==, 32);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_CONFIG), ==, 5);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_CLIP_TOP_LEFT), ==,
+                    (1U << 16) | 1);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_CLIP_BOTTOM_RIGHT), ==,
+                    (4U << 16) | 6);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_CLEAR_BYTE_MASK), ==, 0xff);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_CLEAR_PIXEL_LOW), ==, color);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_CLEAR_PIXEL_HIGH), ==, color);
+    for (y = 0; y < 4; y++) {
+        for (x = 0; x < 8; x++) {
+            uint32_t expected = (y >= 1 && y < 3 && x >= 1 && x < 5) ?
+                               color : 0xa5a5a5a5;
+            g_assert_cmphex(qtest_readl(qts, dest + (y * 8 + x) * 4), ==,
+                            expected);
+        }
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x04) & 1, ==, 1);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, dest + (1 * 8 + 1) * 4), ==, color);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_draw2d_reject(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_COMMAND_SIZE];
+    uint8_t initial[8 * sizeof(uint32_t)];
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    size_t command_size;
+    unsigned int i;
+
+    memset(initial, 0xa5, sizeof(initial));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 4, 0, (1U << 16) | 8, 0xff,
+        0xff332211, 0xff332211, 0, (1U << 16) | 4);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < 8; i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, 0xa5a5a5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    qtest_system_reset(qts);
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 0, (1U << 16) | 8, 0x7f,
+        0xff332211, 0xff332211, 0, (1U << 16) | 4);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < 8; i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, 0xa5a5a5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    qtest_system_reset(qts);
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 0, (1U << 16) | 8, 0xff,
+        0xff332211, 0xff332211, 0, (1U << 16) | 4);
+    stl_le_p(commands + 22 * sizeof(uint32_t), (4U << 27) | (1U << 16) |
+             (1U << 8));
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < 8; i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, 0xa5a5a5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    qtest_system_reset(qts);
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5 | (1U << 8), 0, (1U << 16) | 8, 0xff,
+        0xff332211, 0xff332211, 0, (1U << 16) | 4);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < 8; i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, 0xa5a5a5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    qtest_system_reset(qts);
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 0, (1U << 16) | 8, 0xff,
+        0xff332211, 0xff332210, 0, (1U << 16) | 4);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < 8; i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, 0xa5a5a5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_command_load_state(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -12851,8 +13018,10 @@ static void test_came_xts7_gpu_migration(void)
     int fd;
     QTestState *src;
     QTestState *dst;
-    uint8_t commands[16];
+    uint8_t commands[GPU2D_DRAW2D_COMMAND_SIZE];
     const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    size_t command_size;
 
     fd = g_file_open_tmp("came-xts7-gpu-migration-XXXXXX", &path, NULL);
     g_assert_cmpint(fd, >=, 0);
@@ -12863,14 +13032,10 @@ static void test_came_xts7_gpu_migration(void)
     src = qtest_init("-machine came-xts7 -m 16M");
     dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
 
-    stl_le_p(commands, (1U << 27) | (1U << 16) |
-             (0x1228U / sizeof(uint32_t)));
-    stl_le_p(commands + 4, 0x50607080);
-    stl_le_p(commands + 8, 2U << 27);
-    stl_le_p(commands + 12, 0);
-    qtest_memwrite(src, command_address, commands, sizeof(commands));
-    qtest_writel(src, GPU2D_FE_COMMAND_ADDRESS, command_address);
-    qtest_writel(src, GPU2D_FE_CONTROL, (1U << 16) | 2);
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 0, (1U << 16) | 8, 0xff,
+        0x90a0b0c0, 0x90a0b0c0, 0, (1U << 16) | 2);
+    gpu_submit_commands(src, command_address, commands, command_size);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
     qtest_writel(src, IMX6_GPU_2D_BASE + 0x418, 0x90a0b0c0);
     pcf8563_migrate(src, dst, uri);
@@ -12879,9 +13044,12 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_2D_BASE + 0x418), ==,
                     0x90a0b0c0);
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_DEST_ADDRESS), ==,
-                    0x50607080);
+                    dest);
     g_assert_cmphex(qtest_readl(dst, GPU2D_FE_DMA_ADDRESS), ==,
-                    command_address + sizeof(commands));
+                    command_address + command_size);
+    g_assert_cmphex(qtest_readl(dst, dest), ==, 0x90a0b0c0);
+    g_assert_cmphex(qtest_readl(dst, dest + 4), ==, 0x90a0b0c0);
+    g_assert_cmphex(qtest_readl(dst, dest + 8), ==, 0);
 
     qtest_quit(dst);
     qtest_quit(src);
@@ -13119,6 +13287,10 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_probe_reset);
     qtest_add_func("came-xts7/gpu-command-load-state",
                    test_came_xts7_gpu_command_load_state);
+    qtest_add_func("came-xts7/gpu-draw2d-clear",
+                   test_came_xts7_gpu_draw2d_clear);
+    qtest_add_func("came-xts7/gpu-draw2d-reject",
+                   test_came_xts7_gpu_draw2d_reject);
     qtest_add_func("came-xts7/gpu-3d-fe-unsupported",
                    test_came_xts7_gpu_3d_fe_unsupported);
     qtest_add_func("came-xts7/gpu-migration",

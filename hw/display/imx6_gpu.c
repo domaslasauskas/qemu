@@ -31,12 +31,40 @@
 #define GPU_FE_OP_LOAD_STATE        1
 #define GPU_FE_OP_END               2
 #define GPU_FE_OP_NOP               3
+#define GPU_FE_OP_DRAW_2D             4
 #define GPU_FE_LOAD_STATE_COUNT_SHIFT 16
 #define GPU_FE_LOAD_STATE_COUNT_MASK  0x3ff
 #define GPU_FE_LOAD_STATE_OFFSET_MASK 0xffff
 #define GPU_FE_STATE_BASE            0x1200
 #define GPU_FE_STATE_END             0x1320
+#define GPU_FE_DRAW2D_COUNT_SHIFT    8
+#define GPU_FE_DRAW2D_COUNT_MASK     0xff
+#define GPU_FE_DRAW2D_DATA_COUNT_SHIFT 16
+#define GPU_FE_DRAW2D_DATA_COUNT_MASK 0x7ff
+#define GPU_2D_DEST_ADDRESS          0x1228
+#define GPU_2D_DEST_STRIDE           0x122c
+#define GPU_2D_DEST_CONFIG           0x1234
+#define GPU_2D_CLIP_TOP_LEFT         0x1260
+#define GPU_2D_CLIP_BOTTOM_RIGHT     0x1264
+#define GPU_2D_CLEAR_BYTE_MASK       0x1268
+#define GPU_2D_CLEAR_PIXEL_LOW       0x1270
+#define GPU_2D_CLEAR_PIXEL_HIGH      0x1274
+#define GPU_2D_FORMAT_MASK           0x1f
+#define GPU_2D_FORMAT_X8R8G8B8       5
+#define GPU_2D_COMMAND_SHIFT         12
+#define GPU_2D_COMMAND_MASK          0xf
+#define GPU_2D_CLEAR_COMMAND         0
+#define GPU_2D_MAX_RECTS             255
+#define GPU_2D_MAX_PIXELS            65536
+#define GPU_2D_WRITE_BUFFER_SIZE     4096
 #define GPU_PROBE_REG_COUNT   11
+
+typedef struct IMX6GPURect {
+    uint32_t left;
+    uint32_t top;
+    uint32_t right;
+    uint32_t bottom;
+} IMX6GPURect;
 
 static const char *const imx6_gpu_probe_names[] = {
     [0] = "CHIP_IDENTITY",
@@ -127,6 +155,121 @@ static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value)
     return true;
 }
 
+static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
+                                 const IMX6GPURect *rects, unsigned int count)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t *regs = s->regs[core->index];
+    uint32_t config = regs[GPU_2D_DEST_CONFIG / 4];
+    uint32_t command = (config >> GPU_2D_COMMAND_SHIFT) &
+                       GPU_2D_COMMAND_MASK;
+    uint32_t stride = regs[GPU_2D_DEST_STRIDE / 4];
+    uint32_t dest = regs[GPU_2D_DEST_ADDRESS / 4];
+    uint32_t clip_tl = regs[GPU_2D_CLIP_TOP_LEFT / 4];
+    uint32_t clip_br = regs[GPU_2D_CLIP_BOTTOM_RIGHT / 4];
+    uint32_t clip_left = clip_tl & 0x7fff;
+    uint32_t clip_top = (clip_tl >> 16) & 0x7fff;
+    uint32_t clip_right = clip_br & 0x7fff;
+    uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
+    uint32_t color = regs[GPU_2D_CLEAR_PIXEL_LOW / 4];
+    uint32_t row_pixels, i;
+    uint64_t total_pixels = 0;
+    uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
+
+    if ((config & GPU_2D_FORMAT_MASK) != GPU_2D_FORMAT_X8R8G8B8 ||
+        command != GPU_2D_CLEAR_COMMAND ||
+        (config & ~(GPU_2D_FORMAT_MASK | (GPU_2D_COMMAND_MASK <<
+                                          GPU_2D_COMMAND_SHIFT))) ||
+        stride > 0x3ffff || !stride || (stride & 31) ||
+        (dest & 3) ||
+        regs[GPU_2D_CLEAR_BYTE_MASK / 4] != 0xff ||
+        regs[GPU_2D_CLEAR_PIXEL_HIGH / 4] != color ||
+        clip_left > clip_right || clip_top > clip_bottom) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: unsupported GC320 DRAW_2D clear state\n");
+        return false;
+    }
+
+    row_pixels = stride / sizeof(uint32_t);
+    if (clip_right > row_pixels) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC320 DRAW_2D clip exceeds destination stride\n");
+        return false;
+    }
+
+    for (i = 0; i < count; i++) {
+        uint32_t left, top, right, bottom;
+        uint64_t rect_pixels;
+
+        if (rects[i].left > rects[i].right ||
+            rects[i].top > rects[i].bottom) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: invalid GC320 DRAW_2D rectangle\n");
+            return false;
+        }
+        left = MAX(rects[i].left, clip_left);
+        top = MAX(rects[i].top, clip_top);
+        right = MIN(rects[i].right, clip_right);
+        bottom = MIN(rects[i].bottom, clip_bottom);
+        if (left >= right || top >= bottom) {
+            continue;
+        }
+        rect_pixels = (uint64_t)(right - left) * (bottom - top);
+        if (rect_pixels > GPU_2D_MAX_PIXELS - total_pixels) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 DRAW_2D pixel budget exceeded\n");
+            return false;
+        }
+        if ((uint64_t)dest + (uint64_t)(bottom - 1) * stride +
+            (uint64_t)right * sizeof(uint32_t) >
+            (uint64_t)UINT32_MAX + 1) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 DRAW_2D destination wraps\n");
+            return false;
+        }
+        total_pixels += rect_pixels;
+    }
+
+    stl_le_p(pixels, color);
+    for (i = sizeof(uint32_t); i < sizeof(pixels); i += sizeof(uint32_t)) {
+        memcpy(pixels + i, pixels, sizeof(uint32_t));
+    }
+
+    for (i = 0; i < count; i++) {
+        uint32_t left = MAX(rects[i].left, clip_left);
+        uint32_t top = MAX(rects[i].top, clip_top);
+        uint32_t right = MIN(rects[i].right, clip_right);
+        uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+        uint32_t y;
+
+        for (y = top; y < bottom && left < right; y++) {
+            uint32_t remaining = right - left;
+            hwaddr address = (hwaddr)dest + (hwaddr)y * stride +
+                             (hwaddr)left * sizeof(uint32_t);
+
+            while (remaining) {
+                uint32_t pixels_now = MIN(remaining,
+                                          sizeof(pixels) / sizeof(uint32_t));
+                size_t bytes = pixels_now * sizeof(uint32_t);
+
+                if (address_space_write(&address_space_memory, address,
+                                       MEMTXATTRS_UNSPECIFIED, pixels,
+                                       bytes) != MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 DRAW_2D destination write "
+                                  "failed at 0x%" HWADDR_PRIx "\n", address);
+                    return false;
+                }
+                address += bytes;
+                remaining -= pixels_now;
+            }
+        }
+    }
+
+    trace_imx6_gpu_draw_2d(core->index, dest, count, total_pixels, color);
+    return true;
+}
+
 static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
                                 uint32_t value)
 {
@@ -193,6 +336,51 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
             return;
         } else if (opcode == GPU_FE_OP_NOP) {
             /* NOP has no payload. */
+        } else if (opcode == GPU_FE_OP_DRAW_2D) {
+            uint32_t count = (header >> GPU_FE_DRAW2D_COUNT_SHIFT) &
+                             GPU_FE_DRAW2D_COUNT_MASK;
+            uint32_t data_count =
+                (header >> GPU_FE_DRAW2D_DATA_COUNT_SHIFT) &
+                GPU_FE_DRAW2D_DATA_COUNT_MASK;
+            IMX6GPURect rects[GPU_2D_MAX_RECTS];
+            uint32_t i;
+
+            if (!count || data_count) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC320 DRAW_2D count/data "
+                              "(%u, %u)\n", count, data_count);
+                return;
+            }
+            if (consumed & 1) {
+                consumed++;
+            }
+            if (count > (words - consumed) / 2) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: truncated GC320 DRAW_2D rectangles\n");
+                return;
+            }
+            for (i = 0; i < count; i++) {
+                uint32_t top_left, bottom_right;
+
+                if (!imx6_gpu_fetch_word(address + consumed * 4,
+                                         &top_left) ||
+                    !imx6_gpu_fetch_word(address + (consumed + 1) * 4,
+                                         &bottom_right)) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 DRAW_2D DMA read failed\n");
+                    return;
+                }
+                consumed += 2;
+                rects[i] = (IMX6GPURect) {
+                    .left = top_left & 0xffff,
+                    .top = top_left >> 16,
+                    .right = bottom_right & 0xffff,
+                    .bottom = bottom_right >> 16,
+                };
+            }
+            if (!imx6_gpu_clear_rects(core, rects, count)) {
+                return;
+            }
         } else if (opcode == GPU_FE_OP_LOAD_STATE) {
             uint32_t count = (header >> GPU_FE_LOAD_STATE_COUNT_SHIFT) &
                              GPU_FE_LOAD_STATE_COUNT_MASK;
@@ -257,10 +445,7 @@ static uint32_t imx6_gpu_core_model(const IMX6GPUCore *core)
 
 static uint32_t imx6_gpu_core_revision(const IMX6GPUCore *core)
 {
-    /*
-     * Common GC revisions supported by the matching i.MX6 vendor driver.
-     * The physical XTS7 core revisions have not been read successfully.
-     */
+    /* GC880 and GC320 revisions reported by the target's read-only debugfs. */
     return core->index == 0 ? 0x5106 : 0x5007;
 }
 
@@ -448,7 +633,7 @@ static void imx6_gpu_class_init(ObjectClass *klass, const void *data)
 
     device_class_set_legacy_reset(dc, imx6_gpu_reset);
     dc->vmsd = &vmstate_imx6_gpu;
-    dc->desc = "i.MX6 Vivante GC880/GC320 probe interface";
+    dc->desc = "i.MX6 Vivante GC880/GC320 GPU";
 }
 
 static const TypeInfo imx6_gpu_type_info = {
