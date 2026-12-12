@@ -218,6 +218,13 @@ stores the captured EIM_D21/EIM_D28 I2C1 mux, pad-control and SCL/SDA selector
 words. Linux's SION marker is decoded into mux bit 4; both one-bit selectors
 match the captured and live target profile. This remains register storage and
 does not implement I2C signaling or the disabled MAX11801 endpoint.
+For the active USDHC2 controller at ``0x02194000``, the shared IOMUXC child
+stores the selected ``usdhc2grp-2`` SD2_CMD, SD2_CLK and SD2_DAT0-DAT3 mux and
+pad-control words, plus the SD2_CLK input selector. The captured DTS and
+read-only target values agree with the ALT0 pin function and DAISY 1 selector.
+Captured Linux detects an SDIO card on this controller. This register storage
+does not model electrical SDIO signaling, Wi-Fi module firmware or network
+behavior.
 The active ST1633I interrupt and reset pin groups also store the GPIO_7 and
 KEY_COL4 mux and pad-control words. Their ALT5 and pad-control values match
 the captured DTS, manual resets, and read-only target sample. This storage does
@@ -1038,6 +1045,10 @@ References
   §§37.4.82, 37.4.89, 37.4.326, 37.4.333, 37.4.533 and 37.4.534; captured
   ``imx6dl-pinfunc.h``, ``pinctrl-imx.c`` SION decoding, diagnostic DTS and
   read-only live target probe.
+* USDHC2 SDIO IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual,
+  Rev. 3, §§37.4.185–37.4.190, 37.4.435–37.4.440 and 37.4.582; captured
+  ``imx6dl-pinfunc.h``, diagnostic DTS, Linux SDIO enumeration and read-only
+  live target probe.
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples.
