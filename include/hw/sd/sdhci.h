@@ -55,6 +55,8 @@ struct SDHCIState {
     uint16_t blksize;      /* Host DMA Buff Boundary and Transfer BlkSize Reg */
     uint16_t blkcnt;       /* Blocks count for current transfer */
     uint32_t argument;     /* Command Argument Register */
+    uint32_t argument2;    /* Auto CMD23 argument */
+    uint32_t mix_ctrl;     /* i.MX uSDHC Mix Control register */
     uint16_t trnmod;       /* Transfer Mode Setting Register */
     uint16_t cmdreg;       /* Command Register */
     uint32_t rspreg[4];    /* Response Registers 0-3 */

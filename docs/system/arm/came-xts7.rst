@@ -80,7 +80,12 @@ The machine-specific connections are:
   read from the target. The target currently selects no boot partition. Its
   reported 2 MiB boot areas and 512 KiB RPMB use QEMU's packed eMMC image
   layout. The board qtest switches between the default user area and both boot
-  areas and verifies that reads come from each configured extent.
+  areas and verifies that reads come from each configured extent. The shared
+  SDHCI/uSDHC path supports successful Auto CMD23 for finite CMD18 and CMD25
+  transfers. On i.MX uSDHC, the model maps MIX_CTRL bit 7 to the standard
+  Auto CMD23 transfer-mode state and preserves ARGUMENT2 writes made before
+  that mode is enabled, matching the captured Linux driver. Auto CMD23 error
+  status reporting and DDR signal timing are not modeled.
 * SNVS low-power RTC at ``0x020cc034``: reuses the shared i.MX SNVS child.
   Came initializes the 47-bit 32768-Hz counter at zero with LPCR ``DP_EN``
   set; Linux enables ``SRTC_ENV`` during probe. The modeled subset includes
@@ -1027,8 +1032,11 @@ Known limitations
 Running tests
 -------------
 
-The board qtest checks machine topology and eMMC CMD6 user/boot0/boot1 selection
-with isolated CMD17 data reads and captured eight-block CMD18 streams stopped by CMD12,
+The board qtest checks machine topology, eMMC CMD6 user/boot0/boot1 selection
+with isolated CMD17 reads, captured eight-block CMD18 streams stopped by
+CMD12, and finite two-block Auto CMD23 reads/writes. It checks i.MX MIX_CTRL
+readback, CMD25 write/readback, card transfer-state completion and migration
+of the Auto CMD23 argument and MIX_CTRL state. Other covered behavior includes
 the captured AT24C01 image,
 16-byte page-boundary wrap, ordinary write/reset and persistence behavior,
 ADV7280 I2C defaults/map/reset/power and lock/unlock INTRQ status, mask,

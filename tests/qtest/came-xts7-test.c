@@ -602,6 +602,7 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define SDHC_PRESENT_DAT1 (1U << 21)
 #define SDHC_CARD_PRESENT (1 << 16)
 #define SDHC_ARGUMENT 0x08
+#define SDHC_ARGUMENT2 0x00
 #define SDHC_CMDREG 0x0e
 #define SDHC_RSPREG0 0x10
 #define SDHC_BDATA 0x20
@@ -623,6 +624,8 @@ static void came_xts7_sdma_channel0_prepare(QTestState *qts,
 #define USDHC2_GIC_SPI 23
 #define SDHC_TRNS_BLK_CNT_EN 0x0002
 #define SDHC_TRNS_MULTI 0x0020
+#define SDHC_TRNS_ACMD23 0x0008
+#define ESDHC_MIX_CTRL_AC23EN (1U << 7)
 #define SDHC_CLOCK_ENABLE 0x0007
 #define SDHC_DATA_TRANSFER_STATE (0x00000f06)
 #define SDHC_CTRL_SDMA 0x00
@@ -819,6 +822,67 @@ static void came_xts7_mmc_read_multi(QTestState *qts, uint32_t lba,
     }
 }
 
+static uint32_t came_xts7_mmc_read_multi_auto_cmd23(QTestState *qts,
+                                                    uint32_t lba,
+                                                    uint16_t block_count,
+                                                    uint8_t *data)
+{
+    size_t i;
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKSIZE, 512);
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKCNT, block_count);
+    qtest_writel(qts, USDHC3_BASE + SDHC_ARGUMENT2, block_count);
+    qtest_writel(qts, USDHC3_BASE + SDHC_MIX_CTRL,
+                 ESDHC_MIX_CTRL_AC23EN | SDHC_TRNS_READ |
+                 SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI);
+    g_assert_cmphex(qtest_readl(qts, USDHC3_BASE + SDHC_MIX_CTRL), ==,
+                    ESDHC_MIX_CTRL_AC23EN | SDHC_TRNS_READ |
+                    SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI);
+    g_assert_cmphex(qtest_readl(qts, USDHC3_BASE + SDHC_ARGUMENT2), ==,
+                    block_count);
+    g_assert_cmphex(qtest_readw(qts, USDHC3_BASE + SDHC_TRNMOD), ==,
+                    SDHC_TRNS_READ | SDHC_TRNS_BLK_CNT_EN |
+                    SDHC_TRNS_MULTI | SDHC_TRNS_ACMD23);
+    came_xts7_mmc_command(qts, lba,
+                          MMC_CMD(18) | SDHC_CMD_DATA_PRESENT);
+
+    for (i = 0; i < block_count * 512; i += sizeof(uint32_t)) {
+        stl_le_p(data + i, qtest_readl(qts, USDHC3_BASE + SDHC_BDATA));
+    }
+
+    qtest_writel(qts, USDHC3_BASE + SDHC_MIX_CTRL, 0);
+    return came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(13));
+}
+
+static uint32_t came_xts7_mmc_write_multi_auto_cmd23(QTestState *qts,
+                                                     uint32_t lba,
+                                                     uint16_t block_count,
+                                                     const uint8_t *data)
+{
+    size_t i;
+    uint32_t mix_ctrl = ESDHC_MIX_CTRL_AC23EN |
+                        SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI;
+
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKSIZE, 512);
+    qtest_writew(qts, USDHC3_BASE + SDHC_BLKCNT, block_count);
+    qtest_writel(qts, USDHC3_BASE + SDHC_ARGUMENT2, block_count);
+    qtest_writel(qts, USDHC3_BASE + SDHC_MIX_CTRL, mix_ctrl);
+    g_assert_cmphex(qtest_readl(qts, USDHC3_BASE + SDHC_MIX_CTRL), ==,
+                    mix_ctrl);
+    g_assert_cmphex(qtest_readw(qts, USDHC3_BASE + SDHC_TRNMOD), ==,
+                    SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI |
+                    SDHC_TRNS_ACMD23);
+    came_xts7_mmc_command(qts, lba,
+                          MMC_CMD(25) | SDHC_CMD_DATA_PRESENT);
+
+    for (i = 0; i < block_count * 512; i += sizeof(uint32_t)) {
+        qtest_writel(qts, USDHC3_BASE + SDHC_BDATA, ldl_le_p(data + i));
+    }
+
+    qtest_writel(qts, USDHC3_BASE + SDHC_MIX_CTRL, 0);
+    return came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(13));
+}
+
 static void came_xts7_mmc_select_partition(QTestState *qts, uint8_t access)
 {
     uint32_t argument = (3 << 24) | (EXT_CSD_PART_CONFIG << 16) |
@@ -833,7 +897,11 @@ static void test_came_xts7_emmc_boot_partitions(void)
     gchar *emmc_image = create_test_emmc_image();
     QTestState *qts;
     uint8_t sector[512];
+    uint8_t auto_multi[2 * 512];
+    uint8_t auto_write[2 * 512];
+    uint8_t auto_written[2 * 512];
     uint8_t multi[CAME_XTS7_EMMC_TEST_BLOCKS * 512];
+    uint32_t status;
     const uint8_t partition_access[] = { 0, 1, 2 };
     const size_t image_partition[] = { 2, 0, 1 };
 
@@ -847,6 +915,27 @@ static void test_came_xts7_emmc_boot_partitions(void)
     came_xts7_mmc_command(qts, 0, MMC_CMD(2));
     came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(3));
     came_xts7_mmc_command(qts, 1U << 16, MMC_CMD(7));
+
+    status = came_xts7_mmc_read_multi_auto_cmd23(
+        qts, 0, 2, auto_multi);
+    g_assert_cmpuint((status >> SD_R1_CURRENT_STATE_SHIFT) &
+                     SD_R1_CURRENT_STATE_MASK, ==, SD_STATE_TRANSFER);
+    for (size_t i = 0; i < sizeof(auto_multi); i++) {
+        g_assert_cmphex(auto_multi[i], ==,
+                        came_xts7_emmc_test_marker(2, i / 512));
+    }
+
+    for (size_t i = 0; i < sizeof(auto_write); i++) {
+        auto_write[i] = (i * 37 + 0x5a) & 0xff;
+    }
+    status = came_xts7_mmc_write_multi_auto_cmd23(qts, 8, 2, auto_write);
+    g_assert_cmpuint((status >> SD_R1_CURRENT_STATE_SHIFT) &
+                     SD_R1_CURRENT_STATE_MASK, ==, SD_STATE_TRANSFER);
+    status = came_xts7_mmc_read_multi_auto_cmd23(qts, 8, 2, auto_written);
+    g_assert_cmpuint((status >> SD_R1_CURRENT_STATE_SHIFT) &
+                     SD_R1_CURRENT_STATE_MASK, ==, SD_STATE_TRANSFER);
+    g_assert_cmpmem(auto_written, sizeof(auto_written),
+                    auto_write, sizeof(auto_write));
 
     came_xts7_mmc_read_sector(qts, 0, sector);
     for (size_t i = 0; i < sizeof(sector); i++) {
@@ -876,8 +965,6 @@ static void test_came_xts7_emmc_boot_partitions(void)
     }
 
     for (size_t p = 0; p < ARRAY_SIZE(partition_access); p++) {
-        uint32_t status;
-
         came_xts7_mmc_select_partition(qts, partition_access[p]);
         came_xts7_mmc_read_sector(qts, 1, sector);
         for (size_t i = 0; i < sizeof(sector); i++) {
@@ -2474,6 +2561,73 @@ static void pcf8563_migrate(QTestState *src, QTestState *dst,
                              "{ 'execute': 'migrate-incoming',"
                              " 'arguments': { 'uri': %s } }", uri);
     qtest_qmp_eventwait(dst, "RESUME");
+}
+
+static void test_came_xts7_emmc_auto_cmd23_migration(void)
+{
+    gchar *emmc_image = create_test_emmc_image();
+    gchar *migration_path = NULL;
+    gchar *uri;
+    uint8_t data[2 * 512];
+    uint32_t status;
+    int fd = g_file_open_tmp("came-xts7-emmc-migration-XXXXXX",
+                             &migration_path, NULL);
+    QTestState *src;
+    QTestState *dst;
+    size_t i;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(migration_path);
+    uri = g_strdup_printf("file:%s", migration_path);
+    src = qtest_initf("-machine came-xts7 "
+                      "-drive file=%s,format=raw,if=sd,index=2", emmc_image);
+    dst = qtest_initf("-machine came-xts7 "
+                      "-drive file=%s,format=raw,if=sd,index=2 "
+                      "-incoming defer", emmc_image);
+
+    qtest_writew(src, USDHC3_BASE + SDHC_CLKCON, SDHC_CLOCK_ENABLE);
+    came_xts7_mmc_command(src, 0x40ff8080, MMC_CMD(1));
+    came_xts7_mmc_command(src, 0, MMC_CMD(2));
+    came_xts7_mmc_command(src, 1U << 16, MMC_CMD(3));
+    came_xts7_mmc_command(src, 1U << 16, MMC_CMD(7));
+    qtest_writew(src, USDHC3_BASE + SDHC_BLKSIZE, 512);
+    qtest_writew(src, USDHC3_BASE + SDHC_BLKCNT, 2);
+    qtest_writel(src, USDHC3_BASE + SDHC_ARGUMENT2, 2);
+    qtest_writel(src, USDHC3_BASE + SDHC_MIX_CTRL,
+                 ESDHC_MIX_CTRL_AC23EN | SDHC_TRNS_READ |
+                 SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI);
+
+    pcf8563_migrate(src, dst, uri);
+
+    g_assert_cmphex(qtest_readl(dst, USDHC3_BASE + SDHC_ARGUMENT2), ==, 2);
+    g_assert_cmphex(qtest_readl(dst, USDHC3_BASE + SDHC_MIX_CTRL), ==,
+                    ESDHC_MIX_CTRL_AC23EN | SDHC_TRNS_READ |
+                    SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI);
+    g_assert_cmphex(qtest_readw(dst, USDHC3_BASE + SDHC_TRNMOD), ==,
+                    SDHC_TRNS_ACMD23 | SDHC_TRNS_READ |
+                    SDHC_TRNS_BLK_CNT_EN | SDHC_TRNS_MULTI);
+
+    came_xts7_mmc_command(dst, 0, MMC_CMD(18) | SDHC_CMD_DATA_PRESENT);
+    for (i = 0; i < sizeof(data); i += sizeof(uint32_t)) {
+        stl_le_p(data + i, qtest_readl(dst, USDHC3_BASE + SDHC_BDATA));
+    }
+    for (i = 0; i < sizeof(data); i++) {
+        g_assert_cmphex(data[i], ==,
+                        came_xts7_emmc_test_marker(2, i / 512));
+    }
+    qtest_writel(dst, USDHC3_BASE + SDHC_MIX_CTRL, 0);
+    status = came_xts7_mmc_command(dst, 1U << 16, MMC_CMD(13));
+    g_assert_cmpuint((status >> SD_R1_CURRENT_STATE_SHIFT) &
+                     SD_R1_CURRENT_STATE_MASK, ==, SD_STATE_TRANSFER);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(emmc_image);
+    unlink(migration_path);
+    g_free(uri);
+    g_free(migration_path);
+    g_free(emmc_image);
 }
 
 static void test_came_xts7_anatop_usb_plls(void)
@@ -12371,6 +12525,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/fec-phy-id", test_came_xts7_fec_phy_id);
     qtest_add_func("came-xts7/emmc-boot-partitions",
                    test_came_xts7_emmc_boot_partitions);
+    qtest_add_func("came-xts7/emmc-auto-cmd23-migration",
+                   test_came_xts7_emmc_auto_cmd23_migration);
     qtest_add_func("came-xts7/anatop-usb-plls",
                    test_came_xts7_anatop_usb_plls);
     qtest_add_func("came-xts7/anatop-usb-plls-migration",

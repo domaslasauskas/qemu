@@ -376,8 +376,28 @@ static void sdhci_send_command(SDHCIState *s)
     request.cmd = s->cmdreg >> 8;
     request.arg = s->argument;
 
-    trace_sdhci_send_command(request.cmd, request.arg);
-    rlen = sdbus_do_command(&s->sdbus, &request, response, sizeof(response));
+    if (s->sd_spec_version >= 3 &&
+        (s->trnmod & SDHC_TRNS_ACMD23) &&
+        (request.cmd == 18 || request.cmd == 25)) {
+        SDRequest acmd23 = { .cmd = 23, .arg = s->argument2 };
+
+        trace_sdhci_send_command(acmd23.cmd, acmd23.arg);
+        rlen = sdbus_do_command(&s->sdbus, &acmd23,
+                                response, sizeof(response));
+        if (rlen < 4 || (ldl_be_p(response) & ILLEGAL_COMMAND)) {
+            /* Do not issue the data command after a rejected block count. */
+            rlen = 0;
+            timeout = true;
+        } else {
+            trace_sdhci_send_command(request.cmd, request.arg);
+            rlen = sdbus_do_command(&s->sdbus, &request,
+                                    response, sizeof(response));
+        }
+    } else {
+        trace_sdhci_send_command(request.cmd, request.arg);
+        rlen = sdbus_do_command(&s->sdbus, &request,
+                                response, sizeof(response));
+    }
 
     if (s->cmdreg & SDHC_CMD_RESPONSE) {
         if (rlen == 4) {
@@ -1034,7 +1054,8 @@ static void sdhci_data_transfer(void *opaque)
 {
     SDHCIState *s = (SDHCIState *)opaque;
 
-    /* Do not start a host data phase if the card rejected or is not ready
+    /*
+     * Do not start a host data phase if the card rejected or is not ready
      * for the requested transfer direction.
      */
     if ((s->trnmod & SDHC_TRNS_READ) ?
@@ -1135,7 +1156,9 @@ static uint64_t sdhci_read(void *opaque, hwaddr offset, unsigned size)
 
     switch (offset & ~0x3) {
     case SDHC_SYSAD:
-        ret = s->sdmasysad;
+        ret = (s->sd_spec_version >= 3 &&
+               (s->trnmod & SDHC_TRNS_ACMD23)) ?
+              s->argument2 : s->sdmasysad;
         break;
     case SDHC_BLKSIZE:
         ret = s->blksize | (s->blkcnt << 16);
@@ -1283,15 +1306,26 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
 
     switch (offset & ~0x3) {
     case SDHC_SYSAD:
-        if (!TRANSFERRING_DATA(s->prnsts) ||
-            (!sdhci_version4_enabled(s) && s->sdma_boundary_paused)) {
-            s->sdmasysad = (s->sdmasysad & mask) | value;
-            MASKED_WRITE(s->sdmasysad, mask, value);
-            /* A completed selected-address write resumes stopped SDMA */
-            if (!sdhci_version4_enabled(s) && !(mask & 0xff000000) &&
-                s->sdma_boundary_paused &&
-                sdhci_sdma_transfer_active(s)) {
-                sdhci_resume_sdma_transfer(s);
+        if (s->sd_spec_version >= 3 &&
+            (s->trnmod & SDHC_TRNS_ACMD23)) {
+            MASKED_WRITE(s->argument2, mask, value);
+        } else {
+            /*
+             * ARGUMENT2 aliases SYSAD. The host may write ARGUMENT2 before
+             * enabling Auto CMD23, so retain the value until the transfer
+             * mode selects its meaning.
+             */
+            MASKED_WRITE(s->argument2, mask, value);
+            if (!TRANSFERRING_DATA(s->prnsts) ||
+                (!sdhci_version4_enabled(s) && s->sdma_boundary_paused)) {
+                s->sdmasysad = (s->sdmasysad & mask) | value;
+                MASKED_WRITE(s->sdmasysad, mask, value);
+                /* A completed selected-address write resumes stopped SDMA */
+                if (!sdhci_version4_enabled(s) && !(mask & 0xff000000) &&
+                    s->sdma_boundary_paused &&
+                    sdhci_sdma_transfer_active(s)) {
+                    sdhci_resume_sdma_transfer(s);
+                }
             }
         }
         break;
@@ -1344,7 +1378,9 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
             mask |= 0xffff;
         }
 
-        MASKED_WRITE(s->trnmod, mask, value & SDHC_TRNMOD_MASK);
+        MASKED_WRITE(s->trnmod, mask,
+                     value & (s->sd_spec_version >= 3 ? SDHC_TRNMOD_MASK :
+                              SDHC_TRNMOD_MASK & ~SDHC_TRNS_ACMD23));
         MASKED_WRITE(s->cmdreg, mask >> 16, value >> 16);
 
         /* Writing to the upper byte of CMDREG triggers SD command generation */
@@ -1667,7 +1703,7 @@ static const VMStateDescription sdhci_sdma_boundary_paused_vmstate = {
 
 const VMStateDescription sdhci_vmstate = {
     .name = "sdhci",
-    .version_id = 2,
+    .version_id = 4,
     .minimum_version_id = 1,
     .pre_load = sdhci_pre_load,
     .post_load = sdhci_post_load,
@@ -1676,6 +1712,8 @@ const VMStateDescription sdhci_vmstate = {
         VMSTATE_UINT16(blksize, SDHCIState),
         VMSTATE_UINT16(blkcnt, SDHCIState),
         VMSTATE_UINT32(argument, SDHCIState),
+        VMSTATE_UINT32_V(argument2, SDHCIState, 3),
+        VMSTATE_UINT32_V(mix_ctrl, SDHCIState, 4),
         VMSTATE_UINT16(trnmod, SDHCIState),
         VMSTATE_UINT16(cmdreg, SDHCIState),
         VMSTATE_UINT32_ARRAY(rspreg, SDHCIState, 4),
@@ -1806,6 +1844,7 @@ static void sdhci_bus_class_init(ObjectClass *klass, const void *data)
 /* --- qdev i.MX eSDHC --- */
 
 #define ESDHC_MIX_CTRL                  0x48
+#define ESDHC_MIX_CTRL_AC23EN           (1 << 7)
 
 #define ESDHC_VENDOR_SPEC               0xc0
 #define ESDHC_FRC_SDCLK_ON              (1 << 8)
@@ -2059,6 +2098,17 @@ static void fsl_esdhc_le_init(Object *obj)
     qdev_prop_set_uint8(dev, "sd-spec-version", 2);
 }
 
+static uint64_t usdhc_read(void *opaque, hwaddr offset, unsigned size)
+{
+    SDHCIState *s = SYSBUS_SDHCI(opaque);
+
+    if (offset == ESDHC_MIX_CTRL) {
+        return s->mix_ctrl;
+    }
+
+    return esdhc_read(opaque, offset, size);
+}
+
 static void
 usdhc_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
 {
@@ -2073,15 +2123,20 @@ usdhc_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
          * into a write to ESDHC_MIX_CTRL, so we do the opposite in
          * order to get where we started.
          *
-         * Note that Auto CMD23 Enable bit is located in a wrong place
-         * on i.MX, but since it is not used by QEMU we do not care.
+         * The i.MX uSDHC places Auto CMD23 enable at bit 7 rather than
+         * the standard SDHCI transfer-mode bit 3.
          *
          * We don't want to call sdhci_write(.., SDHC_TRNMOD, ...)
          * here because it will result in a call to
          * sdhci_send_command(s) which we don't want.
          *
          */
+        s->mix_ctrl = value;
         s->trnmod = value & UINT16_MAX;
+        if (s->trnmod & ESDHC_MIX_CTRL_AC23EN) {
+            s->trnmod &= ~ESDHC_MIX_CTRL_AC23EN;
+            s->trnmod |= SDHC_TRNS_ACMD23;
+        }
         break;
 
     case SDHC_TRNMOD:
@@ -2103,7 +2158,7 @@ usdhc_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
 }
 
 static const MemoryRegionOps usdhc_mmio_ops = {
-    .read = esdhc_read,
+    .read = usdhc_read,
     .write = usdhc_write,
     .valid = {
         .min_access_size = 1,
