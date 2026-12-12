@@ -94,6 +94,14 @@
 #define IMX6_IOMUXC_TOUCH_GPIO_MUX_RESET 0x00000005
 #define IMX6_IOMUXC_TOUCH_GPIO_PAD_CTL_MASK 0x0001f8f9
 #define IMX6_IOMUXC_TOUCH_GPIO_PAD_CTL_RESET 0x0001b0b0
+#define IMX6_IOMUXC_UART3_PAD_COUNT 3
+#define IMX6_IOMUXC_UART4_PAD_COUNT 2
+#define IMX6_IOMUXC_UART_RX_SELECT_COUNT 1
+#define IMX6_IOMUXC_UART_MUX_MASK 0x00000017
+#define IMX6_IOMUXC_UART_MUX_RESET 0x00000005
+#define IMX6_IOMUXC_UART_PAD_CTL_MASK 0x0001f8f9
+#define IMX6_IOMUXC_UART_PAD_CTL_RESET 0x0001b0b0
+#define IMX6_IOMUXC_UART_RX_SELECT_MASK 0x00000003
 #define IMX6_GPR2_RW_MASK      0x003707ff
 #define IMX6_GPR3_LVDS_MASK    0x000003c0
 #define IMX6_GPR3_RO_MASK      0x7ffe7c3c
@@ -139,6 +147,12 @@ struct IMX6GPRState {
     RegisterInfo csi0_pad_ctl_reg_info[IMX6_IOMUXC_CSI0_PAD_COUNT];
     RegisterInfo touch_gpio_mux_reg_info[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
     RegisterInfo touch_gpio_pad_ctl_reg_info[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
+    RegisterInfo uart3_mux_reg_info[IMX6_IOMUXC_UART3_PAD_COUNT];
+    RegisterInfo uart3_pad_ctl_reg_info[IMX6_IOMUXC_UART3_PAD_COUNT];
+    RegisterInfo uart3_rx_select_reg_info[IMX6_IOMUXC_UART_RX_SELECT_COUNT];
+    RegisterInfo uart4_mux_reg_info[IMX6_IOMUXC_UART4_PAD_COUNT];
+    RegisterInfo uart4_pad_ctl_reg_info[IMX6_IOMUXC_UART4_PAD_COUNT];
+    RegisterInfo uart4_rx_select_reg_info[IMX6_IOMUXC_UART_RX_SELECT_COUNT];
     uint32_t gpr0;
     uint32_t gpr1;
     uint32_t gpr2;
@@ -173,6 +187,12 @@ struct IMX6GPRState {
     uint32_t csi0_pad_ctl[IMX6_IOMUXC_CSI0_PAD_COUNT];
     uint32_t touch_gpio_mux[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
     uint32_t touch_gpio_pad_ctl[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
+    uint32_t uart3_mux[IMX6_IOMUXC_UART3_PAD_COUNT];
+    uint32_t uart3_pad_ctl[IMX6_IOMUXC_UART3_PAD_COUNT];
+    uint32_t uart3_rx_select[IMX6_IOMUXC_UART_RX_SELECT_COUNT];
+    uint32_t uart4_mux[IMX6_IOMUXC_UART4_PAD_COUNT];
+    uint32_t uart4_pad_ctl[IMX6_IOMUXC_UART4_PAD_COUNT];
+    uint32_t uart4_rx_select[IMX6_IOMUXC_UART_RX_SELECT_COUNT];
     bool pwm3_level;
     bool sd4_dat1_enabled;
     bool sd4_dat1_level;
@@ -924,6 +944,71 @@ static const RegisterAccessInfo imx6_touch_gpio_pad_ctl_access[] = {
       .post_write = imx6_gpr_write_post },
 };
 
+/* Active UART3 EIM_D23/D24/D25 and UART4 KEY_COL0/KEY_ROW0 groups. */
+static const RegisterAccessInfo imx6_uart3_mux_access[] = {
+    { .name = "SW_MUX_CTL_PAD_EIM_DATA23", .addr = 0x160,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_MUX_MASK),
+      .reset = IMX6_IOMUXC_UART_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_EIM_DATA24", .addr = 0x164,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_MUX_MASK),
+      .reset = IMX6_IOMUXC_UART_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_EIM_DATA25", .addr = 0x168,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_MUX_MASK),
+      .reset = IMX6_IOMUXC_UART_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+};
+
+static const RegisterAccessInfo imx6_uart3_pad_ctl_access[] = {
+    { .name = "SW_PAD_CTL_PAD_EIM_DATA23", .addr = 0x530,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_UART_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_EIM_DATA24", .addr = 0x534,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_UART_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_EIM_DATA25", .addr = 0x538,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_UART_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+};
+
+static const RegisterAccessInfo imx6_uart3_rx_select_access[] = {
+    { .name = "UART3_UART_RX_DATA_SELECT_INPUT", .addr = 0x90c,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_RX_SELECT_MASK),
+      .reset = 0, .post_write = imx6_gpr_write_post },
+};
+
+static const RegisterAccessInfo imx6_uart4_mux_access[] = {
+    { .name = "SW_MUX_CTL_PAD_KEY_COL0", .addr = 0x244,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_MUX_MASK),
+      .reset = IMX6_IOMUXC_UART_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_KEY_ROW0", .addr = 0x258,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_MUX_MASK),
+      .reset = IMX6_IOMUXC_UART_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+};
+
+static const RegisterAccessInfo imx6_uart4_pad_ctl_access[] = {
+    { .name = "SW_PAD_CTL_PAD_KEY_COL0", .addr = 0x62c,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_UART_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_KEY_ROW0", .addr = 0x640,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_UART_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+};
+
+static const RegisterAccessInfo imx6_uart4_rx_select_access[] = {
+    { .name = "UART4_UART_RX_DATA_SELECT_INPUT", .addr = 0x914,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_UART_RX_SELECT_MASK),
+      .reset = 0, .post_write = imx6_gpr_write_post },
+};
+
 static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
 {
     unsigned int i;
@@ -1063,6 +1148,28 @@ static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
         if (offset == imx6_touch_gpio_pad_ctl_access[i].addr) {
             return &s->touch_gpio_pad_ctl_reg_info[i];
         }
+    }
+    for (i = 0; i < IMX6_IOMUXC_UART3_PAD_COUNT; i++) {
+        if (offset == imx6_uart3_mux_access[i].addr) {
+            return &s->uart3_mux_reg_info[i];
+        }
+        if (offset == imx6_uart3_pad_ctl_access[i].addr) {
+            return &s->uart3_pad_ctl_reg_info[i];
+        }
+    }
+    if (offset == imx6_uart3_rx_select_access[0].addr) {
+        return &s->uart3_rx_select_reg_info[0];
+    }
+    for (i = 0; i < IMX6_IOMUXC_UART4_PAD_COUNT; i++) {
+        if (offset == imx6_uart4_mux_access[i].addr) {
+            return &s->uart4_mux_reg_info[i];
+        }
+        if (offset == imx6_uart4_pad_ctl_access[i].addr) {
+            return &s->uart4_pad_ctl_reg_info[i];
+        }
+    }
+    if (offset == imx6_uart4_rx_select_access[0].addr) {
+        return &s->uart4_rx_select_reg_info[0];
     }
 
     return NULL;
@@ -1211,6 +1318,16 @@ static void imx6_gpr_reset(DeviceState *dev)
         register_reset(&s->touch_gpio_mux_reg_info[i]);
         register_reset(&s->touch_gpio_pad_ctl_reg_info[i]);
     }
+    for (unsigned int i = 0; i < IMX6_IOMUXC_UART3_PAD_COUNT; i++) {
+        register_reset(&s->uart3_mux_reg_info[i]);
+        register_reset(&s->uart3_pad_ctl_reg_info[i]);
+    }
+    register_reset(&s->uart3_rx_select_reg_info[0]);
+    for (unsigned int i = 0; i < IMX6_IOMUXC_UART4_PAD_COUNT; i++) {
+        register_reset(&s->uart4_mux_reg_info[i]);
+        register_reset(&s->uart4_pad_ctl_reg_info[i]);
+    }
+    register_reset(&s->uart4_rx_select_reg_info[0]);
     s->pwm3_level = false;
     s->sd4_dat1_enabled = false;
     s->sd4_dat1_level = false;
@@ -1464,6 +1581,46 @@ static void imx6_gpr_init(Object *obj)
             .opaque = s,
         };
     }
+    for (unsigned int i = 0; i < IMX6_IOMUXC_UART3_PAD_COUNT; i++) {
+        s->uart3_mux_reg_info[i] = (RegisterInfo) {
+            .data = &s->uart3_mux[i],
+            .data_size = sizeof(s->uart3_mux[i]),
+            .access = &imx6_uart3_mux_access[i],
+            .opaque = s,
+        };
+        s->uart3_pad_ctl_reg_info[i] = (RegisterInfo) {
+            .data = &s->uart3_pad_ctl[i],
+            .data_size = sizeof(s->uart3_pad_ctl[i]),
+            .access = &imx6_uart3_pad_ctl_access[i],
+            .opaque = s,
+        };
+    }
+    s->uart3_rx_select_reg_info[0] = (RegisterInfo) {
+        .data = &s->uart3_rx_select[0],
+        .data_size = sizeof(s->uart3_rx_select[0]),
+        .access = &imx6_uart3_rx_select_access[0],
+        .opaque = s,
+    };
+    for (unsigned int i = 0; i < IMX6_IOMUXC_UART4_PAD_COUNT; i++) {
+        s->uart4_mux_reg_info[i] = (RegisterInfo) {
+            .data = &s->uart4_mux[i],
+            .data_size = sizeof(s->uart4_mux[i]),
+            .access = &imx6_uart4_mux_access[i],
+            .opaque = s,
+        };
+        s->uart4_pad_ctl_reg_info[i] = (RegisterInfo) {
+            .data = &s->uart4_pad_ctl[i],
+            .data_size = sizeof(s->uart4_pad_ctl[i]),
+            .access = &imx6_uart4_pad_ctl_access[i],
+            .opaque = s,
+        };
+    }
+    s->uart4_rx_select_reg_info[0] = (RegisterInfo) {
+        .data = &s->uart4_rx_select[0],
+        .data_size = sizeof(s->uart4_rx_select[0]),
+        .access = &imx6_uart4_rx_select_access[0],
+        .opaque = s,
+    };
 
     qdev_init_gpio_in_named(DEVICE(obj), imx6_gpr_pwm3_input, "pwm3", 1);
     qdev_init_gpio_out_named(DEVICE(obj), s->sd4_dat1_out, "sd4-dat1", 2);
@@ -1573,6 +1730,18 @@ static int imx6_gpr_post_load(void *opaque, int version_id)
             s->csi0_pad_ctl[i] = IMX6_IOMUXC_CSI0_PAD_CTL_RESET;
         }
     }
+    if (version_id < 15) {
+        for (i = 0; i < IMX6_IOMUXC_UART3_PAD_COUNT; i++) {
+            s->uart3_mux[i] = IMX6_IOMUXC_UART_MUX_RESET;
+            s->uart3_pad_ctl[i] = IMX6_IOMUXC_UART_PAD_CTL_RESET;
+        }
+        s->uart3_rx_select[0] = 0;
+        for (i = 0; i < IMX6_IOMUXC_UART4_PAD_COUNT; i++) {
+            s->uart4_mux[i] = IMX6_IOMUXC_UART_MUX_RESET;
+            s->uart4_pad_ctl[i] = IMX6_IOMUXC_UART_PAD_CTL_RESET;
+        }
+        s->uart4_rx_select[0] = 0;
+    }
     s->sd4_dat1_enabled = false;
     s->sd4_dat1_level = false;
     imx6_gpr_update_sd4_dat1(s);
@@ -1581,7 +1750,7 @@ static int imx6_gpr_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_gpr = {
     .name = TYPE_IMX6_GPR,
-    .version_id = 14,
+    .version_id = 15,
     .minimum_version_id = 1,
     .post_load = imx6_gpr_post_load,
     .fields = (const VMStateField[]) {
@@ -1648,6 +1817,18 @@ static const VMStateDescription vmstate_imx6_gpr = {
                                IMX6_IOMUXC_CSI0_PAD_COUNT, 14),
         VMSTATE_UINT32_ARRAY_V(csi0_pad_ctl, IMX6GPRState,
                                IMX6_IOMUXC_CSI0_PAD_COUNT, 14),
+        VMSTATE_UINT32_ARRAY_V(uart3_mux, IMX6GPRState,
+                               IMX6_IOMUXC_UART3_PAD_COUNT, 15),
+        VMSTATE_UINT32_ARRAY_V(uart3_pad_ctl, IMX6GPRState,
+                               IMX6_IOMUXC_UART3_PAD_COUNT, 15),
+        VMSTATE_UINT32_ARRAY_V(uart3_rx_select, IMX6GPRState,
+                               IMX6_IOMUXC_UART_RX_SELECT_COUNT, 15),
+        VMSTATE_UINT32_ARRAY_V(uart4_mux, IMX6GPRState,
+                               IMX6_IOMUXC_UART4_PAD_COUNT, 15),
+        VMSTATE_UINT32_ARRAY_V(uart4_pad_ctl, IMX6GPRState,
+                               IMX6_IOMUXC_UART4_PAD_COUNT, 15),
+        VMSTATE_UINT32_ARRAY_V(uart4_rx_select, IMX6GPRState,
+                               IMX6_IOMUXC_UART_RX_SELECT_COUNT, 15),
         VMSTATE_END_OF_LIST()
     },
 };

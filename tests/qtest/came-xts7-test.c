@@ -421,6 +421,23 @@
 #define IOMUXC_TOUCH_GPIO_PAD_MASK 0x0001f8f9
 #define IOMUXC_TOUCH_GPIO_MUX_RESET_VALUE 0x00000005
 #define IOMUXC_TOUCH_GPIO_PAD_RESET_VALUE 0x0001b0b0
+#define IOMUXC_UART3_MUX_D23 (IOMUXC_GPR_BASE + 0x160)
+#define IOMUXC_UART3_MUX_D24 (IOMUXC_GPR_BASE + 0x164)
+#define IOMUXC_UART3_MUX_D25 (IOMUXC_GPR_BASE + 0x168)
+#define IOMUXC_UART3_PAD_D23 (IOMUXC_GPR_BASE + 0x530)
+#define IOMUXC_UART3_PAD_D24 (IOMUXC_GPR_BASE + 0x534)
+#define IOMUXC_UART3_PAD_D25 (IOMUXC_GPR_BASE + 0x538)
+#define IOMUXC_UART3_RX_SELECT (IOMUXC_GPR_BASE + 0x90c)
+#define IOMUXC_UART4_MUX_KEY_COL0 (IOMUXC_GPR_BASE + 0x244)
+#define IOMUXC_UART4_MUX_KEY_ROW0 (IOMUXC_GPR_BASE + 0x258)
+#define IOMUXC_UART4_PAD_KEY_COL0 (IOMUXC_GPR_BASE + 0x62c)
+#define IOMUXC_UART4_PAD_KEY_ROW0 (IOMUXC_GPR_BASE + 0x640)
+#define IOMUXC_UART4_RX_SELECT (IOMUXC_GPR_BASE + 0x914)
+#define IOMUXC_UART_MUX_MASK 0x00000017
+#define IOMUXC_UART_PAD_MASK 0x0001f8f9
+#define IOMUXC_UART_RX_SELECT_MASK 0x00000003
+#define IOMUXC_UART_MUX_RESET 0x00000005
+#define IOMUXC_UART_PAD_RESET 0x0001b0b0
 #define IOMUXC_SD4_DAT1_MUX (IOMUXC_GPR_BASE + 0x344)
 #define IOMUXC_SD4_DAT1_PAD_CTL (IOMUXC_GPR_BASE + 0x72c)
 #define IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK 0x0001f8f9
@@ -11312,6 +11329,20 @@ static void test_came_xts7_iomuxc_gpr(void)
     static const hwaddr touch_gpio_pad[] = {
         IOMUXC_TOUCH_GPIO_PAD_IRQ, IOMUXC_TOUCH_GPIO_PAD_RESET,
     };
+    static const hwaddr uart3_mux[] = {
+        IOMUXC_UART3_MUX_D23, IOMUXC_UART3_MUX_D24,
+        IOMUXC_UART3_MUX_D25,
+    };
+    static const hwaddr uart3_pad[] = {
+        IOMUXC_UART3_PAD_D23, IOMUXC_UART3_PAD_D24,
+        IOMUXC_UART3_PAD_D25,
+    };
+    static const hwaddr uart4_mux[] = {
+        IOMUXC_UART4_MUX_KEY_COL0, IOMUXC_UART4_MUX_KEY_ROW0,
+    };
+    static const hwaddr uart4_pad[] = {
+        IOMUXC_UART4_PAD_KEY_COL0, IOMUXC_UART4_PAD_KEY_ROW0,
+    };
     gchar *trace_path = NULL;
     gchar *trace = NULL;
     int fd;
@@ -11710,6 +11741,66 @@ static void test_came_xts7_iomuxc_gpr(void)
         g_assert_cmphex(qtest_readl(qts, csi0_pad[i]), ==,
                         csi0_pad_values[i]);
     }
+    for (i = 0; i < ARRAY_SIZE(uart3_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, uart3_mux[i]), ==,
+                        IOMUXC_UART_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, uart3_pad[i]), ==,
+                        IOMUXC_UART_PAD_RESET);
+        qtest_writel(qts, uart3_mux[i], UINT32_MAX);
+        qtest_writel(qts, uart3_pad[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, uart3_mux[i]), ==,
+                        IOMUXC_UART_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, uart3_pad[i]), ==,
+                        IOMUXC_UART_PAD_MASK);
+        qtest_writel(qts, uart3_mux[i], 0x02);
+        qtest_writel(qts, uart3_pad[i], 0x1b0b1);
+        g_assert_cmphex(qtest_readl(qts, uart3_mux[i]), ==, 0x02);
+        g_assert_cmphex(qtest_readl(qts, uart3_pad[i]), ==, 0x1b0b1);
+    }
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART3_RX_SELECT), ==, 0);
+    qtest_writel(qts, IOMUXC_UART3_RX_SELECT, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART3_RX_SELECT), ==,
+                    IOMUXC_UART_RX_SELECT_MASK);
+    qtest_writel(qts, IOMUXC_UART3_RX_SELECT, 1);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART3_RX_SELECT), ==, 1);
+    for (i = 0; i < ARRAY_SIZE(uart4_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, uart4_mux[i]), ==,
+                        IOMUXC_UART_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, uart4_pad[i]), ==,
+                        IOMUXC_UART_PAD_RESET);
+        qtest_writel(qts, uart4_mux[i], UINT32_MAX);
+        qtest_writel(qts, uart4_pad[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, uart4_mux[i]), ==,
+                        IOMUXC_UART_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, uart4_pad[i]), ==,
+                        IOMUXC_UART_PAD_MASK);
+        qtest_writel(qts, uart4_mux[i], 0x04);
+        qtest_writel(qts, uart4_pad[i], 0x1b0b1);
+        g_assert_cmphex(qtest_readl(qts, uart4_mux[i]), ==, 0x04);
+        g_assert_cmphex(qtest_readl(qts, uart4_pad[i]), ==, 0x1b0b1);
+    }
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART4_RX_SELECT), ==, 0);
+    qtest_writel(qts, IOMUXC_UART4_RX_SELECT, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART4_RX_SELECT), ==,
+                    IOMUXC_UART_RX_SELECT_MASK);
+    qtest_writel(qts, IOMUXC_UART4_RX_SELECT, 3);
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART4_RX_SELECT), ==, 3);
+
+    qtest_system_reset(qts);
+    for (i = 0; i < ARRAY_SIZE(uart3_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, uart3_mux[i]), ==,
+                        IOMUXC_UART_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, uart3_pad[i]), ==,
+                        IOMUXC_UART_PAD_RESET);
+    }
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART3_RX_SELECT), ==, 0);
+    for (i = 0; i < ARRAY_SIZE(uart4_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, uart4_mux[i]), ==,
+                        IOMUXC_UART_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, uart4_pad[i]), ==,
+                        IOMUXC_UART_PAD_RESET);
+    }
+    g_assert_cmphex(qtest_readl(qts, IOMUXC_UART4_RX_SELECT), ==, 0);
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -11897,6 +11988,26 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     static const uint32_t touch_gpio_pad_values[] = {
         0x000130b0, 0x000110b0,
     };
+    static const hwaddr uart3_mux[] = {
+        IOMUXC_UART3_MUX_D23, IOMUXC_UART3_MUX_D24,
+        IOMUXC_UART3_MUX_D25,
+    };
+    static const hwaddr uart3_pad[] = {
+        IOMUXC_UART3_PAD_D23, IOMUXC_UART3_PAD_D24,
+        IOMUXC_UART3_PAD_D25,
+    };
+    static const uint32_t uart3_mux_values[] = { 1, 2, 3 };
+    static const uint32_t uart3_pad_values[] = {
+        0x1b0b1, 0x1b0b9, 0x1b0c1,
+    };
+    static const hwaddr uart4_mux[] = {
+        IOMUXC_UART4_MUX_KEY_COL0, IOMUXC_UART4_MUX_KEY_ROW0,
+    };
+    static const hwaddr uart4_pad[] = {
+        IOMUXC_UART4_PAD_KEY_COL0, IOMUXC_UART4_PAD_KEY_ROW0,
+    };
+    static const uint32_t uart4_mux_values[] = { 6, 7 };
+    static const uint32_t uart4_pad_values[] = { 0x1b0d1, 0x1b0f1 };
     gchar *path = NULL;
     gchar *uri;
     int fd;
@@ -11969,6 +12080,16 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         qtest_writel(src, touch_gpio_mux[i], touch_gpio_mux_values[i]);
         qtest_writel(src, touch_gpio_pad[i], touch_gpio_pad_values[i]);
     }
+    for (i = 0; i < ARRAY_SIZE(uart3_mux); i++) {
+        qtest_writel(src, uart3_mux[i], uart3_mux_values[i]);
+        qtest_writel(src, uart3_pad[i], uart3_pad_values[i]);
+    }
+    qtest_writel(src, IOMUXC_UART3_RX_SELECT, 2);
+    for (i = 0; i < ARRAY_SIZE(uart4_mux); i++) {
+        qtest_writel(src, uart4_mux[i], uart4_mux_values[i]);
+        qtest_writel(src, uart4_pad[i], uart4_pad_values[i]);
+    }
+    qtest_writel(src, IOMUXC_UART4_RX_SELECT, 2);
     for (i = 0; i < ARRAY_SIZE(i2c2_mux); i++) {
         g_assert_cmphex(qtest_readl(src, i2c2_mux[i]), ==,
                         i2c2_mux_values[i]);
@@ -12053,6 +12174,20 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         g_assert_cmphex(qtest_readl(src, touch_gpio_pad[i]), ==,
                         touch_gpio_pad_values[i]);
     }
+    for (i = 0; i < ARRAY_SIZE(uart3_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, uart3_mux[i]), ==,
+                        uart3_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, uart3_pad[i]), ==,
+                        uart3_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(src, IOMUXC_UART3_RX_SELECT), ==, 2);
+    for (i = 0; i < ARRAY_SIZE(uart4_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, uart4_mux[i]), ==,
+                        uart4_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, uart4_pad[i]), ==,
+                        uart4_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(src, IOMUXC_UART4_RX_SELECT), ==, 2);
     pcf8563_migrate(src, dst, uri);
     g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
@@ -12083,6 +12218,20 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         g_assert_cmphex(qtest_readl(dst, touch_gpio_pad[i]), ==,
                         touch_gpio_pad_values[i]);
     }
+    for (i = 0; i < ARRAY_SIZE(uart3_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, uart3_mux[i]), ==,
+                        uart3_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, uart3_pad[i]), ==,
+                        uart3_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(dst, IOMUXC_UART3_RX_SELECT), ==, 2);
+    for (i = 0; i < ARRAY_SIZE(uart4_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, uart4_mux[i]), ==,
+                        uart4_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, uart4_pad[i]), ==,
+                        uart4_pad_values[i]);
+    }
+    g_assert_cmphex(qtest_readl(dst, IOMUXC_UART4_RX_SELECT), ==, 2);
     for (i = 0; i < ARRAY_SIZE(i2c2_mux); i++) {
         g_assert_cmphex(qtest_readl(dst, i2c2_mux[i]), ==,
                         i2c2_mux_values[i]);

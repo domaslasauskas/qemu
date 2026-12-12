@@ -846,14 +846,16 @@ Known limitations
   LVDS-source selectors, SD4_DAT1 mux ``0x344`` and pad-control state
   ``0x72c``, and the captured AUDMUX4 DISP0_DATA20..23 mux, pad-control and
   daisy-select words, plus the active I2C3 ``i2c3grp-4`` mux, pad-control and
-  SCL/SDA input-daisy words. These are register-storage subsets; pad electrical
-  effects, AUDMUX/SSI audio flow and I2C/touch signaling remain unsupported.
+  SCL/SDA input-daisy words. Active UART3 ``uart3grp-2`` and UART4
+  ``uart4grp-1`` mux, pad-control and RX daisy-select words are also stored.
+  These are register-storage subsets; pad electrical effects, UART signal
+  routing, AUDMUX/SSI audio flow and I2C/touch signaling remain unsupported.
   The CCM models
   the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
   clock route, including its divider and gates. The target root is 352 MHz and
   IPU1 DI0 is 50,285,714 Hz. PWM3 is logically routed to SD4_DAT1 for ALT2;
-  SD4_DATA1 and GPIO2_IO09 endpoints, analog pad effects, other muxes and pad
-  control registers, other LDB input routes,
+  SD4_DATA1 and GPIO2_IO09 endpoints, analog pad effects, other mux groups and
+  pad-control registers, other LDB input routes,
   LVDS bit serialization/electrical behavior and IPU pixel processing are not
   modeled. The stored route and clocks do not drive pixels or produce display
   output.
@@ -1091,6 +1093,12 @@ References
   §§37.4.82, 37.4.89, 37.4.326, 37.4.333, 37.4.533 and 37.4.534; captured
   ``imx6dl-pinfunc.h``, ``pinctrl-imx.c`` SION decoding, diagnostic DTS and
   read-only live target probe.
+* UART3/UART4 IOMUXC groups: NXP i.MX 6Solo/6DualLite Reference Manual,
+  Rev. 3, §§37.4.84–86, 37.4.141, 37.4.146, 37.4.328–330, 37.4.391,
+  37.4.396, 37.4.573 and 37.4.575; captured ``imx6dl-pinfunc.h`` and DTS,
+  plus read-only Unit111 pinctrl ownership/register samples. The existing GPR
+  child stores mux, pad-control and RX daisy-select words; it does not route
+  UART signals to electrical pads or external connectors.
 * USDHC2 SDIO IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.185–37.4.190, 37.4.435–37.4.440 and 37.4.582; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS, Linux SDIO enumeration and read-only
