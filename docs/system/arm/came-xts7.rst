@@ -845,9 +845,19 @@ establishes this board's silicon readbacks or reset effects. Round 205 gives
 the driver-compatible GC880/GC320 model and revision words, conservative zero
 feature fields, and ready/idle status. Round 206's device-node check confirms
 the driver registration path under QEMU. The selected revisions are
-compatibility policy, not measured target values; QEMU retains generic register
-writes only for initialization and does not execute commands or generate GPU
-interrupts.
+compatibility policy, not measured target values. Round 208 adds a bounded
+GC320 front-end command subset: guest RAM command buffers may load the GC320
+2D-engine state with ``LOAD_STATE``, skip ``NOP``, and stop on ``END``. The
+current DMA address advances to the 64-bit-aligned end of the stream, and the
+loaded state is visible through the GC320 register window. Qtest demonstrates
+this command path, system reset, and migration. The supplied Linux boot has not
+yet submitted a captured GPU workload; command execution uses direct system
+physical addresses and does not implement the GPU MMU. ``DRAW_2D`` raster
+operations, completion interrupts, GC880 commands, rendered pixels, full 3D
+acceleration, and visible display output remain open goals. The command format
+and 2D register state names follow public Etnaviv command-stream and 2D state
+descriptions; the implementation evidence packet
+records the exact source revisions and register references.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

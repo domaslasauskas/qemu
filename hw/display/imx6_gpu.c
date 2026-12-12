@@ -7,7 +7,9 @@
 #include "qemu/module.h"
 #include "trace.h"
 #include "migration/vmstate.h"
+#include "system/address-spaces.h"
 #include "system/memory.h"
+#include "system/physmem.h"
 
 #define IMX6_GPU_REG_COUNT (IMX6_GPU_CORE_SIZE / sizeof(uint32_t))
 #define GPU_REG_CONTROL       0x0000
@@ -18,7 +20,23 @@
 #define GPU_REG_CHIP_REV      0x0024
 #define GPU_REG_CHIP_MINOR0   0x0034
 #define GPU_REG_PRODUCT_ID    0x00a8
-#define GPU_PROBE_REG_COUNT   8
+#define GPU_REG_FE_COMMAND_CONTROL 0x0658
+#define GPU_REG_FE_COMMAND_ADDRESS 0x0654
+#define GPU_REG_FE_DMA_ADDRESS    0x0664
+#define GPU_FE_CONTROL_ENABLE      (1U << 16)
+#define GPU_FE_CONTROL_PREFETCH_MASK 0xffff
+#define GPU_FE_MAX_PREFETCH         4096
+#define GPU_FE_OP_SHIFT             27
+#define GPU_FE_OP_MASK              0x1f
+#define GPU_FE_OP_LOAD_STATE        1
+#define GPU_FE_OP_END               2
+#define GPU_FE_OP_NOP               3
+#define GPU_FE_LOAD_STATE_COUNT_SHIFT 16
+#define GPU_FE_LOAD_STATE_COUNT_MASK  0x3ff
+#define GPU_FE_LOAD_STATE_OFFSET_MASK 0xffff
+#define GPU_FE_STATE_BASE            0x1200
+#define GPU_FE_STATE_END             0x1320
+#define GPU_PROBE_REG_COUNT   11
 
 static const char *const imx6_gpu_probe_names[] = {
     [0] = "CHIP_IDENTITY",
@@ -29,6 +47,9 @@ static const char *const imx6_gpu_probe_names[] = {
     [5] = "CHIP_PRODUCT_ID",
     [6] = "CONTROL",
     [7] = "IDLE",
+    [8] = "FE_COMMAND_ADDRESS",
+    [9] = "FE_COMMAND_CONTROL",
+    [10] = "FE_DMA_ADDRESS",
 };
 
 enum {
@@ -40,6 +61,9 @@ enum {
     GPU_PROBE_PRODUCT_ID,
     GPU_PROBE_CONTROL,
     GPU_PROBE_IDLE,
+    GPU_PROBE_FE_COMMAND_ADDRESS,
+    GPU_PROBE_FE_COMMAND_CONTROL,
+    GPU_PROBE_FE_DMA_ADDRESS,
 };
 
 static const hwaddr imx6_gpu_probe_offsets[GPU_PROBE_REG_COUNT] = {
@@ -51,6 +75,9 @@ static const hwaddr imx6_gpu_probe_offsets[GPU_PROBE_REG_COUNT] = {
     [GPU_PROBE_PRODUCT_ID] = GPU_REG_PRODUCT_ID,
     [GPU_PROBE_CONTROL] = GPU_REG_CONTROL,
     [GPU_PROBE_IDLE] = GPU_REG_IDLE,
+    [GPU_PROBE_FE_COMMAND_ADDRESS] = GPU_REG_FE_COMMAND_ADDRESS,
+    [GPU_PROBE_FE_COMMAND_CONTROL] = GPU_REG_FE_COMMAND_CONTROL,
+    [GPU_PROBE_FE_DMA_ADDRESS] = GPU_REG_FE_DMA_ADDRESS,
 };
 
 typedef struct IMX6GPUCore {
@@ -68,6 +95,160 @@ struct IMX6GPUState {
     RegisterAccessInfo probe_access[2][GPU_PROBE_REG_COUNT];
     qemu_irq irq[2];
 };
+
+static int imx6_gpu_probe_reg_index(hwaddr offset);
+static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control);
+
+static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
+{
+    IMX6GPUCore *core = reg->opaque;
+
+    if (core->index != 1) {
+        qemu_log_mask(LOG_UNIMP,
+                      "imx6-gpu: GC880 front-end execution is unsupported\n");
+        return;
+    }
+
+    imx6_gpu_run_fe(core, value);
+    core->parent->regs[core->index][GPU_REG_FE_COMMAND_CONTROL / 4] &=
+        ~GPU_FE_CONTROL_ENABLE;
+}
+
+static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value)
+{
+    uint8_t bytes[sizeof(uint32_t)];
+
+    if (address_space_read(&address_space_memory, address,
+                           MEMTXATTRS_UNSPECIFIED, bytes, sizeof(bytes)) !=
+        MEMTX_OK) {
+        return false;
+    }
+    *value = ldl_le_p(bytes);
+    return true;
+}
+
+static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
+                                uint32_t value)
+{
+    IMX6GPUState *s = core->parent;
+    int probe_reg;
+
+    if ((offset & 3) || offset < GPU_FE_STATE_BASE ||
+        offset >= GPU_FE_STATE_END) {
+        return false;
+    }
+
+    probe_reg = imx6_gpu_probe_reg_index(offset);
+    if (probe_reg >= 0) {
+        register_write(&s->probe_regs[core->index][probe_reg], value,
+                       UINT32_MAX, "imx6-gpu", false);
+    } else {
+        s->regs[core->index][offset / sizeof(uint32_t)] = value;
+    }
+    trace_imx6_gpu_register_write(core->index, offset, value);
+    return true;
+}
+
+static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t prefetch = control & GPU_FE_CONTROL_PREFETCH_MASK;
+    uint32_t words, consumed = 0;
+    hwaddr address;
+
+    if (core->index != 1 || !(control & GPU_FE_CONTROL_ENABLE)) {
+        return;
+    }
+
+    address = s->regs[core->index][GPU_REG_FE_COMMAND_ADDRESS / 4];
+    if ((address & 7) || !prefetch || prefetch > GPU_FE_MAX_PREFETCH) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: invalid GC320 command address/prefetch "
+                      "(0x%" HWADDR_PRIx ", %u)\n", address, prefetch);
+        return;
+    }
+    words = prefetch * 2;
+    trace_imx6_gpu_command_submit(core->index, address, prefetch);
+
+    while (consumed < words) {
+        uint32_t header, opcode;
+        hwaddr command_address = address + consumed * sizeof(uint32_t);
+
+        if (!imx6_gpu_fetch_word(command_address, &header)) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 command DMA read failed at 0x%"
+                          HWADDR_PRIx "\n", command_address);
+            return;
+        }
+        consumed++;
+        opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
+
+        if (opcode == GPU_FE_OP_END) {
+            consumed = (consumed + 1) & ~1U;
+            s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] =
+                address + consumed * sizeof(uint32_t);
+            trace_imx6_gpu_command_complete(
+                core->index,
+                s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4]);
+            return;
+        } else if (opcode == GPU_FE_OP_NOP) {
+            /* NOP has no payload. */
+        } else if (opcode == GPU_FE_OP_LOAD_STATE) {
+            uint32_t count = (header >> GPU_FE_LOAD_STATE_COUNT_SHIFT) &
+                             GPU_FE_LOAD_STATE_COUNT_MASK;
+            hwaddr state_offset =
+                (header & GPU_FE_LOAD_STATE_OFFSET_MASK) * sizeof(uint32_t);
+            uint32_t i;
+
+            if (!count) {
+                count = GPU_FE_LOAD_STATE_COUNT_MASK + 1;
+            }
+            if (header & (1U << 26) || state_offset < GPU_FE_STATE_BASE ||
+                state_offset + count * sizeof(uint32_t) > GPU_FE_STATE_END) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC320 LOAD_STATE range "
+                              "(0x%" HWADDR_PRIx ", %u)\n",
+                              state_offset, count);
+                return;
+            }
+            if (count > words - consumed) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: truncated GC320 LOAD_STATE payload\n");
+                return;
+            }
+            for (i = 0; i < count; i++) {
+                uint32_t value;
+                command_address = address + consumed * sizeof(uint32_t);
+                if (!imx6_gpu_fetch_word(command_address, &value)) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 LOAD_STATE DMA read "
+                                  "failed at 0x%" HWADDR_PRIx "\n",
+                                  command_address);
+                    return;
+                }
+                consumed++;
+                imx6_gpu_load_state(core,
+                                    state_offset + i * sizeof(uint32_t),
+                                    value);
+            }
+        } else {
+            qemu_log_mask(LOG_UNIMP,
+                          "imx6-gpu: unsupported GC320 FE opcode %u\n",
+                          opcode);
+            return;
+        }
+
+        if (consumed & 1) {
+            if (consumed == words) {
+                break;
+            }
+            consumed++;
+        }
+    }
+
+    qemu_log_mask(LOG_GUEST_ERROR,
+                  "imx6-gpu: GC320 command stream ended without END\n");
+}
 
 static uint32_t imx6_gpu_core_model(const IMX6GPUCore *core)
 {
@@ -151,10 +332,7 @@ static void imx6_gpu_write(void *opaque, hwaddr offset, uint64_t value,
         register_write(&s->probe_regs[core->index][probe_reg], value,
                        UINT32_MAX, "imx6-gpu", false);
     } else {
-        /*
-         * Driver initialization registers retain programmed values. Command
-         * submission and engine execution are intentionally not implemented.
-         */
+        /* State registers outside the FE subset remain retained. */
         s->regs[core->index][offset / 4] = value;
     }
     trace_imx6_gpu_register_write(core->index, offset, value);
@@ -219,6 +397,17 @@ static void imx6_gpu_init(Object *obj)
                 break;
             case GPU_PROBE_IDLE:
                 access->post_read = imx6_gpu_idle_post_read;
+                break;
+            case GPU_PROBE_FE_COMMAND_ADDRESS:
+                access->ro = 0;
+                break;
+            case GPU_PROBE_FE_COMMAND_CONTROL:
+                access->ro = 0;
+                access->post_write = imx6_gpu_fe_control_post_write;
+                reg->opaque = &s->core[i];
+                break;
+            case GPU_PROBE_FE_DMA_ADDRESS:
+                access->ro = UINT32_MAX;
                 break;
             default:
                 access->reset = 0;
