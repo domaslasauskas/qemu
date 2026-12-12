@@ -194,6 +194,13 @@ at ``0x72c`` with reset ``0x1b0b0``; the captured and live value is
 ``0x1b0b1``. This stores documented field state but does not model analog pad
 effects. SD4_DATA1 and GPIO2_IO09 endpoints, LVDS serializer/link operation,
 pixel transfer and visible backlight/display output remain unsupported.
+For the active AUDMUX4 ``audmux-4`` pin group, it also stores the DISP0_DATA20
+through DISP0_DATA23 mux, pad-control and AUD4 input-daisy registers at offsets
+``0xe4``–``0xf0``, ``0x3f8``–``0x404`` and ``0x798``–``0x7ac``. The captured
+DT selects ALT3 and live read-only target values match the captured pinctrl
+profile. This register storage does not electrically route the pads or model
+AUDMUX/SSI signal flow or audio samples. Other IOMUXC pad groups remain
+unimplemented.
 
 The FEC at ``0x02188000`` uses the shared i.MX FEC model and exposes MDIO PHY
 identifier registers ``0x0007:0xc0f1``, matching the target Linux MDIO probe
@@ -762,13 +769,15 @@ Known limitations
   store controls only; event
   counters, triggers, priority arbitration and DC microcode remain unsupported.
 * IOMUXC GPR support includes GPR0/GPR1 storage, GPR2 LDB-control and GPR3
-  LVDS-source selectors, plus SD4_DAT1 mux ``0x344`` and pad-control state
-  ``0x72c``. The CCM models
+  LVDS-source selectors, SD4_DAT1 mux ``0x344`` and pad-control state
+  ``0x72c``, and the captured AUDMUX4 DISP0_DATA20..23 mux, pad-control and
+  daisy-select words. These are register-storage subsets; pad electrical
+  effects and AUDMUX/SSI audio signal flow remain unsupported. The CCM models
   the selected PLL2 PFD to the LDB DI0 serializer root and divided IPU1 DI0
   clock route, including its divider and gates. The target root is 352 MHz and
   IPU1 DI0 is 50,285,714 Hz. PWM3 is logically routed to SD4_DAT1 for ALT2;
-  SD4_DATA1 and GPIO2_IO09 endpoints, analog pad effects, other muxes, other
-  pad-control registers, other LDB input routes,
+  SD4_DATA1 and GPIO2_IO09 endpoints, analog pad effects, other muxes and pad
+  control registers, other LDB input routes,
   LVDS bit serialization/electrical behavior and IPU pixel processing are not
   modeled. The stored route and clocks do not drive pixels or produce display
   output.
@@ -991,6 +1000,9 @@ References
   ``drivers/pinctrl/pinctrl-imx.c``.
 * SD4_DAT1 pad control: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.455; captured Linux pin function and DTS; read-only live target probe.
+* AUDMUX4 IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §37.4.53–§37.4.57, §37.4.250–§37.4.253 and §37.4.482–§37.4.487; captured
+  ``imx6dl-pinfunc.h``, diagnostic DTS and read-only live target probe.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
 * GPU block overview: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§9.7–9.8. These sections do not specify the Vivante core register values

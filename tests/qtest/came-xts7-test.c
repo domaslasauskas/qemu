@@ -240,6 +240,22 @@
 #define IOMUXC_GPR2_RW_MASK 0x003707ff
 #define IOMUXC_GPR3_RESET 0x01e00000
 #define IOMUXC_GPR3_LVDS_MASK 0x000003c0
+#define IOMUXC_AUD4_MUX0 (IOMUXC_GPR_BASE + 0x0e4)
+#define IOMUXC_AUD4_MUX1 (IOMUXC_GPR_BASE + 0x0e8)
+#define IOMUXC_AUD4_MUX2 (IOMUXC_GPR_BASE + 0x0ec)
+#define IOMUXC_AUD4_MUX3 (IOMUXC_GPR_BASE + 0x0f0)
+#define IOMUXC_AUD4_PAD0 (IOMUXC_GPR_BASE + 0x3f8)
+#define IOMUXC_AUD4_PAD1 (IOMUXC_GPR_BASE + 0x3fc)
+#define IOMUXC_AUD4_PAD2 (IOMUXC_GPR_BASE + 0x400)
+#define IOMUXC_AUD4_PAD3 (IOMUXC_GPR_BASE + 0x404)
+#define IOMUXC_AUD4_SELECT_DA (IOMUXC_GPR_BASE + 0x798)
+#define IOMUXC_AUD4_SELECT_DB (IOMUXC_GPR_BASE + 0x79c)
+#define IOMUXC_AUD4_SELECT_TXCLK (IOMUXC_GPR_BASE + 0x7a8)
+#define IOMUXC_AUD4_SELECT_TXFS (IOMUXC_GPR_BASE + 0x7ac)
+#define IOMUXC_AUD4_MUX_MASK 0x00000017
+#define IOMUXC_AUD4_PAD_MASK 0x0001f8f9
+#define IOMUXC_AUD4_MUX_RESET 0x00000005
+#define IOMUXC_AUD4_PAD_RESET 0x0001b0b0
 #define IOMUXC_SD4_DAT1_MUX (IOMUXC_GPR_BASE + 0x344)
 #define IOMUXC_SD4_DAT1_PAD_CTL (IOMUXC_GPR_BASE + 0x72c)
 #define IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK 0x0001f8f9
@@ -10971,9 +10987,25 @@ static void test_came_xts7_display_clock_migration(void)
 
 static void test_came_xts7_iomuxc_gpr(void)
 {
+    static const hwaddr aud4_mux[] = {
+        IOMUXC_AUD4_MUX0, IOMUXC_AUD4_MUX1,
+        IOMUXC_AUD4_MUX2, IOMUXC_AUD4_MUX3,
+    };
+    static const hwaddr aud4_pad[] = {
+        IOMUXC_AUD4_PAD0, IOMUXC_AUD4_PAD1,
+        IOMUXC_AUD4_PAD2, IOMUXC_AUD4_PAD3,
+    };
+    static const hwaddr aud4_select[] = {
+        IOMUXC_AUD4_SELECT_DA, IOMUXC_AUD4_SELECT_DB,
+        IOMUXC_AUD4_SELECT_TXCLK, IOMUXC_AUD4_SELECT_TXFS,
+    };
+    static const uint32_t aud4_pad_values[] = {
+        0x000130b0, 0x000110b0, 0x000130b0, 0x000130b0,
+    };
     gchar *trace_path = NULL;
     gchar *trace = NULL;
     int fd;
+    unsigned int i;
     QTestState *qts;
 
     fd = g_file_open_tmp("came-xts7-gpr-XXXXXX", &trace_path, NULL);
@@ -10995,6 +11027,33 @@ static void test_came_xts7_iomuxc_gpr(void)
     g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
                     IOMUXC_GPR3_RESET);
+
+    /* The active AUDMUX4 pin group exposes four mux, pad, and daisy words. */
+    for (i = 0; i < ARRAY_SIZE(aud4_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, aud4_mux[i]), ==,
+                        IOMUXC_AUD4_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, aud4_pad[i]), ==,
+                        IOMUXC_AUD4_PAD_RESET);
+        g_assert_cmphex(qtest_readl(qts, aud4_select[i]), ==, 0);
+
+        qtest_writel(qts, aud4_mux[i], UINT32_MAX);
+        qtest_writel(qts, aud4_pad[i], UINT32_MAX);
+        qtest_writel(qts, aud4_select[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, aud4_mux[i]), ==,
+                        IOMUXC_AUD4_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, aud4_pad[i]), ==,
+                        IOMUXC_AUD4_PAD_MASK);
+        g_assert_cmphex(qtest_readl(qts, aud4_select[i]), ==, 1);
+
+        /* Captured pinctrl selects ALT3 and the documented AUDMUX4 pads. */
+        qtest_writel(qts, aud4_mux[i], 0x03);
+        qtest_writel(qts, aud4_pad[i], aud4_pad_values[i]);
+        qtest_writel(qts, aud4_select[i], 0);
+        g_assert_cmphex(qtest_readl(qts, aud4_mux[i]), ==, 0x03);
+        g_assert_cmphex(qtest_readl(qts, aud4_pad[i]), ==,
+                        aud4_pad_values[i]);
+        g_assert_cmphex(qtest_readl(qts, aud4_select[i]), ==, 0);
+    }
 
     /* GPR0 clock and DMA request selectors preserve only defined fields. */
     qtest_writel(qts, IOMUXC_GPR0, UINT32_MAX);
@@ -11027,7 +11086,6 @@ static void test_came_xts7_iomuxc_gpr(void)
     qtest_writel(qts, IOMUXC_GPR3, IOMUXC_GPR3_RESET | (1U << 15));
     g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
                     IOMUXC_GPR3_RESET);
-
     /*
      * GPR2 stores the exact target LDB control profile, including reserved
      * bits.
@@ -11085,6 +11143,13 @@ static void test_came_xts7_iomuxc_gpr(void)
     g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR2), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IOMUXC_GPR3), ==,
                     IOMUXC_GPR3_RESET);
+    for (i = 0; i < ARRAY_SIZE(aud4_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, aud4_mux[i]), ==,
+                        IOMUXC_AUD4_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, aud4_pad[i]), ==,
+                        IOMUXC_AUD4_PAD_RESET);
+        g_assert_cmphex(qtest_readl(qts, aud4_select[i]), ==, 0);
+    }
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -11105,9 +11170,25 @@ static void test_came_xts7_iomuxc_gpr(void)
 
 static void test_came_xts7_iomuxc_gpr_migration(void)
 {
+    static const hwaddr aud4_mux[] = {
+        IOMUXC_AUD4_MUX0, IOMUXC_AUD4_MUX1,
+        IOMUXC_AUD4_MUX2, IOMUXC_AUD4_MUX3,
+    };
+    static const hwaddr aud4_pad[] = {
+        IOMUXC_AUD4_PAD0, IOMUXC_AUD4_PAD1,
+        IOMUXC_AUD4_PAD2, IOMUXC_AUD4_PAD3,
+    };
+    static const hwaddr aud4_select[] = {
+        IOMUXC_AUD4_SELECT_DA, IOMUXC_AUD4_SELECT_DB,
+        IOMUXC_AUD4_SELECT_TXCLK, IOMUXC_AUD4_SELECT_TXFS,
+    };
+    static const uint32_t aud4_pad_values[] = {
+        0x000130b0, 0x000110b0, 0x000130b0, 0x000130b0,
+    };
     gchar *path = NULL;
     gchar *uri;
     int fd;
+    unsigned int i;
     QTestState *src;
     QTestState *dst;
 
@@ -11124,6 +11205,11 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     qtest_writel(src, IOMUXC_GPR2, 0x221);
     qtest_writel(src, IOMUXC_GPR3,
                  IOMUXC_GPR3_RESET | (1U << 6) | (2U << 8));
+    for (i = 0; i < ARRAY_SIZE(aud4_mux); i++) {
+        qtest_writel(src, aud4_mux[i], 0x03);
+        qtest_writel(src, aud4_pad[i], aud4_pad_values[i]);
+        qtest_writel(src, aud4_select[i], 1);
+    }
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR1), ==,
@@ -11131,6 +11217,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR2), ==, 0x221);
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR3), ==,
                     IOMUXC_GPR3_RESET | (1U << 6) | (2U << 8));
+    for (i = 0; i < ARRAY_SIZE(aud4_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, aud4_mux[i]), ==, 0x03);
+        g_assert_cmphex(qtest_readl(src, aud4_pad[i]), ==,
+                        aud4_pad_values[i]);
+        g_assert_cmphex(qtest_readl(src, aud4_select[i]), ==, 1);
+    }
 
     pcf8563_migrate(src, dst, uri);
     g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR0), ==,
@@ -11140,6 +11232,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR2), ==, 0x221);
     g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR3), ==,
                     IOMUXC_GPR3_RESET | (1U << 6) | (2U << 8));
+    for (i = 0; i < ARRAY_SIZE(aud4_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, aud4_mux[i]), ==, 0x03);
+        g_assert_cmphex(qtest_readl(dst, aud4_pad[i]), ==,
+                        aud4_pad_values[i]);
+        g_assert_cmphex(qtest_readl(dst, aud4_select[i]), ==, 1);
+    }
 
     qtest_quit(dst);
     qtest_quit(src);
