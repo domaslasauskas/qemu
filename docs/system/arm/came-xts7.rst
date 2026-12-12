@@ -813,6 +813,22 @@ supplied-DTB boot command above with ``init=/bin/sh`` in place of the echo init;
 after the root mount, run ``ls -l /dev/galcore /dev/dri/card0`` at the shell.
 The init-shell probe is diagnostic and uses the eMMC snapshot.
 
+Round 207 extends the supplied-DTB shell probe through a read-only open and
+close of ``/dev/galcore``. The captured Linux ``drv_open`` allocates per-file
+state and attaches the process to the present GPU kernels; ``drv_release``
+detaches it and runs its normal last-client event/power cleanup. QEMU prints
+executed ``CAME_XTS7_GALCORE_OPEN_OK`` and
+``CAME_XTS7_GALCORE_CLOSE_OK`` markers after the read-only root mount. The
+probe issues neither galcore ioctl and submits no userspace GPU workload. The
+release callback still runs driver cleanup, so this is not an assertion that
+the GPU block is untouched. The physical node was not opened; only the
+Round206 target registration observation is read-only. This QEMU result does
+not prove target open success, ioctl or command execution, DMA/MMU, rendering,
+visible output or full 3D acceleration. To repeat the check, boot to the
+interactive shell as above, disable terminal echo, then open and close a file
+descriptor with ``exec 3</dev/galcore`` and ``exec 3<&-``. This exercises the
+driver's process attach and release callbacks without issuing a galcore ioctl.
+
 The matching Linux 3.14.28 Vivante driver source identifies the DT resources as
 separate 3D and 2D register regions at ``0x00130000`` and ``0x00134000`` with
 IRQs 9 and 10. The matching Linux reference manual identifies the i.MX6Solo
