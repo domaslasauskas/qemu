@@ -796,8 +796,22 @@ the enabled-node boot timed out while the galcore driver repeatedly polled
 reset/idle status. Round 205 maps the GC880 and GC320 windows and supplies the
 matching driver's probe/init compatibility path. With that model, the
 unmodified supplied DTB boots through one-CPU startup, mounts p2 read-only,
-and reaches ``CAME_XTS7_USERSPACE_READY``. The model is not evidence of
-successful galcore construction, GPU work, or rendered output.
+and reaches ``CAME_XTS7_USERSPACE_READY``. Round 206 then boots the same
+kernel and unmodified GPU-enabled DTB to an interactive shell after the
+read-only root mount. The QEMU devtmpfs exposes
+``/dev/galcore`` as character device ``199:0`` and ``/dev/dri/card0`` as
+``226:0``. Read-only SSH finds the same device numbers on the physical target,
+alongside ``/sys/bus/platform/devices/130000.gpu`` bound to the ``galcore``
+platform driver, a devtmpfs-mounted ``/dev``, and the DRM init message. The
+pinned Linux driver calls ``gckGALDEVICE_Construct()`` and
+``gckGALDEVICE_Start()`` before registering the galcore character device and
+creating its device node. This confirms the supplied-DTB QEMU probe reaches the
+registration path. It does not establish target register equivalence, GPU work,
+or rendered output. The early QEMU shell does not mount procfs/sysfs, so those
+interfaces are not used as evidence in this probe. To repeat the check, use the
+supplied-DTB boot command above with ``init=/bin/sh`` in place of the echo init;
+after the root mount, run ``ls -l /dev/galcore /dev/dri/card0`` at the shell.
+The init-shell probe is diagnostic and uses the eMMC snapshot.
 
 The matching Linux 3.14.28 Vivante driver source identifies the DT resources as
 separate 3D and 2D register regions at ``0x00130000`` and ``0x00134000`` with
@@ -812,10 +826,12 @@ internal Vivante register reset values or identify the target feature register
 contents. The matching vendor driver and a separate open-source Linux driver
 identify register offsets and a software reset sequence, but neither
 establishes this board's silicon readbacks or reset effects. Round 205 gives
-the driver compatible GC880/GC320 model and revision words, conservative zero
-feature fields, and ready/idle status. The selected revisions are compatibility
-policy, not measured target values; QEMU retains generic register writes only
-for initialization and does not execute commands or generate GPU interrupts.
+the driver-compatible GC880/GC320 model and revision words, conservative zero
+feature fields, and ready/idle status. Round 206's device-node check confirms
+the driver registration path under QEMU. The selected revisions are
+compatibility policy, not measured target values; QEMU retains generic register
+writes only for initialization and does not execute commands or generate GPU
+interrupts.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
