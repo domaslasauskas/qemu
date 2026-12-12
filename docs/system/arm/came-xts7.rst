@@ -249,8 +249,18 @@ RMII signaling and the external PHY's full register behavior are not modeled.
 This identifier is shared by Microchip LAN8710A and LAN8720A devices, so it
 does not establish the fitted PHY product or its full ordering code. The
 available board photos do not show a readable PHY package marking.
-The physical target's ``eth0`` was down with zero RX/TX counters during the
-read-only inspection, so this evidence does not establish active Ethernet use.
+An earlier read-only sample found the physical target's ``eth0`` down with
+zero RX/TX counters, so it did not establish active Ethernet use.
+The shared IOMUXC child stores the selected ``enetgrp-4`` FEC mux and pad
+words for eleven active pins and five input-daisy selectors. A full read-only
+Linux pinctrl dump lists all eleven pads in ``enetgrp-4`` under
+``2188000.ethernet``; separate debugfs detail confirms GPIO_16 and
+GPIO_17 ownership and their pad values. GPIO_17 intentionally selects
+GPIO7_IO12 on ALT5. All 30 sampled live
+IOMUXC values account for the 27 active DTS words plus three inactive ENET
+selectors that remain zero. A fresh sample reports ``eth0``
+down with no carrier, so the modeled words do not establish Ethernet link,
+physical signaling, or packet transfer.
 
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
@@ -1069,6 +1079,10 @@ References
   Rev. 3, §§37.4.179–37.4.184, 37.4.429–37.4.434 and 37.4.580; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS/SD-card enumeration and read-only live
   target probe.
+* FEC ``enetgrp-4`` IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference
+  Manual, Rev. 3, §§37.4.117–37.4.126, 129–130, 361–370, 373–374 and
+  510–511, 513–514, 517; captured ``imx6dl-pinfunc.h``, enabled FEC DTS,
+  Linux pinctrl debugfs owner/state and read-only Unit111 probe.
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples.
