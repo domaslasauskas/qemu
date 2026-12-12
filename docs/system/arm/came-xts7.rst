@@ -147,6 +147,15 @@ The machine-specific connections are:
   ADV7280 GPIO IRQs or IPU SPIs 37/38; cumulative counts do not establish camera
   frames or identify an IPU interrupt source.
   ADV7280 decode, BT.656, and the IPU capture path remain unsupported.
+  A read-only Unit111 fbdev inventory on 2026-12-12 reports mode 1024x600,
+  virtual size 1024x1200, 32 bits per pixel and 4096-byte stride. These values
+  agree with the previously sampled IPU channel-23 1024x600 geometry and stride.
+  The hash of the first 64 framebuffer bytes was unchanged across two seconds;
+  this small software-visible sample does not establish the physical buffer
+  address, current page, IPU fetch, page flips or visible scanout.
+  The current fbdev virtual geometry does not identify the physical framebuffer
+  start address; the read-only fixed-screen-information utility is unavailable
+  on the target.
   I2C is unavailable during the approximately 2 ms
   software reset and while RESET_N is asserted. Tests honor ADI's recommended
   5 ms wait before register access after reset; that recommendation is not
