@@ -68,10 +68,12 @@ The machine-specific connections are:
   retained initialization-register writes so the GPU-enabled kernel can boot
   to the userspace marker. Read-only target debugfs reports GC880 revision
   ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
-  streams with LOAD_STATE, NOP, END, and one solid X8R8G8B8 CLEAR rectangle
-  operation into guest RAM. GPU MMU translation, completion IRQ causes, other
-  2D operations, GC880 command
-  execution, 3D acceleration and visible display output remain unsupported.
+  streams with LOAD_STATE, NOP, END, X8R8G8B8 CLEAR rectangles, and bounded
+  source-copy BIT_BLT rectangles into guest RAM. Both pixel operations require
+  linear surfaces; BIT_BLT uses disjoint source/destination ranges and the
+  PE1.0 source-copy ROP. GPU MMU translation, completion IRQ causes, other
+  2D operations, GC880 command execution, 3D acceleration and visible display
+  output remain unsupported.
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
 * USDHC2: partial CSR UniFi SDIO discovery, function-1 page selectors and
@@ -859,13 +861,19 @@ linear X8R8G8B8 destination pixels in guest RAM. It requires the PE1.0 clear
 byte mask to select every byte and both clear-pattern words to match;
 unsupported formats and state are rejected. Qtests cover pixel writes,
 clip/sentinel behavior, unsupported state, reset and migration. These qtests do
-not prove that the captured Linux userspace submits this command. Command and
-destination accesses use direct system physical addresses and do not implement
-the GPU MMU. Other ``DRAW_2D`` operations, completion interrupts, GC880 commands,
-full 3D acceleration and visible display output remain open goals. The command
-format and 2D register state names follow public Etnaviv command-stream and 2D
-state descriptions; the implementation evidence packet records exact source
-references.
+not prove that the captured Linux userspace submits these commands. Round 210
+adds a bounded GC320 ``BIT_BLT`` source-copy subset: clipped linear X8R8G8B8
+rectangles copy from an absolute source origin with the PE1.0 ROP2 source-copy
+code. It rejects source-row overrun, overlapping source/destination address
+spans, other formats, alpha blending and rotation. Qtests verify copied pixels,
+clipped sentinels, rejected ROP/ranges, reset and migration. The target has no
+captured command buffer, and this integration boot does not submit ``BIT_BLT``.
+Command and surface accesses use direct system physical addresses and do not
+implement the GPU MMU. Other ``DRAW_2D`` operations, completion interrupts,
+GC880 commands, full 3D acceleration and visible display output remain open
+goals. The command format and 2D register state names follow public Etnaviv
+command-stream and 2D state descriptions; the implementation evidence packet
+records the source references and limits.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

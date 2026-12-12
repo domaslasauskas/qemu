@@ -24,6 +24,11 @@
   QEMU tree and the target's DTS, drivers, manuals, and accessible hardware to
   identify the GPU model, required clocks and resets, MMIO, memory, interrupts,
   and Linux driver path.
+- Group related registers and dependencies according to the Vivante driver's
+  initialization behavior. The first GPU milestone is a supplied-DTB boot with
+  GPU support enabled that reaches the existing userspace marker; include the
+  evidence contract, focused qtests, boot verification, documentation, and
+  independent review in the same implementation slice.
 - Reuse existing QEMU devices and the shared `TYPE_FSL_IMX6` SoC where they
   apply. Do not create a separate SoC model.
 - Define and implement the smallest useful GPU feature that lets the captured
