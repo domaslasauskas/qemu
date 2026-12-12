@@ -133,12 +133,19 @@ The machine-specific connections are:
   property overrides the derived output. VST remains a raw GPIO stimulus.
   Read-only Unit111 surveys on 2026-12-03 and 2026-12-11 find the Linux
   ``adv7180`` I2C driver bound and ``/dev/video0`` registered as ``Mxc Camera``.
-  The latest V4L2 query reports ``CSI IC MEM`` as input 0, a 288x352 YU12
-  default capture format with a 720x576 crop, and zero read buffers; no process
-  was using ``/dev/video0`` and the target has no ``/dev/media0`` graph. The
+  A fresh read-only V4L2 query on 2026-12-12 reports a 288x352 YU12 capture
+  format and current crop 720x625, equal to the driver's reported default and
+  bounds. The raw Round142 target log also reports 720x625; its summary
+  mistakenly says 720x576. The earlier Round75 raw log reports 720x576. These
+  software crop snapshots differ, but neither establishes an analog input
+  mode or active frame stream. Earlier V4L2 inspection reported ``CSI IC MEM``
+  as input 0 and zero read buffers; a separate survey found no process using
+  ``/dev/video0`` and no ``/dev/media0`` graph. The
   captured Linux driver defines ``CSI IC MEM`` as its default input-table label;
   the label and registered node do not prove an active input or stream. The
-  nonzero historical IPU/GPIO interrupt counts do not establish camera frames.
+  two fresh ``/proc/interrupts`` samples two seconds apart show no change in
+  ADV7280 GPIO IRQs or IPU SPIs 37/38; cumulative counts do not establish camera
+  frames or identify an IPU interrupt source.
   ADV7280 decode, BT.656, and the IPU capture path remain unsupported.
   I2C is unavailable during the approximately 2 ms
   software reset and while RESET_N is asserted. Tests honor ADI's recommended
