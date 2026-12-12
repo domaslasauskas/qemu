@@ -208,6 +208,10 @@ and the I2C3 SCL/SDA input-daisy selectors. Captured Linux pinctrl decodes its
 the pad-control value; the decoded values match the read-only target sample.
 These are register values only and do not provide electrical I2C signaling or
 touch data transport.
+The active ST1633I interrupt and reset pin groups also store the GPIO_7 and
+KEY_COL4 mux and pad-control words. Their ALT5 and pad-control values match
+the captured DTS, manual resets, and read-only target sample. This storage does
+not route GPIO pads or implement electrical reset and interrupt behavior.
 
 The FEC at ``0x02188000`` uses the shared i.MX FEC model and exposes MDIO PHY
 identifier registers ``0x0007:0xc0f1``, matching the target Linux MDIO probe
@@ -1016,6 +1020,10 @@ References
   §§37.4.79, 37.4.127, 37.4.136, 37.4.323, 37.4.371, 37.4.380 and
   37.4.537–37.4.538; captured ``imx6dl-pinfunc.h``, ``pinctrl-imx.c`` SION
   decoding, diagnostic DTS and read-only live target probe.
+* ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
+  Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
+  ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples at
+  ``.oh-my-qemu/came-bpt-xts7/logs/round184-touch-gpio-iomuxc-readonly-ssh.log``.
 * SDIO interrupt behavior: SDIO Simplified Specification v3.00, section 8.1.
 * GPU block overview: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §§9.7–9.8. These sections do not specify the Vivante core register values

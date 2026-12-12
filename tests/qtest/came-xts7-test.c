@@ -269,6 +269,14 @@
 #define IOMUXC_I2C3_SELECT_MASK 0x00000003
 #define IOMUXC_I2C3_MUX_RESET 0x00000005
 #define IOMUXC_I2C3_PAD_RESET 0x0001b0b0
+#define IOMUXC_TOUCH_GPIO_MUX_IRQ (IOMUXC_GPR_BASE + 0x238)
+#define IOMUXC_TOUCH_GPIO_MUX_RESET (IOMUXC_GPR_BASE + 0x254)
+#define IOMUXC_TOUCH_GPIO_PAD_IRQ (IOMUXC_GPR_BASE + 0x608)
+#define IOMUXC_TOUCH_GPIO_PAD_RESET (IOMUXC_GPR_BASE + 0x63c)
+#define IOMUXC_TOUCH_GPIO_MUX_MASK 0x00000017
+#define IOMUXC_TOUCH_GPIO_PAD_MASK 0x0001f8f9
+#define IOMUXC_TOUCH_GPIO_MUX_RESET_VALUE 0x00000005
+#define IOMUXC_TOUCH_GPIO_PAD_RESET_VALUE 0x0001b0b0
 #define IOMUXC_SD4_DAT1_MUX (IOMUXC_GPR_BASE + 0x344)
 #define IOMUXC_SD4_DAT1_PAD_CTL (IOMUXC_GPR_BASE + 0x72c)
 #define IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK 0x0001f8f9
@@ -11031,6 +11039,12 @@ static void test_came_xts7_iomuxc_gpr(void)
         0x0001b8b1, 0x0001b8b1, 0x00013090,
     };
     static const uint32_t i2c3_select_values[] = { 0x02, 0x00 };
+    static const hwaddr touch_gpio_mux[] = {
+        IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
+    };
+    static const hwaddr touch_gpio_pad[] = {
+        IOMUXC_TOUCH_GPIO_PAD_IRQ, IOMUXC_TOUCH_GPIO_PAD_RESET,
+    };
     gchar *trace_path = NULL;
     gchar *trace = NULL;
     int fd;
@@ -11119,6 +11133,28 @@ static void test_came_xts7_iomuxc_gpr(void)
             g_assert_cmphex(qtest_readl(qts, i2c3_select[i]), ==,
                             i2c3_select_values[i]);
         }
+    }
+
+    /* The captured ST1633I interrupt/reset groups select GPIO ALT5. */
+    for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_mux[i]), ==,
+                        IOMUXC_TOUCH_GPIO_MUX_RESET_VALUE);
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_pad[i]), ==,
+                        IOMUXC_TOUCH_GPIO_PAD_RESET_VALUE);
+        qtest_writel(qts, touch_gpio_mux[i], UINT32_MAX);
+        qtest_writel(qts, touch_gpio_pad[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_mux[i]), ==,
+                        IOMUXC_TOUCH_GPIO_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_pad[i]), ==,
+                        IOMUXC_TOUCH_GPIO_PAD_MASK);
+        qtest_writel(qts, touch_gpio_mux[i],
+                     IOMUXC_TOUCH_GPIO_MUX_RESET_VALUE);
+        qtest_writel(qts, touch_gpio_pad[i],
+                     IOMUXC_TOUCH_GPIO_PAD_RESET_VALUE);
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_mux[i]), ==,
+                        IOMUXC_TOUCH_GPIO_MUX_RESET_VALUE);
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_pad[i]), ==,
+                        IOMUXC_TOUCH_GPIO_PAD_RESET_VALUE);
     }
 
     /* GPR0 clock and DMA request selectors preserve only defined fields. */
@@ -11225,6 +11261,12 @@ static void test_came_xts7_iomuxc_gpr(void)
     for (i = 0; i < ARRAY_SIZE(i2c3_select); i++) {
         g_assert_cmphex(qtest_readl(qts, i2c3_select[i]), ==, 0);
     }
+    for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_mux[i]), ==,
+                        IOMUXC_TOUCH_GPIO_MUX_RESET_VALUE);
+        g_assert_cmphex(qtest_readl(qts, touch_gpio_pad[i]), ==,
+                        IOMUXC_TOUCH_GPIO_PAD_RESET_VALUE);
+    }
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -11276,6 +11318,16 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         0x0001b8b1, 0x0001b8b1, 0x00013090,
     };
     static const uint32_t i2c3_select_values[] = { 0x02, 0x00 };
+    static const hwaddr touch_gpio_mux[] = {
+        IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
+    };
+    static const hwaddr touch_gpio_pad[] = {
+        IOMUXC_TOUCH_GPIO_PAD_IRQ, IOMUXC_TOUCH_GPIO_PAD_RESET,
+    };
+    static const uint32_t touch_gpio_mux_values[] = { 0x16, 0x04 };
+    static const uint32_t touch_gpio_pad_values[] = {
+        0x000130b0, 0x000110b0,
+    };
     gchar *path = NULL;
     gchar *uri;
     int fd;
@@ -11308,6 +11360,10 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     for (i = 0; i < ARRAY_SIZE(i2c3_select); i++) {
         qtest_writel(src, i2c3_select[i], i2c3_select_values[i]);
     }
+    for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
+        qtest_writel(src, touch_gpio_mux[i], touch_gpio_mux_values[i]);
+        qtest_writel(src, touch_gpio_pad[i], touch_gpio_pad_values[i]);
+    }
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR1), ==,
@@ -11330,6 +11386,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     for (i = 0; i < ARRAY_SIZE(i2c3_select); i++) {
         g_assert_cmphex(qtest_readl(src, i2c3_select[i]), ==,
                         i2c3_select_values[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, touch_gpio_mux[i]), ==,
+                        touch_gpio_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, touch_gpio_pad[i]), ==,
+                        touch_gpio_pad_values[i]);
     }
 
     pcf8563_migrate(src, dst, uri);
@@ -11355,6 +11417,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     for (i = 0; i < ARRAY_SIZE(i2c3_select); i++) {
         g_assert_cmphex(qtest_readl(dst, i2c3_select[i]), ==,
                         i2c3_select_values[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, touch_gpio_mux[i]), ==,
+                        touch_gpio_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, touch_gpio_pad[i]), ==,
+                        touch_gpio_pad_values[i]);
     }
 
     qtest_quit(dst);
