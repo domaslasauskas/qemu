@@ -17,6 +17,14 @@
 #define IPU_GPR_RW_MASK         UINT32_MAX
 #define IPU_CHA_BUF0_RDY_BASE   (IPU_CM_BASE + 0x00000268)
 #define IPU_CHA_BUF1_RDY_BASE   (IPU_CM_BASE + 0x00000270)
+#define IPU_CHA_BUF2_RDY_BASE   (IPU_CM_BASE + 0x00000288)
+#define IPU_CHA_BUF2_RDY0_MASK  0x18a02705
+#define IPU_CHA_DB_MODE_BASE    (IPU_CM_BASE + 0x00000150)
+#define IPU_CHA_DB_MODE0_MASK   0xbffeff2f
+#define IPU_CHA_DB_MODE1_MASK   0x001fff02
+#define IPU_CHA_TRB_MODE_BASE   (IPU_CM_BASE + 0x00000178)
+#define IPU_TRIPLE_CUR_BUF_BASE (IPU_CM_BASE + 0x00000258)
+#define IPU_TRIPLE_CUR_BUF_COUNT 4
 #define IPU_CUR_BUF_0           (IPU_CM_BASE + 0x0000023c)
 #define IPU_CUR_BUF_1           (IPU_CM_BASE + 0x00000240)
 #define IPU_INT_STAT_BASE       (IPU_CM_BASE + 0x00000200)
@@ -128,11 +136,19 @@ struct IMX6IPUState {
     uint32_t idmac_cha_en[2];
     uint32_t gpr;
     uint32_t channel_ready[4];
+    uint32_t channel_ready2[2];
     uint32_t current_buffer[2];
+    uint32_t db_mode[2];
+    uint32_t trb_mode[2];
+    uint32_t triple_current[IPU_TRIPLE_CUR_BUF_COUNT];
     RegisterInfo idmac_cha_en_reg_info[2];
     RegisterInfo gpr_reg_info;
     RegisterInfo channel_ready_reg_info[4];
+    RegisterInfo channel_ready2_reg_info[2];
     RegisterInfo current_buffer_reg_info[2];
+    RegisterInfo db_mode_reg_info[2];
+    RegisterInfo trb_mode_reg_info[2];
+    RegisterInfo triple_current_reg_info[IPU_TRIPLE_CUR_BUF_COUNT];
     RegisterInfo dmfc_reg_info[IPU_DMFC_REG_COUNT];
     uint32_t dmfc[IPU_DMFC_REG_COUNT];
     RegisterInfo int_ctrl_reg_info[IPU_INT_CTRL_COUNT];
@@ -306,6 +322,21 @@ static uint64_t imx6_ipu_channel_ready_pre_write(RegisterInfo *reg,
     return s->channel_ready[index] | value;
 }
 
+static uint64_t imx6_ipu_channel_ready2_pre_write(RegisterInfo *reg,
+                                                   uint64_t value)
+{
+    IMX6IPUState *s = IMX6_IPU(reg->opaque);
+    unsigned index = reg->access->addr / sizeof(uint32_t);
+
+    assert(index < ARRAY_SIZE(s->channel_ready2));
+
+    if (s->gpr & (1U << (20 + index))) {
+        return s->channel_ready2[index] & ~value;
+    }
+
+    return s->channel_ready2[index] | value;
+}
+
 static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
 {
     IMX6IPUState *s = IMX6_IPU(reg->opaque);
@@ -319,6 +350,9 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     uintptr_t idmac_start = (uintptr_t)&s->idmac_cha_en[0];
     uintptr_t gpr_addr = (uintptr_t)&s->gpr;
     uintptr_t ready_start = (uintptr_t)&s->channel_ready[0];
+    uintptr_t ready2_start = (uintptr_t)&s->channel_ready2[0];
+    uintptr_t db_mode_start = (uintptr_t)&s->db_mode[0];
+    uintptr_t trb_mode_start = (uintptr_t)&s->trb_mode[0];
     uintptr_t csi1_cpd_start = (uintptr_t)&s->csi1_cpd[0];
     uintptr_t csi1_grc_start = (uintptr_t)&s->csi1_grc[0];
     uintptr_t int_ctrl_start = (uintptr_t)&s->int_ctrl[0];
@@ -343,6 +377,15 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     } else if (data_addr >= ready_start &&
                data_addr < ready_start + sizeof(s->channel_ready)) {
         offset = IPU_CHA_BUF0_RDY_BASE + data_addr - ready_start;
+    } else if (data_addr >= ready2_start &&
+               data_addr < ready2_start + sizeof(s->channel_ready2)) {
+        offset = IPU_CHA_BUF2_RDY_BASE + data_addr - ready2_start;
+    } else if (data_addr >= db_mode_start &&
+               data_addr < db_mode_start + sizeof(s->db_mode)) {
+        offset = IPU_CHA_DB_MODE_BASE + data_addr - db_mode_start;
+    } else if (data_addr >= trb_mode_start &&
+               data_addr < trb_mode_start + sizeof(s->trb_mode)) {
+        offset = IPU_CHA_TRB_MODE_BASE + data_addr - trb_mode_start;
     } else if (data_addr >= csi1_cpd_start &&
                data_addr < csi1_cpd_start + sizeof(s->csi1_cpd)) {
         offset = IPU_CSI1_CPD_CTRL + data_addr - csi1_cpd_start;
@@ -428,6 +471,16 @@ static uint64_t imx6_ipu_current_buffer_post_read(RegisterInfo *reg,
     return value;
 }
 
+static uint64_t imx6_ipu_triple_current_post_read(RegisterInfo *reg,
+                                                   uint64_t value)
+{
+    qemu_log_mask(LOG_UNIMP,
+                  "IPU triple-current-buffer progression is not implemented\n");
+    trace_imx6_ipu_current_buffer_read(
+        reg->access->addr + IPU_TRIPLE_CUR_BUF_BASE, value);
+    return value;
+}
+
 static uint64_t imx6_ipu_int_stat_post_read(RegisterInfo *reg,
                                              uint64_t value)
 {
@@ -510,6 +563,87 @@ static const RegisterAccessInfo imx6_ipu_channel_ready_access[] = {
         .addr = 3 * sizeof(uint32_t),
         .pre_write = imx6_ipu_channel_ready_pre_write,
         .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_channel_ready2_access[] = {
+    {
+        .name = "IPU_CH_BUF2_RDY0",
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_CHA_BUF2_RDY0_MASK),
+        .pre_write = imx6_ipu_channel_ready2_pre_write,
+        .post_write = imx6_ipu_register_write_post,
+    },
+    {
+        .name = "IPU_CH_BUF2_RDY1",
+        .addr = sizeof(uint32_t),
+        .pre_write = imx6_ipu_channel_ready2_pre_write,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_db_mode_access[] = {
+    {
+        .name = "IPU_CH_DB_MODE_SEL0",
+        .addr = 0,
+        .rsvd = ~((uint64_t)IPU_CHA_DB_MODE0_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+    {
+        .name = "IPU_CH_DB_MODE_SEL1",
+        .addr = sizeof(uint32_t),
+        .rsvd = ~((uint64_t)IPU_CHA_DB_MODE1_MASK),
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_trb_mode_access[] = {
+    {
+        .name = "IPU_CH_TRB_MODE_SEL0",
+        .addr = 0,
+        .rsvd = 0,
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+    {
+        .name = "IPU_CH_TRB_MODE_SEL1",
+        .addr = sizeof(uint32_t),
+        .rsvd = 0,
+        .reset = 0,
+        .post_write = imx6_ipu_register_write_post,
+    },
+};
+
+static const RegisterAccessInfo imx6_ipu_triple_current_access[] = {
+    {
+        .name = "IPU_TRIPLE_CUR_BUF_0",
+        .addr = 0,
+        .ro = UINT32_MAX,
+        .reset = 0,
+        .post_read = imx6_ipu_triple_current_post_read,
+    },
+    {
+        .name = "IPU_TRIPLE_CUR_BUF_1",
+        .addr = sizeof(uint32_t),
+        .ro = UINT32_MAX,
+        .reset = 0,
+        .post_read = imx6_ipu_triple_current_post_read,
+    },
+    {
+        .name = "IPU_TRIPLE_CUR_BUF_2",
+        .addr = 2 * sizeof(uint32_t),
+        .ro = UINT32_MAX,
+        .reset = 0,
+        .post_read = imx6_ipu_triple_current_post_read,
+    },
+    {
+        .name = "IPU_TRIPLE_CUR_BUF_3",
+        .addr = 3 * sizeof(uint32_t),
+        .ro = UINT32_MAX,
+        .reset = 0,
+        .post_read = imx6_ipu_triple_current_post_read,
     },
 };
 
@@ -1007,8 +1141,19 @@ static void imx6_ipu_reset(DeviceState *dev)
     for (unsigned int i = 0; i < ARRAY_SIZE(s->channel_ready_reg_info); i++) {
         register_reset(&s->channel_ready_reg_info[i]);
     }
+    for (unsigned int i = 0; i < ARRAY_SIZE(s->channel_ready2_reg_info); i++) {
+        register_reset(&s->channel_ready2_reg_info[i]);
+    }
     for (unsigned int i = 0; i < ARRAY_SIZE(s->current_buffer_reg_info); i++) {
         register_reset(&s->current_buffer_reg_info[i]);
+    }
+    for (unsigned int i = 0; i < ARRAY_SIZE(s->db_mode_reg_info); i++) {
+        register_reset(&s->db_mode_reg_info[i]);
+        register_reset(&s->trb_mode_reg_info[i]);
+    }
+    for (unsigned int i = 0;
+         i < ARRAY_SIZE(s->triple_current_reg_info); i++) {
+        register_reset(&s->triple_current_reg_info[i]);
     }
     register_reset(&s->disp_gen_reg_info);
     register_reset(&s->mem_rst_reg_info);
@@ -1235,6 +1380,46 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(s->channel_ready));
     memory_region_add_subregion_overlap(&s->container,
                                         IPU_CHA_BUF0_RDY_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_channel_ready2_access,
+                                      ARRAY_SIZE(
+                                          imx6_ipu_channel_ready2_access),
+                                      s->channel_ready2_reg_info,
+                                      s->channel_ready2,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->channel_ready2));
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_CHA_BUF2_RDY_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_db_mode_access,
+                                      ARRAY_SIZE(imx6_ipu_db_mode_access),
+                                      s->db_mode_reg_info, s->db_mode,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->db_mode));
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_CHA_DB_MODE_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_trb_mode_access,
+                                      ARRAY_SIZE(imx6_ipu_trb_mode_access),
+                                      s->trb_mode_reg_info, s->trb_mode,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->trb_mode));
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_CHA_TRB_MODE_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_triple_current_access,
+                                      ARRAY_SIZE(
+                                          imx6_ipu_triple_current_access),
+                                      s->triple_current_reg_info,
+                                      s->triple_current,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->triple_current));
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_TRIPLE_CUR_BUF_BASE,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj),
                                       imx6_ipu_current_buffer_access,
@@ -1540,7 +1725,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 26,
+    .version_id = 27,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -1567,6 +1752,11 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_ARRAY_V(idmac_cha_en, IMX6IPUState, 2, 26),
         VMSTATE_UINT32_V(gpr, IMX6IPUState, 26),
         VMSTATE_UINT32_ARRAY_V(channel_ready, IMX6IPUState, 4, 26),
+        VMSTATE_UINT32_ARRAY_V(channel_ready2, IMX6IPUState, 2, 27),
+        VMSTATE_UINT32_ARRAY_V(db_mode, IMX6IPUState, 2, 27),
+        VMSTATE_UINT32_ARRAY_V(trb_mode, IMX6IPUState, 2, 27),
+        VMSTATE_UINT32_ARRAY_V(triple_current, IMX6IPUState,
+                               IPU_TRIPLE_CUR_BUF_COUNT, 27),
         VMSTATE_UINT32_ARRAY_V(csi1_cpd, IMX6IPUState,
                                IPU_CSI1_CPD_REG_COUNT, 24),
         VMSTATE_UINT32_ARRAY_V(csi1_grc, IMX6IPUState,

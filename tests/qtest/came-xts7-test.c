@@ -133,10 +133,20 @@
 #define IPU1_IDMAC_CHA_EN1 (IPU1_BASE + 0x00008004)
 #define IPU1_IDMAC_CHA_EN2 (IPU1_BASE + 0x00008008)
 #define IPU1_GPR (IPU1_BASE + 0x002000e4)
+#define IPU1_CH_DB_MODE0 (IPU1_BASE + 0x00200150)
+#define IPU1_CH_DB_MODE1 (IPU1_BASE + 0x00200154)
+#define IPU1_CH_TRB_MODE0 (IPU1_BASE + 0x00200178)
+#define IPU1_CH_TRB_MODE1 (IPU1_BASE + 0x0020017c)
+#define IPU1_TRIPLE_CUR_BUF0 (IPU1_BASE + 0x00200258)
+#define IPU1_TRIPLE_CUR_BUF1 (IPU1_BASE + 0x0020025c)
+#define IPU1_TRIPLE_CUR_BUF2 (IPU1_BASE + 0x00200260)
+#define IPU1_TRIPLE_CUR_BUF3 (IPU1_BASE + 0x00200264)
 #define IPU1_CHA_BUF0_RDY0 (IPU1_BASE + 0x00200268)
 #define IPU1_CHA_BUF0_RDY1 (IPU1_BASE + 0x0020026c)
 #define IPU1_CHA_BUF1_RDY0 (IPU1_BASE + 0x00200270)
 #define IPU1_CHA_BUF1_RDY1 (IPU1_BASE + 0x00200274)
+#define IPU1_CHA_BUF2_RDY0 (IPU1_BASE + 0x00200288)
+#define IPU1_CHA_BUF2_RDY1 (IPU1_BASE + 0x0020028c)
 #define IPU1_CUR_BUF_0 (IPU1_BASE + 0x0020023c)
 #define IPU1_CUR_BUF_1 (IPU1_BASE + 0x00200240)
 #define IPU1_INT_CTRL_BASE (IPU1_BASE + 0x0020003c)
@@ -8658,6 +8668,140 @@ static void test_came_xts7_ipu_current_buffer(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_ipu_triple_buffer(void)
+{
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd = g_file_open_tmp("came-xts7-ipu-triple-XXXXXX",
+                             &trace_path, NULL);
+    QTestState *qts;
+    static const hwaddr current[] = {
+        IPU1_TRIPLE_CUR_BUF0, IPU1_TRIPLE_CUR_BUF1,
+        IPU1_TRIPLE_CUR_BUF2, IPU1_TRIPLE_CUR_BUF3,
+    };
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 -m 16M "
+                      "-trace enable=imx6_ipu_current_buffer_read "
+                      "-trace file=%s", trace_path);
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_DB_MODE0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_DB_MODE1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_TRB_MODE0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_TRB_MODE1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY1), ==, 0);
+
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY0, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0), ==,
+                    0x18a02705);
+    qtest_writel(qts, IPU1_GPR, BIT(20));
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY0, 0x18a02705);
+    qtest_writel(qts, IPU1_GPR, 0);
+
+    /* Manual DB selector masks preserve only documented channel fields. */
+    qtest_writel(qts, IPU1_CH_DB_MODE0, UINT32_MAX);
+    qtest_writel(qts, IPU1_CH_DB_MODE1, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_DB_MODE0), ==,
+                    0xbffeff2f);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_DB_MODE1), ==,
+                    0x001fff02);
+    qtest_writel(qts, IPU1_CH_DB_MODE0, 0);
+    qtest_writel(qts, IPU1_CH_DB_MODE1, 0);
+
+    /* Triple mode exposes the driver's per-channel selector words. */
+    qtest_writel(qts, IPU1_CH_TRB_MODE0, BIT(23));
+    qtest_writel(qts, IPU1_CH_TRB_MODE1, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_TRB_MODE0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_TRB_MODE1), ==, BIT(5));
+
+    /* Triple-current fields are RO; no QEMU DMA producer advances them. */
+    for (unsigned int i = 0; i < ARRAY_SIZE(current); i++) {
+        g_assert_cmphex(qtest_readl(qts, current[i]), ==, 0);
+        qtest_writel(qts, current[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, current[i]), ==, 0);
+    }
+
+    /* GPR bits 20/21 independently select W1S/W1C for buffer-2 maps. */
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY0, BIT(23));
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY1, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY1), ==, BIT(5));
+    qtest_writel(qts, IPU1_GPR, BIT(20) | BIT(21));
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY0, BIT(23));
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY1, BIT(5));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY1), ==, 0);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_DB_MODE0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_DB_MODE1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_TRB_MODE0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CH_TRB_MODE1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY1), ==, 0);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    g_assert_nonnull(strstr(trace,
+                            "current-buffer read offset 0x200258 value 0"));
+    g_assert_nonnull(strstr(trace,
+                            "current-buffer read offset 0x200264 value 0"));
+    unlink(trace_path);
+    g_free(trace);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ipu_triple_buffer_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd = g_file_open_tmp("came-xts7-ipu-triple-migration-XXXXXX",
+                             &path, NULL);
+    QTestState *src;
+    QTestState *dst;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+
+    qtest_writel(src, IPU1_CH_DB_MODE0, BIT(23));
+    qtest_writel(src, IPU1_CH_DB_MODE1, BIT(1));
+    qtest_writel(src, IPU1_CH_TRB_MODE0, BIT(23));
+    qtest_writel(src, IPU1_CH_TRB_MODE1, BIT(5));
+    qtest_writel(src, IPU1_CHA_BUF2_RDY0, BIT(23));
+    qtest_writel(src, IPU1_CHA_BUF2_RDY1, BIT(5));
+    qtest_writel(src, IPU1_GPR, BIT(20) | BIT(21));
+    pcf8563_migrate(src, dst, uri);
+
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_DB_MODE0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_DB_MODE1), ==, BIT(1));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_TRB_MODE0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_TRB_MODE1), ==, BIT(5));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF2_RDY0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF2_RDY1), ==, BIT(5));
+    g_assert_cmphex(qtest_readl(dst, IPU1_TRIPLE_CUR_BUF1), ==, 0);
+
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_DB_MODE0), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_DB_MODE1), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_TRB_MODE0), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_TRB_MODE1), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF2_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF2_RDY1), ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_int_stat(void)
 {
     gchar *trace_path = NULL;
@@ -11044,6 +11188,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_channel_ready);
     qtest_add_func("came-xts7/ipu-current-buffer",
                    test_came_xts7_ipu_current_buffer);
+    qtest_add_func("came-xts7/ipu-triple-buffer",
+                   test_came_xts7_ipu_triple_buffer);
+    qtest_add_func("came-xts7/ipu-triple-buffer-migration",
+                   test_came_xts7_ipu_triple_buffer_migration);
     qtest_add_func("came-xts7/ipu-int-stat",
                    test_came_xts7_ipu_int_stat);
     qtest_add_func("came-xts7/ipu-channel-ready-migration",
