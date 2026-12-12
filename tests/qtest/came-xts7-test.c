@@ -385,6 +385,34 @@
 #define IOMUXC_ENET_SELECT_MASK 0x00000001
 #define IOMUXC_ENET_MUX_RESET 0x00000005
 #define IOMUXC_ENET_PAD_RESET 0x0001b0b0
+#define IOMUXC_CSI0_MUX_DAT12 (IOMUXC_GPR_BASE + 0x054)
+#define IOMUXC_CSI0_MUX_DAT13 (IOMUXC_GPR_BASE + 0x058)
+#define IOMUXC_CSI0_MUX_DAT14 (IOMUXC_GPR_BASE + 0x05c)
+#define IOMUXC_CSI0_MUX_DAT15 (IOMUXC_GPR_BASE + 0x060)
+#define IOMUXC_CSI0_MUX_DAT16 (IOMUXC_GPR_BASE + 0x064)
+#define IOMUXC_CSI0_MUX_DAT17 (IOMUXC_GPR_BASE + 0x068)
+#define IOMUXC_CSI0_MUX_DAT18 (IOMUXC_GPR_BASE + 0x06c)
+#define IOMUXC_CSI0_MUX_DAT19 (IOMUXC_GPR_BASE + 0x070)
+#define IOMUXC_CSI0_MUX_HSYNC (IOMUXC_GPR_BASE + 0x090)
+#define IOMUXC_CSI0_MUX_PIXCLK (IOMUXC_GPR_BASE + 0x094)
+#define IOMUXC_CSI0_MUX_VSYNC (IOMUXC_GPR_BASE + 0x098)
+#define IOMUXC_CSI0_PAD_DAT12 (IOMUXC_GPR_BASE + 0x368)
+#define IOMUXC_CSI0_PAD_DAT13 (IOMUXC_GPR_BASE + 0x36c)
+#define IOMUXC_CSI0_PAD_DAT14 (IOMUXC_GPR_BASE + 0x370)
+#define IOMUXC_CSI0_PAD_DAT15 (IOMUXC_GPR_BASE + 0x374)
+#define IOMUXC_CSI0_PAD_DAT16 (IOMUXC_GPR_BASE + 0x378)
+#define IOMUXC_CSI0_PAD_DAT17 (IOMUXC_GPR_BASE + 0x37c)
+#define IOMUXC_CSI0_PAD_DAT18 (IOMUXC_GPR_BASE + 0x380)
+#define IOMUXC_CSI0_PAD_DAT19 (IOMUXC_GPR_BASE + 0x384)
+#define IOMUXC_CSI0_PAD_HSYNC (IOMUXC_GPR_BASE + 0x3a4)
+#define IOMUXC_CSI0_PAD_PIXCLK (IOMUXC_GPR_BASE + 0x3a8)
+#define IOMUXC_CSI0_PAD_VSYNC (IOMUXC_GPR_BASE + 0x3ac)
+#define IOMUXC_CSI0_MUX_MASK 0x00000017
+#define IOMUXC_CSI0_PAD_MASK 0x0001f8f9
+#define IOMUXC_CSI0_MUX_RESET 0x00000005
+#define IOMUXC_CSI0_PAD_RESET 0x0001b0b0
+#define IOMUXC_CSI0_PAD_MIGRATION_VALUE(i) \
+    ((IOMUXC_CSI0_PAD_RESET & ~0x000000f9) | (((i) + 1) << 3))
 #define IOMUXC_TOUCH_GPIO_MUX_IRQ (IOMUXC_GPR_BASE + 0x238)
 #define IOMUXC_TOUCH_GPIO_MUX_RESET (IOMUXC_GPR_BASE + 0x254)
 #define IOMUXC_TOUCH_GPIO_PAD_IRQ (IOMUXC_GPR_BASE + 0x608)
@@ -11254,6 +11282,30 @@ static void test_came_xts7_iomuxc_gpr(void)
         IOMUXC_ENET_SELECT_RXD1, IOMUXC_ENET_SELECT_RXD0,
         IOMUXC_ENET_SELECT_MDIO,
     };
+    static const hwaddr csi0_mux[] = {
+        IOMUXC_CSI0_MUX_DAT12, IOMUXC_CSI0_MUX_DAT13,
+        IOMUXC_CSI0_MUX_DAT14, IOMUXC_CSI0_MUX_DAT15,
+        IOMUXC_CSI0_MUX_DAT16, IOMUXC_CSI0_MUX_DAT17,
+        IOMUXC_CSI0_MUX_DAT18, IOMUXC_CSI0_MUX_DAT19,
+        IOMUXC_CSI0_MUX_HSYNC, IOMUXC_CSI0_MUX_PIXCLK,
+        IOMUXC_CSI0_MUX_VSYNC,
+    };
+    static const hwaddr csi0_pad[] = {
+        IOMUXC_CSI0_PAD_DAT12, IOMUXC_CSI0_PAD_DAT13,
+        IOMUXC_CSI0_PAD_DAT14, IOMUXC_CSI0_PAD_DAT15,
+        IOMUXC_CSI0_PAD_DAT16, IOMUXC_CSI0_PAD_DAT17,
+        IOMUXC_CSI0_PAD_DAT18, IOMUXC_CSI0_PAD_DAT19,
+        IOMUXC_CSI0_PAD_HSYNC, IOMUXC_CSI0_PAD_PIXCLK,
+        IOMUXC_CSI0_PAD_VSYNC,
+    };
+    static const uint32_t csi0_mux_values[] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    static const uint32_t csi0_pad_values[] = {
+        0x0001b0b0, 0x0001b0b0, 0x0001b0b0, 0x0001b0b0,
+        0x0001b0b0, 0x0001b0b0, 0x0001b0b0, 0x0001b0b0,
+        0x0001b0b0, 0x0001b0b0, 0x0001b0b0,
+    };
     static const hwaddr touch_gpio_mux[] = {
         IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
     };
@@ -11640,6 +11692,24 @@ static void test_came_xts7_iomuxc_gpr(void)
         qtest_writel(qts, enet_select[i], 0);
         g_assert_cmphex(qtest_readl(qts, enet_select[i]), ==, 0);
     }
+    for (i = 0; i < ARRAY_SIZE(csi0_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, csi0_mux[i]), ==,
+                        IOMUXC_CSI0_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, csi0_pad[i]), ==,
+                        IOMUXC_CSI0_PAD_RESET);
+        qtest_writel(qts, csi0_mux[i], UINT32_MAX);
+        qtest_writel(qts, csi0_pad[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, csi0_mux[i]), ==,
+                        IOMUXC_CSI0_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, csi0_pad[i]), ==,
+                        IOMUXC_CSI0_PAD_MASK);
+        qtest_writel(qts, csi0_mux[i], csi0_mux_values[i]);
+        qtest_writel(qts, csi0_pad[i], csi0_pad_values[i]);
+        g_assert_cmphex(qtest_readl(qts, csi0_mux[i]), ==,
+                        csi0_mux_values[i]);
+        g_assert_cmphex(qtest_readl(qts, csi0_pad[i]), ==,
+                        csi0_pad_values[i]);
+    }
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -11798,6 +11868,25 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         IOMUXC_ENET_SELECT_RXD1, IOMUXC_ENET_SELECT_RXD0,
         IOMUXC_ENET_SELECT_MDIO,
     };
+    static const hwaddr csi0_mux[] = {
+        IOMUXC_CSI0_MUX_DAT12, IOMUXC_CSI0_MUX_DAT13,
+        IOMUXC_CSI0_MUX_DAT14, IOMUXC_CSI0_MUX_DAT15,
+        IOMUXC_CSI0_MUX_DAT16, IOMUXC_CSI0_MUX_DAT17,
+        IOMUXC_CSI0_MUX_DAT18, IOMUXC_CSI0_MUX_DAT19,
+        IOMUXC_CSI0_MUX_HSYNC, IOMUXC_CSI0_MUX_PIXCLK,
+        IOMUXC_CSI0_MUX_VSYNC,
+    };
+    static const hwaddr csi0_pad[] = {
+        IOMUXC_CSI0_PAD_DAT12, IOMUXC_CSI0_PAD_DAT13,
+        IOMUXC_CSI0_PAD_DAT14, IOMUXC_CSI0_PAD_DAT15,
+        IOMUXC_CSI0_PAD_DAT16, IOMUXC_CSI0_PAD_DAT17,
+        IOMUXC_CSI0_PAD_DAT18, IOMUXC_CSI0_PAD_DAT19,
+        IOMUXC_CSI0_PAD_HSYNC, IOMUXC_CSI0_PAD_PIXCLK,
+        IOMUXC_CSI0_PAD_VSYNC,
+    };
+    static const uint32_t csi0_mux_values[] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
     static const hwaddr touch_gpio_mux[] = {
         IOMUXC_TOUCH_GPIO_MUX_IRQ, IOMUXC_TOUCH_GPIO_MUX_RESET,
     };
@@ -11872,6 +11961,10 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     for (i = 0; i < ARRAY_SIZE(enet_select); i++) {
         qtest_writel(src, enet_select[i], 0);
     }
+    for (i = 0; i < ARRAY_SIZE(csi0_mux); i++) {
+        qtest_writel(src, csi0_mux[i], csi0_mux_values[i]);
+        qtest_writel(src, csi0_pad[i], IOMUXC_CSI0_PAD_MIGRATION_VALUE(i));
+    }
     for (i = 0; i < ARRAY_SIZE(touch_gpio_mux); i++) {
         qtest_writel(src, touch_gpio_mux[i], touch_gpio_mux_values[i]);
         qtest_writel(src, touch_gpio_pad[i], touch_gpio_pad_values[i]);
@@ -11924,6 +12017,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     }
     for (i = 0; i < ARRAY_SIZE(enet_select); i++) {
         g_assert_cmphex(qtest_readl(src, enet_select[i]), ==, 0);
+    }
+    for (i = 0; i < ARRAY_SIZE(csi0_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, csi0_mux[i]), ==,
+                        csi0_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, csi0_pad[i]), ==,
+                        IOMUXC_CSI0_PAD_MIGRATION_VALUE(i));
     }
     g_assert_cmphex(qtest_readl(src, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
@@ -12032,6 +12131,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     }
     for (i = 0; i < ARRAY_SIZE(enet_select); i++) {
         g_assert_cmphex(qtest_readl(dst, enet_select[i]), ==, 0);
+    }
+    for (i = 0; i < ARRAY_SIZE(csi0_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, csi0_mux[i]), ==,
+                        csi0_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, csi0_pad[i]), ==,
+                        IOMUXC_CSI0_PAD_MIGRATION_VALUE(i));
     }
 
     qtest_quit(dst);

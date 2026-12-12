@@ -262,6 +262,14 @@ selectors that remain zero. A fresh sample reports ``eth0``
 down with no carrier, so the modeled words do not establish Ethernet link,
 physical signaling, or packet transfer.
 
+The enabled ADV7280 node at I2C2 address ``0x21`` selects CSI0 group
+``ipu1grp-6``. The shared IOMUXC child stores its eleven ALT0 mux words and
+eleven pad-control words. Live pinctrl reports all eleven CSI0 pads owned by
+the ADV7280 client through ``ipu1``; all mux values are zero and pad values
+remain at reset ``0x1b0b0`` because the DTS group does not override pad control.
+This register profile does not implement ADV7280 analog lock, CSI signaling,
+frame capture, DMA or pixels.
+
 The shared SoC maps SSI1 at ``0x02028000`` and connects its GIC SPI 46 line.
 Its partial ``TYPE_IMX6_SSI`` child implements SCR, STCR, SRCR and SFCSR reset
 and probe-time register semantics. STX0 stores accepted words in FIFO order and
@@ -1083,6 +1091,9 @@ References
   Manual, Rev. 3, §§37.4.117–37.4.126, 129–130, 361–370, 373–374 and
   510–511, 513–514, 517; captured ``imx6dl-pinfunc.h``, enabled FEC DTS,
   Linux pinctrl debugfs owner/state and read-only Unit111 probe.
+* ADV7280 CSI0 ``ipu1grp-6`` IOMUXC group: NXP i.MX 6Solo/6DualLite Reference
+  Manual, Rev. 3, §§37.4.17–24, 32–34, 214–221, 229–231; captured
+  ``imx6dl-pinfunc.h``, enabled ADV7280 DTS and read-only Unit111 pinctrl/MMIO.
 * ST1633I GPIO IOMUXC pin groups: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.138, 37.4.382, 37.4.145 and 37.4.395; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only target samples.

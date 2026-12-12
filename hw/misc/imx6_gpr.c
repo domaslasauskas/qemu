@@ -84,6 +84,11 @@
 #define IMX6_IOMUXC_ENET_PAD_CTL_MASK 0x0001f8f9
 #define IMX6_IOMUXC_ENET_PAD_CTL_RESET 0x0001b0b0
 #define IMX6_IOMUXC_ENET_SELECT_MASK 0x00000001
+#define IMX6_IOMUXC_CSI0_PAD_COUNT 11
+#define IMX6_IOMUXC_CSI0_MUX_MASK 0x00000017
+#define IMX6_IOMUXC_CSI0_MUX_RESET 0x00000005
+#define IMX6_IOMUXC_CSI0_PAD_CTL_MASK 0x0001f8f9
+#define IMX6_IOMUXC_CSI0_PAD_CTL_RESET 0x0001b0b0
 #define IMX6_IOMUXC_TOUCH_GPIO_COUNT 2
 #define IMX6_IOMUXC_TOUCH_GPIO_MUX_MASK 0x00000017
 #define IMX6_IOMUXC_TOUCH_GPIO_MUX_RESET 0x00000005
@@ -130,6 +135,8 @@ struct IMX6GPRState {
     RegisterInfo enet_mux_reg_info[IMX6_IOMUXC_ENET_PAD_COUNT];
     RegisterInfo enet_pad_ctl_reg_info[IMX6_IOMUXC_ENET_PAD_COUNT];
     RegisterInfo enet_select_reg_info[IMX6_IOMUXC_ENET_SELECT_COUNT];
+    RegisterInfo csi0_mux_reg_info[IMX6_IOMUXC_CSI0_PAD_COUNT];
+    RegisterInfo csi0_pad_ctl_reg_info[IMX6_IOMUXC_CSI0_PAD_COUNT];
     RegisterInfo touch_gpio_mux_reg_info[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
     RegisterInfo touch_gpio_pad_ctl_reg_info[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
     uint32_t gpr0;
@@ -162,6 +169,8 @@ struct IMX6GPRState {
     uint32_t enet_mux[IMX6_IOMUXC_ENET_PAD_COUNT];
     uint32_t enet_pad_ctl[IMX6_IOMUXC_ENET_PAD_COUNT];
     uint32_t enet_select[IMX6_IOMUXC_ENET_SELECT_COUNT];
+    uint32_t csi0_mux[IMX6_IOMUXC_CSI0_PAD_COUNT];
+    uint32_t csi0_pad_ctl[IMX6_IOMUXC_CSI0_PAD_COUNT];
     uint32_t touch_gpio_mux[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
     uint32_t touch_gpio_pad_ctl[IMX6_IOMUXC_TOUCH_GPIO_COUNT];
     bool pwm3_level;
@@ -792,6 +801,104 @@ static const RegisterAccessInfo imx6_enet_select_access[] = {
 };
 
 /*
+ * NXP i.MX6SDL RM Rev. 3 §§37.4.17-24, 32-34, 214-221, 229-231:
+ * active ADV7280 CSI0 input pin group selected by ipu1grp-6.
+ */
+static const RegisterAccessInfo imx6_csi0_mux_access[] = {
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA12", .addr = 0x054,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA13", .addr = 0x058,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA14", .addr = 0x05c,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA15", .addr = 0x060,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA16", .addr = 0x064,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA17", .addr = 0x068,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA18", .addr = 0x06c,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_DATA19", .addr = 0x070,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_HSYNC", .addr = 0x090,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_PIXCLK", .addr = 0x094,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_MUX_CTL_PAD_CSI0_VSYNC", .addr = 0x098,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_MUX_MASK),
+      .reset = IMX6_IOMUXC_CSI0_MUX_RESET,
+      .post_write = imx6_gpr_write_post },
+};
+
+static const RegisterAccessInfo imx6_csi0_pad_ctl_access[] = {
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA12", .addr = 0x368,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA13", .addr = 0x36c,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA14", .addr = 0x370,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA15", .addr = 0x374,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA16", .addr = 0x378,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA17", .addr = 0x37c,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA18", .addr = 0x380,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_DATA19", .addr = 0x384,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_HSYNC", .addr = 0x3a4,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_PIXCLK", .addr = 0x3a8,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+    { .name = "SW_PAD_CTL_PAD_CSI0_VSYNC", .addr = 0x3ac,
+      .rsvd = ~((uint64_t)IMX6_IOMUXC_CSI0_PAD_CTL_MASK),
+      .reset = IMX6_IOMUXC_CSI0_PAD_CTL_RESET,
+      .post_write = imx6_gpr_write_post },
+};
+
+/*
  * NXP i.MX6SDL RM Rev. 3 §§37.4.138, 382, 145, 395: active ST1633I
  * interrupt GPIO_7 and reset KEY_COL4 mux and pad-control register words.
  */
@@ -941,6 +1048,14 @@ static RegisterInfo *imx6_gpr_reg(IMX6GPRState *s, hwaddr offset)
             return &s->enet_select_reg_info[i];
         }
     }
+    for (i = 0; i < IMX6_IOMUXC_CSI0_PAD_COUNT; i++) {
+        if (offset == imx6_csi0_mux_access[i].addr) {
+            return &s->csi0_mux_reg_info[i];
+        }
+        if (offset == imx6_csi0_pad_ctl_access[i].addr) {
+            return &s->csi0_pad_ctl_reg_info[i];
+        }
+    }
     for (i = 0; i < IMX6_IOMUXC_TOUCH_GPIO_COUNT; i++) {
         if (offset == imx6_touch_gpio_mux_access[i].addr) {
             return &s->touch_gpio_mux_reg_info[i];
@@ -1087,6 +1202,10 @@ static void imx6_gpr_reset(DeviceState *dev)
     }
     for (unsigned int i = 0; i < IMX6_IOMUXC_ENET_SELECT_COUNT; i++) {
         register_reset(&s->enet_select_reg_info[i]);
+    }
+    for (unsigned int i = 0; i < IMX6_IOMUXC_CSI0_PAD_COUNT; i++) {
+        register_reset(&s->csi0_mux_reg_info[i]);
+        register_reset(&s->csi0_pad_ctl_reg_info[i]);
     }
     for (unsigned int i = 0; i < IMX6_IOMUXC_TOUCH_GPIO_COUNT; i++) {
         register_reset(&s->touch_gpio_mux_reg_info[i]);
@@ -1317,6 +1436,20 @@ static void imx6_gpr_init(Object *obj)
             .opaque = s,
         };
     }
+    for (unsigned int i = 0; i < IMX6_IOMUXC_CSI0_PAD_COUNT; i++) {
+        s->csi0_mux_reg_info[i] = (RegisterInfo) {
+            .data = &s->csi0_mux[i],
+            .data_size = sizeof(s->csi0_mux[i]),
+            .access = &imx6_csi0_mux_access[i],
+            .opaque = s,
+        };
+        s->csi0_pad_ctl_reg_info[i] = (RegisterInfo) {
+            .data = &s->csi0_pad_ctl[i],
+            .data_size = sizeof(s->csi0_pad_ctl[i]),
+            .access = &imx6_csi0_pad_ctl_access[i],
+            .opaque = s,
+        };
+    }
     for (unsigned int i = 0; i < IMX6_IOMUXC_TOUCH_GPIO_COUNT; i++) {
         s->touch_gpio_mux_reg_info[i] = (RegisterInfo) {
             .data = &s->touch_gpio_mux[i],
@@ -1434,6 +1567,12 @@ static int imx6_gpr_post_load(void *opaque, int version_id)
             s->enet_select[i] = 0;
         }
     }
+    if (version_id < 14) {
+        for (i = 0; i < IMX6_IOMUXC_CSI0_PAD_COUNT; i++) {
+            s->csi0_mux[i] = IMX6_IOMUXC_CSI0_MUX_RESET;
+            s->csi0_pad_ctl[i] = IMX6_IOMUXC_CSI0_PAD_CTL_RESET;
+        }
+    }
     s->sd4_dat1_enabled = false;
     s->sd4_dat1_level = false;
     imx6_gpr_update_sd4_dat1(s);
@@ -1442,7 +1581,7 @@ static int imx6_gpr_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_imx6_gpr = {
     .name = TYPE_IMX6_GPR,
-    .version_id = 13,
+    .version_id = 14,
     .minimum_version_id = 1,
     .post_load = imx6_gpr_post_load,
     .fields = (const VMStateField[]) {
@@ -1505,6 +1644,10 @@ static const VMStateDescription vmstate_imx6_gpr = {
                                IMX6_IOMUXC_ENET_PAD_COUNT, 13),
         VMSTATE_UINT32_ARRAY_V(enet_select, IMX6GPRState,
                                IMX6_IOMUXC_ENET_SELECT_COUNT, 13),
+        VMSTATE_UINT32_ARRAY_V(csi0_mux, IMX6GPRState,
+                               IMX6_IOMUXC_CSI0_PAD_COUNT, 14),
+        VMSTATE_UINT32_ARRAY_V(csi0_pad_ctl, IMX6GPRState,
+                               IMX6_IOMUXC_CSI0_PAD_COUNT, 14),
         VMSTATE_END_OF_LIST()
     },
 };
