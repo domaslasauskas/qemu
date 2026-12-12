@@ -666,8 +666,17 @@ interface counters of 469080 RX packets, 15147 TX packets, 78365099 RX bytes
 and 17334925 TX bytes; its RX error counter is 4323. The matching SDIO driver
 is bound, but this snapshot does not identify the peer, associate the
 accumulated MMC IRQ count with Wi-Fi traffic, or show successful packet
-forwarding. The target lacks ``iwconfig`` and ``ifconfig``. These facts do not
-add firmware, HIP or packet behavior to the model. Read-only module state shows
+forwarding. The target lacks ``iwconfig`` and ``ifconfig``. A fresh
+2026-12-12 read-only inventory again finds SDIO ``032a:0007`` bound to
+``unifi`` and ``wlan0`` operstate ``up`` with carrier 1. ``/proc/net/wireless``
+reports status ``0000`` and quality/level/noise ``24 / -65 / -90``;
+``/sys/class/net`` counters report 20810 RX and 1546 TX packets, 3616721 RX
+and 288814 TX bytes, 6001 RX drops and one TX drop. The route and ARP tables
+contain a default route and neighbor entries on wlan0. The target lacks
+``iw``, ``iwconfig``, ``ip`` and ``ifconfig``. These software-visible values do
+not reveal packet contents or prove application forwarding; the route and ARP
+state do not establish the protocol/firmware path. They add no firmware, HIP or
+network packet behavior to the model. Read-only module state shows
 ``patch_mode=0``; the exact module describes this parameter as the initial
 patch mode, but neither its runtime mapping to the private firmware-selection
 byte nor a requested firmware path is exposed. The read-only
