@@ -521,7 +521,13 @@ execute waveforms or configure physical pins. ``DI0_SW_GEN0_2`` at
 ``0x02640010`` and ``DI0_SW_GEN1_2`` at ``0x02640034`` now store the
 documented generator-2 fields with reserved bits masked; the live target reads
 ``0x2bb90001`` and ``0x31601000``. This extends register configuration
-storage only. ``DI0_DW_GEN_1`` at ``0x0264005c`` stores its documented
+storage only. Captured Linux writes ``DI0_SW_GEN0_3..9`` and
+``DI0_SW_GEN1_3..9`` at ``0x02640014..0x0264002c`` and
+``0x02640038..0x02640050``; these fourteen words store their documented
+generator fields with reserved bits masked. Diagnostic guest writes include
+the 1024x600 mode values, but this is not live target readback. None of the
+stored generators execute or produce display waveforms. ``DI0_DW_GEN_1`` at
+``0x0264005c`` stores its documented
 access/component size and waveform selector fields, resets to zero, and
 reads back the live target value zero. The captured Linux helper supports
 this register index, though the synchronous display setup configures waveform
@@ -849,7 +855,8 @@ Known limitations
   does not generate a sync signal or establish panel timing. ``DI0_DW_GEN_0``
   stores its documented data-wave control word, but selectors do not execute
   or drive a pin. ``DI0_SW_GEN0_1``/``DI0_SW_GEN1_1``,
-  ``DI0_SW_GEN0_2``/``DI0_SW_GEN1_2`` and ``DI0_STP_REP_1`` through
+  ``DI0_SW_GEN0_2``/``DI0_SW_GEN1_2``, ``DI0_SW_GEN0_3..9``/
+  ``DI0_SW_GEN1_3..9`` and ``DI0_STP_REP_1`` through
   ``DI0_STP_REP_4`` and ``DI0_STP_REP_9`` store
   manual-defined sync-generator configuration and repeat fields only; counters
   do not advance and no waveform is produced. Other step-repeat words remain
@@ -1108,7 +1115,8 @@ References
   38.5.39 (IPU_DISP_GEN), 38.5.44 (IPU_MEM_RST), §§38.5.151–156
   (CSI0 setup registers) and
   38.5.194–195 (DI0 base clock generator), 38.5.197/206
-  (DI0 sync-wave generator 2), 38.5.215 (DI0 data-wave generator),
+  (DI0 sync-wave generator 2), 38.5.198–204/207–213
+  (DI0 sync-wave generators 3–9), 38.5.215 (DI0 data-wave generator),
   §§38.5.322–325 (DC_DISP_CONF1), 38.5.334–360 (DC map configuration),
   38.5.361 and 38.5.365 (UGDE event-register-0 control
   words), 38.5.384–390 (DMFC configuration registers); Linux IPUv3 Common

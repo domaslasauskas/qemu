@@ -222,6 +222,9 @@
 #define IPU1_DI0_SW_GEN0_2 (IPU1_BASE + 0x00240010)
 #define IPU1_DI0_SW_GEN1_1 (IPU1_BASE + 0x00240030)
 #define IPU1_DI0_SW_GEN1_2 (IPU1_BASE + 0x00240034)
+#define IPU1_DI0_SW_GEN0_3 (IPU1_BASE + 0x00240014)
+#define IPU1_DI0_SW_GEN1_3 (IPU1_BASE + 0x00240038)
+#define IPU1_DI0_SW_GEN3_9_COUNT 7
 #define IPU1_DI0_SW_GEN_RW_MASK 0x7fff7fff
 #define IPU1_DI0_STP_REP1 (IPU1_BASE + 0x00240148)
 #define IPU1_DI0_STP_REP1_RW_MASK 0x0fff0fff
@@ -10817,6 +10820,136 @@ static void test_came_xts7_ipu_di0_sync_wave2_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_di0_sync_wave3_9(void)
+{
+    static const uint32_t gen0_values[IPU1_DI0_SW_GEN3_9_COUNT] = {
+        0x18fa0000, 0x00030463, 0x000108a1, 0, 0, 0, 0,
+    };
+    static const uint32_t gen1_values[IPU1_DI0_SW_GEN3_9_COUNT] = {
+        0x30a02000, 0x08000000, 0x0a000000, 0, 0, 0, 0,
+    };
+    gchar *trace_path = NULL;
+    gchar *trace = NULL;
+    int fd;
+    QTestState *qts;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-sync-wave3-9-XXXXXX",
+                         &trace_path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(trace_path);
+    qts = qtest_initf("-machine came-xts7 -m 16M -d unimp,guest_errors "
+                      "-trace enable=imx6_ipu_register_write "
+                      "-trace enable=imx6_ipu_unimplemented "
+                      "-trace file=%s", trace_path);
+
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        hwaddr gen0 = IPU1_DI0_SW_GEN0_3 + i * sizeof(uint32_t);
+        hwaddr gen1 = IPU1_DI0_SW_GEN1_3 + i * sizeof(uint32_t);
+
+        g_assert_cmphex(qtest_readl(qts, gen0), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, gen1), ==, 0);
+        qtest_writel(qts, gen0, gen0_values[i]);
+        qtest_writel(qts, gen1, gen1_values[i]);
+        g_assert_cmphex(qtest_readl(qts, gen0), ==, gen0_values[i]);
+        g_assert_cmphex(qtest_readl(qts, gen1), ==, gen1_values[i]);
+    }
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        hwaddr gen0 = IPU1_DI0_SW_GEN0_3 + i * sizeof(uint32_t);
+        hwaddr gen1 = IPU1_DI0_SW_GEN1_3 + i * sizeof(uint32_t);
+
+        qtest_writel(qts, gen0, UINT32_MAX);
+        qtest_writel(qts, gen1, UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, gen0), ==,
+                        IPU1_DI0_SW_GEN_RW_MASK);
+        g_assert_cmphex(qtest_readl(qts, gen1), ==,
+                        IPU1_DI0_SW_GEN_RW_MASK);
+    }
+    qtest_system_reset(qts);
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        g_assert_cmphex(qtest_readl(qts,
+                                    IPU1_DI0_SW_GEN0_3 + i * sizeof(uint32_t)),
+                        ==, 0);
+        g_assert_cmphex(qtest_readl(qts,
+                                    IPU1_DI0_SW_GEN1_3 + i * sizeof(uint32_t)),
+                        ==, 0);
+    }
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        gchar *expected;
+
+        expected = g_strdup_printf("IPU register write offset 0x%x value 0x%x",
+                                   0x240014 + i * 4, gen0_values[i]);
+        g_assert_nonnull(strstr(trace, expected));
+        g_free(expected);
+        expected = g_strdup_printf("IPU register write offset 0x%x value 0x%x",
+                                   0x240038 + i * 4, gen1_values[i]);
+        g_assert_nonnull(strstr(trace, expected));
+        g_free(expected);
+    }
+    g_free(trace);
+    unlink(trace_path);
+    g_free(trace_path);
+}
+
+static void test_came_xts7_ipu_di0_sync_wave3_9_migration(void)
+{
+    static const uint32_t gen0_values[IPU1_DI0_SW_GEN3_9_COUNT] = {
+        0x18fa0000, 0x00030463, 0x000108a1, 0x00010001, 0x00020002,
+        0x00030003, 0x00040004,
+    };
+    static const uint32_t gen1_values[IPU1_DI0_SW_GEN3_9_COUNT] = {
+        0x30a02000, 0x08000000, 0x0a000000, 0x00050005, 0x00060006,
+        0x00070007, 0x00080008,
+    };
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+
+    fd = g_file_open_tmp("came-xts7-ipu-di0-sync-wave3-9-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        qtest_writel(src, IPU1_DI0_SW_GEN0_3 + i * sizeof(uint32_t),
+                     gen0_values[i]);
+        qtest_writel(src, IPU1_DI0_SW_GEN1_3 + i * sizeof(uint32_t),
+                     gen1_values[i]);
+    }
+    pcf8563_migrate(src, dst, uri);
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        g_assert_cmphex(qtest_readl(dst,
+                                    IPU1_DI0_SW_GEN0_3 + i * sizeof(uint32_t)),
+                        ==, gen0_values[i] & IPU1_DI0_SW_GEN_RW_MASK);
+        g_assert_cmphex(qtest_readl(dst,
+                                    IPU1_DI0_SW_GEN1_3 + i * sizeof(uint32_t)),
+                        ==, gen1_values[i] & IPU1_DI0_SW_GEN_RW_MASK);
+    }
+    qtest_system_reset(dst);
+    for (unsigned int i = 0; i < IPU1_DI0_SW_GEN3_9_COUNT; i++) {
+        g_assert_cmphex(qtest_readl(dst,
+                                    IPU1_DI0_SW_GEN0_3 + i * sizeof(uint32_t)),
+                        ==, 0);
+        g_assert_cmphex(qtest_readl(dst,
+                                    IPU1_DI0_SW_GEN1_3 + i * sizeof(uint32_t)),
+                        ==, 0);
+    }
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_di0_dw_set3_0(void)
 {
     gchar *trace_path = NULL;
@@ -12795,6 +12928,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_di0_sync_wave2);
     qtest_add_func("came-xts7/ipu-di0-sync-wave2-migration",
                    test_came_xts7_ipu_di0_sync_wave2_migration);
+    qtest_add_func("came-xts7/ipu-di0-sync-wave3-9",
+                   test_came_xts7_ipu_di0_sync_wave3_9);
+    qtest_add_func("came-xts7/ipu-di0-sync-wave3-9-migration",
+                   test_came_xts7_ipu_di0_sync_wave3_9_migration);
     qtest_add_func("came-xts7/ipu-di0-dw-set3-0",
                    test_came_xts7_ipu_di0_dw_set3_0);
     qtest_add_func("came-xts7/ipu-di0-dw-set3-0-migration",
