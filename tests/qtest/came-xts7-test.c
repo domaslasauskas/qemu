@@ -130,8 +130,10 @@
 #define SSI1_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ssi1"
 #define SSI1_INPUT_CLOCK_QOM_PATH "/machine/soc/ssi1/ssi1"
 #define IPU1_BASE 0x02400000
-#define IPU1_IDMAC_CHA_EN1 (IPU1_BASE + 0x00008004)
-#define IPU1_IDMAC_CHA_EN2 (IPU1_BASE + 0x00008008)
+#define IPU1_IDMAC_CHA_EN1 (IPU1_BASE + 0x00208004)
+#define IPU1_IDMAC_CHA_EN2 (IPU1_BASE + 0x00208008)
+#define IPU1_IDMAC_SUB_ADDR(n) \
+    (IPU1_BASE + 0x0020802c + ((n) * 4))
 #define IPU1_GPR (IPU1_BASE + 0x002000e4)
 #define IPU1_CH_DB_MODE0 (IPU1_BASE + 0x00200150)
 #define IPU1_CH_DB_MODE1 (IPU1_BASE + 0x00200154)
@@ -8802,6 +8804,81 @@ static void test_came_xts7_ipu_triple_buffer_migration(void)
     g_free(uri);
 }
 
+static void test_came_xts7_ipu_sub_addr(void)
+{
+    static const uint32_t masks[] = {
+        UINT32_MAX, 0x7f7f7f7f, 0x007f7f7f, 0x7f7f7f7f, 0x007f7f7f,
+    };
+    static const uint32_t target_values[] = {
+        0, 0x00000045, 0, 0x46004241, 0x00444047,
+    };
+    QTestState *qts = qtest_initf("-machine came-xts7 -m 16M");
+
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN1), ==, 0);
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, BIT(23));
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN1), ==, BIT(23));
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(masks); i++) {
+        hwaddr addr = IPU1_IDMAC_SUB_ADDR(i);
+
+        g_assert_cmphex(qtest_readl(qts, addr), ==, 0);
+        qtest_writel(qts, addr, UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, addr), ==, masks[i]);
+        qtest_writel(qts, addr, target_values[i]);
+        g_assert_cmphex(qtest_readl(qts, addr), ==, target_values[i]);
+    }
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_CHA_EN1), ==, 0);
+    for (unsigned int i = 0; i < ARRAY_SIZE(masks); i++) {
+        g_assert_cmphex(qtest_readl(qts, IPU1_IDMAC_SUB_ADDR(i)), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_ipu_sub_addr_migration(void)
+{
+    static const uint32_t values[] = {
+        0x89abcdef, 0x46004241, 0x00551223, 0x24681357, 0x00444047,
+    };
+    static const uint32_t masks[] = {
+        UINT32_MAX, 0x7f7f7f7f, 0x007f7f7f, 0x7f7f7f7f, 0x007f7f7f,
+    };
+    gchar *path = NULL;
+    gchar *uri;
+    int fd = g_file_open_tmp("came-xts7-ipu-sub-addr-migration-XXXXXX",
+                             &path, NULL);
+    QTestState *src;
+    QTestState *dst;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_initf("-machine came-xts7 -m 16M");
+    dst = qtest_initf("-machine came-xts7 -m 16M -incoming defer");
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(values); i++) {
+        qtest_writel(src, IPU1_IDMAC_SUB_ADDR(i), values[i]);
+    }
+    pcf8563_migrate(src, dst, uri);
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(values); i++) {
+        g_assert_cmphex(qtest_readl(dst, IPU1_IDMAC_SUB_ADDR(i)), ==,
+                        values[i] & masks[i]);
+    }
+    qtest_system_reset(dst);
+    for (unsigned int i = 0; i < ARRAY_SIZE(values); i++) {
+        g_assert_cmphex(qtest_readl(dst, IPU1_IDMAC_SUB_ADDR(i)), ==, 0);
+    }
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    g_free(path);
+    g_free(uri);
+}
+
 static void test_came_xts7_ipu_int_stat(void)
 {
     gchar *trace_path = NULL;
@@ -11192,6 +11269,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_triple_buffer);
     qtest_add_func("came-xts7/ipu-triple-buffer-migration",
                    test_came_xts7_ipu_triple_buffer_migration);
+    qtest_add_func("came-xts7/ipu-sub-addr",
+                   test_came_xts7_ipu_sub_addr);
+    qtest_add_func("came-xts7/ipu-sub-addr-migration",
+                   test_came_xts7_ipu_sub_addr_migration);
     qtest_add_func("came-xts7/ipu-int-stat",
                    test_came_xts7_ipu_int_stat);
     qtest_add_func("came-xts7/ipu-channel-ready-migration",

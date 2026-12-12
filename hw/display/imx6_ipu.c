@@ -12,7 +12,9 @@
 
 #define IPU_CM_BASE             0x00200000
 #define IPU_IDMAC_BASE          0x00008000
-#define IPU_IDMAC_CHA_EN_BASE   (IPU_IDMAC_BASE + 0x0004)
+#define IPU_IDMAC_CHA_EN_BASE   (IPU_CM_BASE + IPU_IDMAC_BASE + 0x0004)
+#define IPU_IDMAC_SUB_ADDR_BASE (IPU_CM_BASE + IPU_IDMAC_BASE + 0x002c)
+#define IPU_IDMAC_SUB_ADDR_COUNT 5
 #define IPU_GPR                 (IPU_CM_BASE + 0x0000e4)
 #define IPU_GPR_RW_MASK         UINT32_MAX
 #define IPU_CHA_BUF0_RDY_BASE   (IPU_CM_BASE + 0x00000268)
@@ -134,6 +136,7 @@ struct IMX6IPUState {
     MemoryRegion cpmem_mr;
     uint32_t cpmem[IPU_CPMEM_WORD_COUNT];
     uint32_t idmac_cha_en[2];
+    uint32_t idmac_sub_addr[IPU_IDMAC_SUB_ADDR_COUNT];
     uint32_t gpr;
     uint32_t channel_ready[4];
     uint32_t channel_ready2[2];
@@ -142,6 +145,7 @@ struct IMX6IPUState {
     uint32_t trb_mode[2];
     uint32_t triple_current[IPU_TRIPLE_CUR_BUF_COUNT];
     RegisterInfo idmac_cha_en_reg_info[2];
+    RegisterInfo idmac_sub_addr_reg_info[IPU_IDMAC_SUB_ADDR_COUNT];
     RegisterInfo gpr_reg_info;
     RegisterInfo channel_ready_reg_info[4];
     RegisterInfo channel_ready2_reg_info[2];
@@ -348,6 +352,7 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     uintptr_t conf1_start = (uintptr_t)&s->dc_disp_conf1[0];
     uintptr_t dmfc_start = (uintptr_t)&s->dmfc[0];
     uintptr_t idmac_start = (uintptr_t)&s->idmac_cha_en[0];
+    uintptr_t sub_addr_start = (uintptr_t)&s->idmac_sub_addr[0];
     uintptr_t gpr_addr = (uintptr_t)&s->gpr;
     uintptr_t ready_start = (uintptr_t)&s->channel_ready[0];
     uintptr_t ready2_start = (uintptr_t)&s->channel_ready2[0];
@@ -372,6 +377,9 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     } else if (data_addr >= idmac_start &&
                data_addr < idmac_start + sizeof(s->idmac_cha_en)) {
         offset = IPU_IDMAC_CHA_EN_BASE + data_addr - idmac_start;
+    } else if (data_addr >= sub_addr_start &&
+               data_addr < sub_addr_start + sizeof(s->idmac_sub_addr)) {
+        offset = IPU_IDMAC_SUB_ADDR_BASE + data_addr - sub_addr_start;
     } else if (data_addr == gpr_addr) {
         offset = IPU_GPR;
     } else if (data_addr >= ready_start &&
@@ -537,6 +545,20 @@ static const RegisterAccessInfo imx6_ipu_idmac_cha_en_access[] = {
         .reset = 0,
         .post_write = imx6_ipu_register_write_post,
     },
+};
+
+#define IPU_SUB_ADDR_ACCESS(index, mask) \
+    { .name = "IDMAC_SUB_ADDR_" #index, \
+      .addr = (index) * sizeof(uint32_t), \
+      .rsvd = ~((uint64_t)(mask)), .reset = 0, \
+      .post_write = imx6_ipu_register_write_post }
+
+static const RegisterAccessInfo imx6_ipu_idmac_sub_addr_access[] = {
+    IPU_SUB_ADDR_ACCESS(0, UINT32_MAX),
+    IPU_SUB_ADDR_ACCESS(1, 0x7f7f7f7f),
+    IPU_SUB_ADDR_ACCESS(2, 0x007f7f7f),
+    IPU_SUB_ADDR_ACCESS(3, 0x7f7f7f7f),
+    IPU_SUB_ADDR_ACCESS(4, 0x007f7f7f),
 };
 
 static const RegisterAccessInfo imx6_ipu_channel_ready_access[] = {
@@ -1138,6 +1160,9 @@ static void imx6_ipu_reset(DeviceState *dev)
     for (unsigned int i = 0; i < ARRAY_SIZE(s->idmac_cha_en_reg_info); i++) {
         register_reset(&s->idmac_cha_en_reg_info[i]);
     }
+    for (unsigned int i = 0; i < ARRAY_SIZE(s->idmac_sub_addr_reg_info); i++) {
+        register_reset(&s->idmac_sub_addr_reg_info[i]);
+    }
     for (unsigned int i = 0; i < ARRAY_SIZE(s->channel_ready_reg_info); i++) {
         register_reset(&s->channel_ready_reg_info[i]);
     }
@@ -1224,6 +1249,9 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
     }
     if (version_id < 25) {
         memset(s->int_ctrl, 0, sizeof(s->int_ctrl));
+    }
+    if (version_id < 28) {
+        memset(s->idmac_sub_addr, 0, sizeof(s->idmac_sub_addr));
     }
     if (version_id < 24) {
         /* Earlier streams did not carry the captured CSI1 compander setup. */
@@ -1369,6 +1397,17 @@ static void imx6_ipu_init(Object *obj)
                                       sizeof(s->idmac_cha_en));
     memory_region_add_subregion_overlap(&s->container,
                                         IPU_IDMAC_CHA_EN_BASE,
+                                        &reg_array->mem, 1);
+    reg_array = register_init_block32(DEVICE(obj),
+                                      imx6_ipu_idmac_sub_addr_access,
+                                      ARRAY_SIZE(
+                                          imx6_ipu_idmac_sub_addr_access),
+                                      s->idmac_sub_addr_reg_info,
+                                      s->idmac_sub_addr,
+                                      &imx6_ipu_register_ops, false,
+                                      sizeof(s->idmac_sub_addr));
+    memory_region_add_subregion_overlap(&s->container,
+                                        IPU_IDMAC_SUB_ADDR_BASE,
                                         &reg_array->mem, 1);
     reg_array = register_init_block32(DEVICE(obj),
                                       imx6_ipu_channel_ready_access,
@@ -1725,7 +1764,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 27,
+    .version_id = 28,
     .minimum_version_id = 1,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
@@ -1750,6 +1789,8 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_ARRAY_V(int_ctrl, IMX6IPUState,
                                IPU_INT_CTRL_COUNT, 25),
         VMSTATE_UINT32_ARRAY_V(idmac_cha_en, IMX6IPUState, 2, 26),
+        VMSTATE_UINT32_ARRAY_V(idmac_sub_addr, IMX6IPUState,
+                               IPU_IDMAC_SUB_ADDR_COUNT, 28),
         VMSTATE_UINT32_V(gpr, IMX6IPUState, 26),
         VMSTATE_UINT32_ARRAY_V(channel_ready, IMX6IPUState, 4, 26),
         VMSTATE_UINT32_ARRAY_V(channel_ready2, IMX6IPUState, 2, 27),
