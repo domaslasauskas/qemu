@@ -848,6 +848,8 @@ Known limitations
   daisy-select words, plus the active I2C3 ``i2c3grp-4`` mux, pad-control and
   SCL/SDA input-daisy words. Active UART3 ``uart3grp-2`` and UART4
   ``uart4grp-1`` mux, pad-control and RX daisy-select words are also stored.
+  The three active ``hoggrp`` GPIO_2, EIM_D19 and GPIO_4 mux/pad pairs are
+  stored as well.
   These are register-storage subsets; pad electrical effects, UART signal
   routing, AUDMUX/SSI audio flow and I2C/touch signaling remain unsupported.
   The CCM models
@@ -1099,6 +1101,12 @@ References
   plus read-only Unit111 pinctrl ownership/register samples. The existing GPR
   child stores mux, pad-control and RX daisy-select words; it does not route
   UART signals to electrical pads or external connectors.
+* IOMUXC ``hoggrp`` GPIO_2/EIM_D19/GPIO_4 groups: NXP i.MX 6Solo/6DualLite
+  Reference Manual, Rev. 3, §§37.4.80, 37.4.133, 37.4.135, 37.4.324,
+  37.4.377 and 37.4.379; captured ``imx6dl-pinfunc.h`` and DTS, plus
+  read-only Unit111 pinctrl ownership and register samples. The existing GPR
+  child stores six mux/pad words; GPIO direction, board nets and electrical
+  pin behavior are not implied.
 * USDHC2 SDIO IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual,
   Rev. 3, §§37.4.185–37.4.190, 37.4.435–37.4.440 and 37.4.582; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS, Linux SDIO enumeration and read-only

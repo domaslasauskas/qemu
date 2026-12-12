@@ -438,6 +438,12 @@
 #define IOMUXC_UART_RX_SELECT_MASK 0x00000003
 #define IOMUXC_UART_MUX_RESET 0x00000005
 #define IOMUXC_UART_PAD_RESET 0x0001b0b0
+#define IOMUXC_HOG_GPIO2_MUX (IOMUXC_GPR_BASE + 0x224)
+#define IOMUXC_HOG_EIM_D19_MUX (IOMUXC_GPR_BASE + 0x150)
+#define IOMUXC_HOG_GPIO4_MUX (IOMUXC_GPR_BASE + 0x22c)
+#define IOMUXC_HOG_GPIO2_PAD (IOMUXC_GPR_BASE + 0x5f4)
+#define IOMUXC_HOG_EIM_D19_PAD (IOMUXC_GPR_BASE + 0x520)
+#define IOMUXC_HOG_GPIO4_PAD (IOMUXC_GPR_BASE + 0x5fc)
 #define IOMUXC_SD4_DAT1_MUX (IOMUXC_GPR_BASE + 0x344)
 #define IOMUXC_SD4_DAT1_PAD_CTL (IOMUXC_GPR_BASE + 0x72c)
 #define IOMUXC_SD4_DAT1_PAD_CTL_RW_MASK 0x0001f8f9
@@ -11343,6 +11349,17 @@ static void test_came_xts7_iomuxc_gpr(void)
     static const hwaddr uart4_pad[] = {
         IOMUXC_UART4_PAD_KEY_COL0, IOMUXC_UART4_PAD_KEY_ROW0,
     };
+    static const hwaddr hog_mux[] = {
+        IOMUXC_HOG_GPIO2_MUX, IOMUXC_HOG_EIM_D19_MUX,
+        IOMUXC_HOG_GPIO4_MUX,
+    };
+    static const hwaddr hog_pad[] = {
+        IOMUXC_HOG_GPIO2_PAD, IOMUXC_HOG_EIM_D19_PAD,
+        IOMUXC_HOG_GPIO4_PAD,
+    };
+    static const uint32_t hog_pad_values[] = {
+        0x0001f059, 0x0001f059, 0x0001b0b0,
+    };
     gchar *trace_path = NULL;
     gchar *trace = NULL;
     int fd;
@@ -11786,6 +11803,24 @@ static void test_came_xts7_iomuxc_gpr(void)
     qtest_writel(qts, IOMUXC_UART4_RX_SELECT, 3);
     g_assert_cmphex(qtest_readl(qts, IOMUXC_UART4_RX_SELECT), ==, 3);
 
+    for (i = 0; i < ARRAY_SIZE(hog_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, hog_mux[i]), ==,
+                        IOMUXC_UART_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, hog_pad[i]), ==,
+                        IOMUXC_UART_PAD_RESET);
+        qtest_writel(qts, hog_mux[i], UINT32_MAX);
+        qtest_writel(qts, hog_pad[i], UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, hog_mux[i]), ==,
+                        IOMUXC_UART_MUX_MASK);
+        g_assert_cmphex(qtest_readl(qts, hog_pad[i]), ==,
+                        IOMUXC_UART_PAD_MASK);
+        qtest_writel(qts, hog_mux[i], 5);
+        qtest_writel(qts, hog_pad[i], hog_pad_values[i]);
+        g_assert_cmphex(qtest_readl(qts, hog_mux[i]), ==, 5);
+        g_assert_cmphex(qtest_readl(qts, hog_pad[i]), ==,
+                        hog_pad_values[i]);
+    }
+
     qtest_system_reset(qts);
     for (i = 0; i < ARRAY_SIZE(uart3_mux); i++) {
         g_assert_cmphex(qtest_readl(qts, uart3_mux[i]), ==,
@@ -11801,6 +11836,12 @@ static void test_came_xts7_iomuxc_gpr(void)
                         IOMUXC_UART_PAD_RESET);
     }
     g_assert_cmphex(qtest_readl(qts, IOMUXC_UART4_RX_SELECT), ==, 0);
+    for (i = 0; i < ARRAY_SIZE(hog_mux); i++) {
+        g_assert_cmphex(qtest_readl(qts, hog_mux[i]), ==,
+                        IOMUXC_UART_MUX_RESET);
+        g_assert_cmphex(qtest_readl(qts, hog_pad[i]), ==,
+                        IOMUXC_UART_PAD_RESET);
+    }
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -12008,6 +12049,18 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
     };
     static const uint32_t uart4_mux_values[] = { 6, 7 };
     static const uint32_t uart4_pad_values[] = { 0x1b0d1, 0x1b0f1 };
+    static const hwaddr hog_mux[] = {
+        IOMUXC_HOG_GPIO2_MUX, IOMUXC_HOG_EIM_D19_MUX,
+        IOMUXC_HOG_GPIO4_MUX,
+    };
+    static const hwaddr hog_pad[] = {
+        IOMUXC_HOG_GPIO2_PAD, IOMUXC_HOG_EIM_D19_PAD,
+        IOMUXC_HOG_GPIO4_PAD,
+    };
+    static const uint32_t hog_mux_values[] = { 1, 2, 3 };
+    static const uint32_t hog_pad_values[] = {
+        0x1b0b1, 0x1f059, 0x1b0b9,
+    };
     gchar *path = NULL;
     gchar *uri;
     int fd;
@@ -12090,6 +12143,10 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
         qtest_writel(src, uart4_pad[i], uart4_pad_values[i]);
     }
     qtest_writel(src, IOMUXC_UART4_RX_SELECT, 2);
+    for (i = 0; i < ARRAY_SIZE(hog_mux); i++) {
+        qtest_writel(src, hog_mux[i], hog_mux_values[i]);
+        qtest_writel(src, hog_pad[i], hog_pad_values[i]);
+    }
     for (i = 0; i < ARRAY_SIZE(i2c2_mux); i++) {
         g_assert_cmphex(qtest_readl(src, i2c2_mux[i]), ==,
                         i2c2_mux_values[i]);
@@ -12188,6 +12245,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
                         uart4_pad_values[i]);
     }
     g_assert_cmphex(qtest_readl(src, IOMUXC_UART4_RX_SELECT), ==, 2);
+    for (i = 0; i < ARRAY_SIZE(hog_mux); i++) {
+        g_assert_cmphex(qtest_readl(src, hog_mux[i]), ==,
+                        hog_mux_values[i]);
+        g_assert_cmphex(qtest_readl(src, hog_pad[i]), ==,
+                        hog_pad_values[i]);
+    }
     pcf8563_migrate(src, dst, uri);
     g_assert_cmphex(qtest_readl(dst, IOMUXC_GPR0), ==,
                     0x12345678 & IOMUXC_GPR0_RW_MASK);
@@ -12232,6 +12295,12 @@ static void test_came_xts7_iomuxc_gpr_migration(void)
                         uart4_pad_values[i]);
     }
     g_assert_cmphex(qtest_readl(dst, IOMUXC_UART4_RX_SELECT), ==, 2);
+    for (i = 0; i < ARRAY_SIZE(hog_mux); i++) {
+        g_assert_cmphex(qtest_readl(dst, hog_mux[i]), ==,
+                        hog_mux_values[i]);
+        g_assert_cmphex(qtest_readl(dst, hog_pad[i]), ==,
+                        hog_pad_values[i]);
+    }
     for (i = 0; i < ARRAY_SIZE(i2c2_mux); i++) {
         g_assert_cmphex(qtest_readl(dst, i2c2_mux[i]), ==,
                         i2c2_mux_values[i]);
