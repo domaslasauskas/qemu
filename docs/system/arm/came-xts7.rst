@@ -361,11 +361,16 @@ task FIFO base field. Other ASRC offsets are visible placeholders, and reset
 zero is emulator policy. The model does not perform sample-rate conversion,
 move FIFO samples, issue DMA requests or assert ASRC interrupts.
 The shared SoC also maps AUDMUX v2 at ``0x021d8000``. Its partial
-``TYPE_IMX6_AUDMUX`` child stores the captured PTCR1, PDCR1, PTCR4 and PDCR4
-setup words; unsupported offsets are zero-read/discard-write placeholders.
-Zero reset is deterministic QEMU policy because the available evidence does
-not establish these ports' silicon reset values. The registers do not route
-signals. The shared SoC also maps four PWMv2 channels at ``0x02080000`` through
+``TYPE_IMX6_AUDMUX`` child stores the active PTCR1, PDCR1, PTCR4 and PDCR4
+setup words. The captured DTS selects internal port 1 and external port 4; the
+captured Linux machine driver derives ``0x9cc00800``, ``0x00006000``,
+``0x00000800`` and ``0x00000000`` respectively. Fresh read-only Unit111 reads
+match all four values. The existing focused qtest covers this profile and the
+register masks. Unsupported offsets remain zero-read/discard-write
+placeholders. Zero reset is deterministic QEMU policy because the target sample
+is post-setup and does not establish these ports' silicon reset values. The
+registers do not implement signal routing, SSI samples, or codec output. The
+shared SoC also maps four PWMv2 channels at ``0x02080000`` through
 ``0x0208c000`` and connects their GIC SPIs 83–86. The partial model stores the
 control and status registers, accepts a four-word sample FIFO, and exposes the
 active sample through PWMSAR while FIFOAV counts pending words. For the
@@ -1080,6 +1085,11 @@ References
   ``drivers/pinctrl/pinctrl-imx.c``.
 * SD4_DAT1 pad control: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.455; captured Linux pin function and DTS; read-only live target probe.
+* AUDMUX v2 port 1/4 control setup: captured Came DTS, NXP Linux BSP
+  ``sound/soc/fsl/imx-sgtl5000.c`` and ``sound/soc/fsl/imx-audmux.c``,
+  ``include/dt-bindings/sound/fsl-imx-audmux.h``, existing AUDMUX qtest, and
+  fresh read-only Unit111 register reads. This confirms the stored profile;
+  signal routing and audio dataflow remain unsupported.
 * AUDMUX4 IOMUXC pin group: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §37.4.53–§37.4.57, §37.4.250–§37.4.253 and §37.4.482–§37.4.487; captured
   ``imx6dl-pinfunc.h``, diagnostic DTS and read-only live target probe.
