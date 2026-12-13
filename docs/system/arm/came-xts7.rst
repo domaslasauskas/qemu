@@ -70,8 +70,9 @@ The machine-specific connections are:
   ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
   streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8, R5G6B5,
   and A8R8G8B8 CLEAR rectangles and bounded matching-format X8R8G8B8, R5G6B5,
-  A8R8G8B8 and YUY2 source-copy BIT_BLT rectangles into guest RAM. R5G6B5 clear
-  converts the documented BGRA word into packed RGB565 pixels. The GC320
+  A8R8G8B8, packed 16-bit RGB codes 0--3, YUY2 and UYVY source-copy BIT_BLT
+  rectangles into guest RAM. R5G6B5 clear converts the documented BGRA word
+  into packed RGB565 pixels. The GC320
   WAIT/LINK subset recognizes the captured driver's WAIT(200) followed by a
   two-word LINK back to the WAIT address, leaves the DMA pointer parked, and
   reports the driver's idle mask until a replacement LINK resumes the queue.
@@ -934,6 +935,12 @@ Round 226 adds matching-format YUY2 source-copy ``BIT_BLT`` when horizontal
 source-origin, rectangle and clip edges are even, so each copied span contains
 complete two-pixel 4:2:2 pairs. It copies raw bytes without conversion; YUY2
 CLEAR and captured target workloads remain unsupported or unverified.
+Round 227 extends the matching-format 16-bit source-copy path to GC320 format
+codes 0--3 (X4R4G4B4, A4R4G4B4, X1R5G5B5 and A1R5G5B5) and UYVY code 8. These
+formats copy raw pixels with clipping and the existing bounds and completion
+checks; UYVY shares YUY2's even-pair boundary checks. No conversion or CLEAR
+support is added for these formats, and target Linux submission remains
+unverified.
 The GC880 front end now fetches command words through its configured 4 KiB or
 64 KiB MTLB/STLB mapping, and follows bounded ``LINK`` commands (opcode 8) to
 successor command segments. LINK's prefetch field counts 64-bit words; all

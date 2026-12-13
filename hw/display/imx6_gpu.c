@@ -89,6 +89,7 @@
 #define GPU_2D_FORMAT_X8R8G8B8       5
 #define GPU_2D_FORMAT_A8R8G8B8       6
 #define GPU_2D_FORMAT_YUY2            7
+#define GPU_2D_FORMAT_UYVY            8
 #define GPU_2D_COMMAND_SHIFT         12
 #define GPU_2D_COMMAND_MASK          0xf
 #define GPU_2D_CLEAR_COMMAND         0
@@ -697,6 +698,13 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     return true;
 }
 
+static bool imx6_gpu_format_16bpp(uint32_t format)
+{
+    return format <= GPU_2D_FORMAT_R5G6B5 ||
+           format == GPU_2D_FORMAT_YUY2 ||
+           format == GPU_2D_FORMAT_UYVY;
+}
+
 static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                                   const IMX6GPURect *rects, unsigned int count)
 {
@@ -718,18 +726,16 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint32_t src_origin_x = src_origin & 0xffff;
     uint32_t src_origin_y = src_origin >> 16;
     uint32_t format = src_config;
-    uint32_t pixel_bytes = (format == GPU_2D_FORMAT_R5G6B5 ||
-                            format == GPU_2D_FORMAT_YUY2) ? 2 : 4;
+    uint32_t pixel_bytes = imx6_gpu_format_16bpp(format) ? 2 : 4;
+    bool packed_422 = format == GPU_2D_FORMAT_YUY2 ||
+                      format == GPU_2D_FORMAT_UYVY;
     uint32_t src_row_pixels, dest_row_pixels, i;
     uint64_t total_pixels = 0;
     uint64_t src_min = UINT64_MAX, src_max = 0;
     uint64_t dest_min = UINT64_MAX, dest_max = 0;
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
-    if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
-         format != GPU_2D_FORMAT_R5G6B5 &&
-         format != GPU_2D_FORMAT_A8R8G8B8 &&
-         format != GPU_2D_FORMAT_YUY2) ||
+    if (format > GPU_2D_FORMAT_UYVY ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
         dest_config != ((GPU_2D_BIT_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
                         format) ||
@@ -778,11 +784,11 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         source_top = src_origin_y + top - rects[i].top;
         source_right = source_left + right - left;
         source_bottom = source_top + bottom - top;
-        if (format == GPU_2D_FORMAT_YUY2 &&
+        if (packed_422 &&
             ((clip_left | clip_right | rects[i].left | rects[i].right |
               src_origin_x | source_left | source_right) & 1)) {
             qemu_log_mask(LOG_GUEST_ERROR,
-                          "imx6-gpu: unaligned GC320 YUY2 bitblt pixels\n");
+                          "imx6-gpu: unaligned GC320 packed 4:2:2 bitblt pixels\n");
             return false;
         }
         if (source_right > src_row_pixels) {

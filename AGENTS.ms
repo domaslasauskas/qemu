@@ -15,8 +15,10 @@
   larger implementation scope instead of closing a documentation-only round.
 - Keep the existing board and SoC model, run the relevant build and tests,
   update documentation and the evidence packet in the same round, request an
-  independent review, and commit each completed round. Preserve existing
-  branch history and working changes.
+  independent review, resolve review findings, verify the refreshed evidence
+  packet, and commit each completed round. Preserve existing branch history
+  and working changes. A round is complete only after its behavior, tests,
+  review, and commit are all verified.
 
 ## GPU priority
 
