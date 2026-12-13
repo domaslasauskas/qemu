@@ -1000,7 +1000,7 @@ unsupported. The focused qtest checks a clipped diagonal and horizontal line,
 untouched sentinel pixels, FE completion, and rejection of an unsupported
 format before any write. It does not show that the captured Linux driver submits
 LINE commands. AC5, visible output and full 3D acceleration remain open.
-Round 231 adds PE1.0 source color-key transparency to the bounded 32-bit
+Round 231 adds PE2.0 source color-key transparency to the bounded 32-bit
 X8R8G8B8/A8R8G8B8 ``BIT_BLT`` path. The ``PE_TRANSPARENCY`` source selector
 uses KEY mode with an equal low/high
 source color range. A matching packed source pixel leaves the destination
@@ -1010,6 +1010,17 @@ migration of the selector/key bounds, rejection of R5G6B5 key mode, and rejectio
 of unequal key bounds before writes. The reference describes the range and
 selector, but no target Linux color-key command
 stream has been captured; other formats and transparency modes remain open.
+Round 232 adds PE2.0 destination KEY transparency to this bounded 32-bit
+``BIT_BLT`` path. ``PE_TRANSPARENCY`` destination KEY is accepted only when
+``DEST_COLOR_KEY`` and ``DEST_COLOR_KEY_HIGH`` contain the same packed word.
+Pixels whose existing destination word matches the key are copied from the
+source; nonmatching destination pixels and pixels outside clipping stay
+unchanged. Source and destination KEY cannot be combined in this subset. The
+NXP manual describes destination conditional transparency, and the captured
+GC320 revision 0x5007 maps to PE2.0 in the Etnaviv compatibility database. The
+QEMU probe advertises only the 2DPE20 capability bit; the target feature register
+was not read, and no target Linux destination-key command stream or visible
+output is claimed.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
@@ -1444,7 +1455,7 @@ References
   Rev. L3.14.28_1.0.0-ga, §§13.1–13.1.1.1; identifies Solo/DualLite GPU cores
   as GC880 3D and GC320 2D and points to the processor reference manual for
   hardware programming details.
-* PE1.0 2D state names and source-key fields: Etnaviv's public
+* PE2.0 2D transparency selector and key registers: Etnaviv's public
   ``rnndb/state_2d.xml`` (``2D_SRC_CONFIG``, ``2D_SRC_COLOR_BG`` and
   ``2D_TRANSPARENCY_KIND``). The reference is mutable and does not establish
   that the captured target driver submits a color-key operation.

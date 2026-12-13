@@ -24,6 +24,7 @@
 #define GPU_REG_CHIP_MODEL    0x0020
 #define GPU_REG_CHIP_REV      0x0024
 #define GPU_REG_CHIP_MINOR0   0x0034
+#define GPU_CHIP_MINOR_2DPE20 (1U << 7)
 #define GPU_REG_PRODUCT_ID    0x00a8
 #define GPU_REG_FE_COMMAND_CONTROL 0x0658
 #define GPU_REG_FE_COMMAND_ADDRESS 0x0654
@@ -78,8 +79,10 @@
 #define GPU_2D_SRC_CONFIG            0x120c
 #define GPU_2D_SRC_ORIGIN            0x1210
 #define GPU_2D_SRC_COLOR_BG          0x1218
+#define GPU_2D_DEST_COLOR_KEY        0x12c4
 #define GPU_2D_PE_TRANSPARENCY       0x12d4
 #define GPU_2D_SRC_COLOR_KEY_HIGH    0x12dc
+#define GPU_2D_DEST_COLOR_KEY_HIGH   0x12e0
 #define GPU_2D_DEST_ROTATION_CONFIG  0x1230
 #define GPU_2D_ROP                   0x125c
 #define GPU_2D_CLIP_TOP_LEFT         0x1260
@@ -93,6 +96,8 @@
 #define GPU_2D_SRC_FORMAT_MASK       0x0f
 #define GPU_2D_PE_SRC_TRANSPARENCY_MASK 0x3
 #define GPU_2D_PE_SRC_TRANSPARENCY_KEY  0x2
+#define GPU_2D_PE_DEST_TRANSPARENCY_MASK (0x3 << 8)
+#define GPU_2D_PE_DEST_TRANSPARENCY_KEY  (0x2 << 8)
 #define GPU_2D_FORMAT_A4R4G4B4       1
 #define GPU_2D_FORMAT_A1R5G5B5       3
 #define GPU_2D_FORMAT_R5G6B5         4
@@ -905,6 +910,9 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint32_t src_config = regs[GPU_2D_SRC_CONFIG / 4];
     uint32_t src_origin = regs[GPU_2D_SRC_ORIGIN / 4];
     uint32_t pe_transparency = regs[GPU_2D_PE_TRANSPARENCY / 4];
+    uint32_t dest_color_key = regs[GPU_2D_DEST_COLOR_KEY / 4];
+    uint32_t dest_color_key_high =
+        regs[GPU_2D_DEST_COLOR_KEY_HIGH / 4];
     uint32_t dest = regs[GPU_2D_DEST_ADDRESS / 4];
     uint32_t dest_stride = regs[GPU_2D_DEST_STRIDE / 4];
     uint32_t dest_config = regs[GPU_2D_DEST_CONFIG / 4];
@@ -920,9 +928,12 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint32_t color_key = regs[GPU_2D_SRC_COLOR_BG / 4];
     uint32_t color_key_high = regs[GPU_2D_SRC_COLOR_KEY_HIGH / 4];
     uint32_t pixel_bytes = imx6_gpu_format_16bpp(format) ? 2 : 4;
-    bool color_key_enabled =
+    bool source_color_key_enabled =
         (pe_transparency & GPU_2D_PE_SRC_TRANSPARENCY_MASK) ==
         GPU_2D_PE_SRC_TRANSPARENCY_KEY;
+    bool dest_color_key_enabled =
+        (pe_transparency & GPU_2D_PE_DEST_TRANSPARENCY_MASK) ==
+        GPU_2D_PE_DEST_TRANSPARENCY_KEY;
     bool packed_422 = format == GPU_2D_FORMAT_YUY2 ||
                       format == GPU_2D_FORMAT_UYVY;
     uint32_t src_row_pixels, dest_row_pixels, i;
@@ -930,14 +941,20 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint64_t src_min = UINT64_MAX, src_max = 0;
     uint64_t dest_min = UINT64_MAX, dest_max = 0;
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
+    uint8_t dest_pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
     if (format > GPU_2D_FORMAT_UYVY ||
         src_config != format ||
-        (pe_transparency != (color_key_enabled ?
-            GPU_2D_PE_SRC_TRANSPARENCY_KEY : 0)) ||
-        (color_key_enabled && format != GPU_2D_FORMAT_X8R8G8B8 &&
+        (pe_transparency != (source_color_key_enabled ?
+            GPU_2D_PE_SRC_TRANSPARENCY_KEY :
+            dest_color_key_enabled ? GPU_2D_PE_DEST_TRANSPARENCY_KEY : 0)) ||
+        (source_color_key_enabled && dest_color_key_enabled) ||
+        ((source_color_key_enabled || dest_color_key_enabled) &&
+         format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||
-        (color_key_enabled && color_key != color_key_high) ||
+        (source_color_key_enabled && color_key != color_key_high) ||
+        (dest_color_key_enabled &&
+         dest_color_key != dest_color_key_high) ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
         dest_config != ((GPU_2D_BIT_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
                         format) ||
@@ -1060,7 +1077,15 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                                   "imx6-gpu: GC320 bitblt source read failed\n");
                     return false;
                 }
-                if (!color_key_enabled) {
+                if (dest_color_key_enabled &&
+                    address_space_read(&address_space_memory, dest_address,
+                                       MEMTXATTRS_UNSPECIFIED, dest_pixels,
+                                       bytes) != MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 bitblt destination read failed\n");
+                    return false;
+                }
+                if (!source_color_key_enabled && !dest_color_key_enabled) {
                     if (address_space_write(&address_space_memory,
                                             dest_address,
                                             MEMTXATTRS_UNSPECIFIED, pixels,
@@ -1075,15 +1100,41 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                     while (pixel < pixels_now) {
                         uint32_t first;
 
-                        while (pixel < pixels_now &&
-                               ldl_le_p(pixels + pixel * pixel_bytes) ==
-                               color_key) {
+                        while (pixel < pixels_now) {
+                            bool copy = true;
+
+                            if (source_color_key_enabled &&
+                                ldl_le_p(pixels + pixel * pixel_bytes) ==
+                                color_key) {
+                                copy = false;
+                            }
+                            if (dest_color_key_enabled &&
+                                ldl_le_p(dest_pixels + pixel * pixel_bytes) !=
+                                dest_color_key) {
+                                copy = false;
+                            }
+                            if (copy) {
+                                break;
+                            }
                             pixel++;
                         }
                         first = pixel;
-                        while (pixel < pixels_now &&
-                               ldl_le_p(pixels + pixel * pixel_bytes) !=
-                               color_key) {
+                        while (pixel < pixels_now) {
+                            bool copy = true;
+
+                            if (source_color_key_enabled &&
+                                ldl_le_p(pixels + pixel * pixel_bytes) ==
+                                color_key) {
+                                copy = false;
+                            }
+                            if (dest_color_key_enabled &&
+                                ldl_le_p(dest_pixels + pixel * pixel_bytes) !=
+                                dest_color_key) {
+                                copy = false;
+                            }
+                            if (!copy) {
+                                break;
+                            }
                             pixel++;
                         }
                         if (first != pixel &&
@@ -1561,6 +1612,9 @@ static void imx6_gpu_init(Object *obj)
                 break;
             case GPU_PROBE_CHIP_REV:
                 access->reset = imx6_gpu_core_revision(&s->core[i]);
+                break;
+            case GPU_PROBE_CHIP_MINOR0:
+                access->reset = i == 1 ? GPU_CHIP_MINOR_2DPE20 : 0;
                 break;
             case GPU_PROBE_CONTROL:
                 access->ro = 0x00030000;
