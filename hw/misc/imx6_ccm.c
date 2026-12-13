@@ -246,13 +246,13 @@ static const char *imx6_analog_reg_name(uint32_t reg)
 #define PLL_AUDIO_DENOM_MASK 0x3fffffff
 #define PLL_AUDIO_DIV_MSB (1U << 23)
 #define PLL_AUDIO_DIV_LSB (1U << 15)
+#define IMX6_GPU_CORE_HZ 528000000
 
 static int imx6_ccm_post_load(void *opaque, int version_id);
 
 static void imx6_ccm_update_ssi1(IMX6CCMState *s, bool propagate);
 static bool imx6_ccm_clock_gate_enabled(uint32_t ccgr, unsigned int shift);
 
-/* Clock rates are not modeled yet; nonzero indicates an open core gate. */
 static void imx6_ccm_update_gpu_core_clocks(IMX6CCMState *s, bool propagate)
 {
     uint32_t ccgr1 = s->ccm[CCM_CCGR1];
@@ -262,7 +262,7 @@ static void imx6_ccm_update_gpu_core_clocks(IMX6CCMState *s, bool propagate)
 
     for (i = 0; i < ARRAY_SIZE(clocks); i++) {
         uint64_t period = imx6_ccm_clock_gate_enabled(ccgr1, shifts[i]) ?
-                          CLOCK_PERIOD_FROM_HZ(1) : 0;
+                          CLOCK_PERIOD_FROM_HZ(IMX6_GPU_CORE_HZ) : 0;
 
         clock_set(clocks[i], period);
         if (propagate) {

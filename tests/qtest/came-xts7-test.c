@@ -162,6 +162,8 @@
 #define IPU1_DI0_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ipu1-di0"
 #define IPU1_DI0_IPU_CLOCK_QOM_PATH "/machine/soc/ipu1/di0"
 #define LDB_DI0_SERIAL_CLOCK_QOM_PATH "/machine/soc/ccm/ldb-di0-serial"
+#define GPU2D_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/gpu2d-core"
+#define GPU3D_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/gpu3d-core"
 #define SSI1_CCM_CLOCK_QOM_PATH "/machine/soc/ccm/ssi1"
 #define SSI1_INPUT_CLOCK_QOM_PATH "/machine/soc/ssi1/ssi1"
 #define IPU1_BASE 0x02400000
@@ -13925,18 +13927,25 @@ static void test_came_xts7_gpu_clock_reset(void)
     uint8_t gc880_waitlink[16] = { 0 };
     uint32_t scr;
 
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
     qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
     qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
     qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 29);
 
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) &
                  ~(3U << 26));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==, 0);
     gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_command,
                      (1U << 5) | 29);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 0);
     g_assert_false(qtest_get_irq(qts, 9));
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) | (3U << 26));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
     gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_command,
                      (1U << 5) | 29);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
@@ -13969,12 +13978,15 @@ static void test_came_xts7_gpu_clock_reset(void)
 
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) &
                  ~(3U << 24));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==, 0);
     gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
                      (1U << 5) | 29);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
     g_assert_false(qtest_get_irq(qts, 10));
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) | (3U << 24));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
     gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
                      (1U << 5) | 29);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
@@ -14176,6 +14188,7 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
                     gc880_virtual_address);
     g_assert_cmphex(qtest_readl(dst, CCM_CCGR1) & (3U << 26), ==, 0);
+    g_assert_cmpuint(qtest_clock_period(dst, GPU3D_CCM_CLOCK_QOM_PATH), ==, 0);
     g_assert_cmphex(qtest_readl(dst, GPU3D_IDLE), ==, 0xff);
     g_assert_cmphex(qtest_readl(dst, GPU2D_FE_DMA_ADDRESS), ==,
                     gc320_wait_address);
@@ -14203,6 +14216,8 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_false(qtest_get_irq(dst, 9));
     qtest_writel(dst, CCM_CCGR1,
                  qtest_readl(dst, CCM_CCGR1) | (3U << 26));
+    g_assert_cmpuint(qtest_clock_period(dst, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
     qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS,
                  gc880_virtual_address + 0x2000);
     qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 2);

@@ -76,8 +76,10 @@ The machine-specific connections are:
   Linked segments use bounded prefetch and direct physical command fetch. A
   qtest verifies a replacement LINK to a CLEAR command changes guest pixels,
   reset clears a parked queue, malformed WAIT bits are rejected, and migration
-  preserves and resumes the queue. WAIT timing and GPU clock behavior are not
-  modeled. Both pixel operations require linear surfaces; BIT_BLT uses
+  preserves and resumes the queue. WAIT timing is not modeled. The core clock
+  outputs follow the captured 528 MHz operating rate and stop with their CCM
+  gates; selector/divider programming is not modeled. Both pixel operations
+  require linear surfaces; BIT_BLT uses
   disjoint source/destination ranges and the PE1.0 source-copy ROP. The GC880 FE
   accepts a bounded initialization stream
   containing one-word LOAD_STATE packets for the MTLB configuration, MMU safe
@@ -935,7 +937,8 @@ pointer remains in the driver's wait/link range. A new FE submission clears
 that parked status. Round 219 connects the CCM CCGR1 GPU2D/GPU3D core gates to
 the GC320/GC880 front ends; a submission while its gate is closed is dropped
 without DMA progress or an event, and the guest can resubmit after enabling
-the gate. Enabled clocks carry a binary gate indication; their selected rates,
+the gate. An enabled core clock carries the target-observed effective rate of
+528 MHz; a closed gate stops the output. Dynamic mux/divider programming,
 AXI/shader dependencies and GPC power sequencing are not modeled. SRC_SCR
 GPU2D/GPU3D software-reset requests pulse the corresponding core reset and
 self-clear, leaving the other core's state and IRQ intact. The qtests cover
@@ -948,10 +951,13 @@ The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
 A read-only target clock summary shows the selector on PFD0, the GPU2D gate
-parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. The model
-does not repair this Linux clock-parent request or claim powered/clocked GPU
-operation. Further graphics command coverage, general surface translation, GPU
-interrupt causes, full 3D acceleration, and visible display output remain open.
+parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. It reports
+528 MHz for the GPU3D core, shader, and GPU2D gate parent. QEMU publishes that
+captured effective core rate while each CCGR1 gate is enabled and stops the
+output while the gate is closed. It does not implement source mux/divider
+programming or repair the Linux clock-parent request. Further graphics command
+coverage, general surface translation, GPU interrupt causes, full 3D
+acceleration, and visible display output remain open.
 
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
