@@ -965,10 +965,9 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
 
     if (format > GPU_2D_FORMAT_UYVY ||
         src_config != format ||
-        (pe_transparency != (source_color_key_enabled ?
-            GPU_2D_PE_SRC_TRANSPARENCY_KEY :
-            dest_color_key_enabled ? GPU_2D_PE_DEST_TRANSPARENCY_KEY : 0)) ||
-        (source_color_key_enabled && dest_color_key_enabled) ||
+        (pe_transparency !=
+         ((source_color_key_enabled ? GPU_2D_PE_SRC_TRANSPARENCY_KEY : 0) |
+          (dest_color_key_enabled ? GPU_2D_PE_DEST_TRANSPARENCY_KEY : 0))) ||
         ((source_color_key_enabled || dest_color_key_enabled) &&
          format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||

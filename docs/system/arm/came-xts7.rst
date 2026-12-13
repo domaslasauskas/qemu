@@ -1015,12 +1015,15 @@ Round 232 adds PE2.0 destination KEY transparency to this bounded 32-bit
 ``DEST_COLOR_KEY`` and ``DEST_COLOR_KEY_HIGH`` contain the same packed word.
 Pixels whose existing destination word matches the key are copied from the
 source; nonmatching destination pixels and pixels outside clipping stay
-unchanged. Source and destination KEY cannot be combined in this subset. The
-NXP manual describes destination conditional transparency, and the captured
-GC320 revision 0x5007 maps to PE2.0 in the Etnaviv compatibility database. The
-QEMU probe advertises only the 2DPE20 capability bit; the target feature register
-was not read, and no target Linux destination-key command stream or visible
-output is claimed.
+unchanged. Round 234 permits source and destination KEY together: a pixel is
+written only when its source is outside the source range and its old
+destination is inside the destination range. Pixels failing either condition
+remain unchanged. This composes the separately documented transparency modes
+and independently configurable PE2.0 selectors; a target Linux combined-key
+workload is not available. The captured GC320 revision 0x5007 maps to PE2.0 in
+the Etnaviv compatibility database. The QEMU probe advertises only the 2DPE20
+capability bit; the target feature register was not read, and no visible output
+is claimed.
 Round 233 extends both bounded PE2.0 key paths to inclusive low/high ranges.
 Source pixels inside the range are transparent; destination pixels inside the
 range are eligible for replacement. Equal bounds retain exact-key behavior,
@@ -1031,6 +1034,11 @@ endpoints, values immediately outside the range, clipping, FE completion and
 reversed-bound rejection. The manual and captured HAL support ranges, but no
 target Linux range-key command stream, visible output, or full 3D work is
 claimed.
+Round 234 allows both KEY selectors in the same bounded BIT_BLT. Its focused
+qtest exercises the four source/destination in-range combinations, clipping,
+FE completion, and no-effect rejection for either reversed range. This is the
+documented mode composition implemented in QEMU; it is not evidence that the
+target submitted a combined-key command.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
