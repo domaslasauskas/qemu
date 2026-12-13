@@ -87,6 +87,7 @@
 #define GPU_2D_FORMAT_MASK           0x1f
 #define GPU_2D_FORMAT_R5G6B5         4
 #define GPU_2D_FORMAT_X8R8G8B8       5
+#define GPU_2D_FORMAT_A8R8G8B8       6
 #define GPU_2D_COMMAND_SHIFT         12
 #define GPU_2D_COMMAND_MASK          0xf
 #define GPU_2D_CLEAR_COMMAND         0
@@ -593,7 +594,8 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
     if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
-         format != GPU_2D_FORMAT_R5G6B5) ||
+         format != GPU_2D_FORMAT_R5G6B5 &&
+         format != GPU_2D_FORMAT_A8R8G8B8) ||
         command != GPU_2D_CLEAR_COMMAND ||
         (config & ~(GPU_2D_FORMAT_MASK | (GPU_2D_COMMAND_MASK <<
                                           GPU_2D_COMMAND_SHIFT))) ||
@@ -723,7 +725,8 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
     if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
-         format != GPU_2D_FORMAT_R5G6B5) ||
+         format != GPU_2D_FORMAT_R5G6B5 &&
+         format != GPU_2D_FORMAT_A8R8G8B8) ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
         dest_config != ((GPU_2D_BIT_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
                         format) ||
