@@ -762,12 +762,14 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
     uint32_t row_pixels;
     uint32_t color = regs[GPU_2D_PATTERN_FG_COLOR / 4];
     uint32_t pixel_bytes = (format == GPU_2D_FORMAT_R5G6B5 ||
-                            format == GPU_2D_FORMAT_A4R4G4B4) ? 2 : 4;
+                            format == GPU_2D_FORMAT_A4R4G4B4 ||
+                            format == GPU_2D_FORMAT_A1R5G5B5) ? 2 : 4;
     uint32_t pixel = color;
     uint64_t total_steps = 0;
     unsigned int i;
 
-    if ((format != GPU_2D_FORMAT_A4R4G4B4 &&
+    if ((format != GPU_2D_FORMAT_A1R5G5B5 &&
+         format != GPU_2D_FORMAT_A4R4G4B4 &&
          format != GPU_2D_FORMAT_R5G6B5 &&
          format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||
@@ -844,6 +846,12 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
     }
 
     switch (format) {
+    case GPU_2D_FORMAT_A1R5G5B5:
+        pixel = (((color >> 31) & 1) << 15) |
+                (((color >> 19) & 0x1f) << 10) |
+                (((color >> 11) & 0x1f) << 5) |
+                ((color >> 3) & 0x1f);
+        break;
     case GPU_2D_FORMAT_A4R4G4B4:
         pixel = (((color >> 28) & 0xf) << 12) |
                 (((color >> 20) & 0xf) << 8) |
