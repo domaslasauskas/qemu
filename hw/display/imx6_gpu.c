@@ -32,11 +32,17 @@
 #define GPU_FE_OP_END               2
 #define GPU_FE_OP_NOP               3
 #define GPU_FE_OP_DRAW_2D             4
+#define GPU_FE_OP_STALL             9
 #define GPU_FE_LOAD_STATE_COUNT_SHIFT 16
 #define GPU_FE_LOAD_STATE_COUNT_MASK  0x3ff
 #define GPU_FE_LOAD_STATE_OFFSET_MASK 0xffff
 #define GPU_FE_STATE_BASE            0x1200
 #define GPU_FE_STATE_END             0x1320
+#define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
+#define GPU_FE_3D_MMU_CONFIGURATION 0x0184
+#define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
+#define GPU_FE_3D_SYNC_FE_TO_PE      ((7U << 8) | 1U)
+#define GPU_FE_3D_STALL_FE_TO_PE     (GPU_FE_OP_STALL << 27)
 #define GPU_FE_DRAW2D_COUNT_SHIFT    8
 #define GPU_FE_DRAW2D_COUNT_MASK     0xff
 #define GPU_FE_DRAW2D_DATA_COUNT_SHIFT 16
@@ -142,12 +148,6 @@ static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
 {
     IMX6GPUCore *core = reg->opaque;
 
-    if (core->index != 1) {
-        qemu_log_mask(LOG_UNIMP,
-                      "imx6-gpu: GC880 front-end execution is unsupported\n");
-        return;
-    }
-
     imx6_gpu_run_fe(core, value);
     core->parent->regs[core->index][GPU_REG_FE_COMMAND_CONTROL / 4] &=
         ~GPU_FE_CONTROL_ENABLE;
@@ -164,6 +164,151 @@ static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value)
     }
     *value = ldl_le_p(bytes);
     return true;
+}
+
+static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
+                                      uint32_t value)
+{
+    IMX6GPUState *s = core->parent;
+
+    switch (offset) {
+    case GPU_FE_3D_MMU_SAFE_ADDRESS:
+        if (value & 0x3f) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_MMU_CONFIGURATION:
+        if (value & 0xfff) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_SEMAPHORE_TOKEN:
+        if (value != GPU_FE_3D_SYNC_FE_TO_PE) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+
+    s->regs[core->index][offset / sizeof(uint32_t)] = value;
+    trace_imx6_gpu_register_write(core->index, offset, value);
+    return true;
+}
+
+static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t prefetch = control & GPU_FE_CONTROL_PREFETCH_MASK;
+    uint32_t words, consumed = 0;
+    hwaddr address;
+    uint64_t stream_end;
+
+    address = s->regs[core->index][GPU_REG_FE_COMMAND_ADDRESS / 4];
+    if ((address & 7) || !prefetch || prefetch > GPU_FE_MAX_PREFETCH) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: invalid GC880 command address/prefetch "
+                      "(0x%" HWADDR_PRIx ", %u)\n", address, prefetch);
+        return;
+    }
+
+    words = prefetch * 2;
+    stream_end = (uint64_t)address + (uint64_t)words * sizeof(uint32_t);
+    if (stream_end > (uint64_t)UINT32_MAX + 1) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC880 command buffer wraps 32-bit address "
+                      "space\n");
+        return;
+    }
+    trace_imx6_gpu_command_submit(core->index, address, prefetch);
+
+    while (consumed < words) {
+        uint32_t header, opcode;
+        hwaddr command_address = address + consumed * sizeof(uint32_t);
+
+        if (!imx6_gpu_fetch_word(command_address, &header)) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC880 command DMA read failed at 0x%"
+                          HWADDR_PRIx "\n", command_address);
+            return;
+        }
+        consumed++;
+        opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
+
+        if (opcode == GPU_FE_OP_END) {
+            if (header & 0x1ff) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC880 END events are unsupported\n");
+                return;
+            }
+            consumed = (consumed + 1) & ~1U;
+            s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] =
+                address + consumed * sizeof(uint32_t);
+            trace_imx6_gpu_command_complete(
+                core->index,
+                s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4]);
+            return;
+        } else if (opcode == GPU_FE_OP_NOP) {
+            if (header & 0x07ffffff) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: invalid GC880 NOP header\n");
+                return;
+            }
+        } else if (opcode == GPU_FE_OP_LOAD_STATE) {
+            uint32_t count = (header >> GPU_FE_LOAD_STATE_COUNT_SHIFT) &
+                             GPU_FE_LOAD_STATE_COUNT_MASK;
+            hwaddr state_offset =
+                (header & GPU_FE_LOAD_STATE_OFFSET_MASK) * sizeof(uint32_t);
+            uint32_t value;
+
+            if (count != 1 || (header & (1U << 26)) ||
+                consumed >= words ||
+                !imx6_gpu_fetch_word(address + consumed * sizeof(uint32_t),
+                                     &value)) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: invalid GC880 MMU LOAD_STATE\n");
+                return;
+            }
+            consumed++;
+            if (!imx6_gpu_gc880_load_state(core, state_offset, value)) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC880 MMU state "
+                              "(0x%" HWADDR_PRIx ", 0x%08x)\n",
+                              state_offset, value);
+                return;
+            }
+        } else if (opcode == GPU_FE_OP_STALL) {
+            uint32_t token;
+
+            if (header != GPU_FE_3D_STALL_FE_TO_PE || consumed >= words ||
+                !imx6_gpu_fetch_word(address + consumed * sizeof(uint32_t),
+                                     &token) ||
+                token != GPU_FE_3D_SYNC_FE_TO_PE ||
+                s->regs[core->index]
+                       [GPU_FE_3D_SEMAPHORE_TOKEN / sizeof(uint32_t)] !=
+                GPU_FE_3D_SYNC_FE_TO_PE) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC880 FE-to-PE STALL\n");
+                return;
+            }
+            consumed++;
+        } else {
+            qemu_log_mask(LOG_UNIMP,
+                          "imx6-gpu: unsupported GC880 FE opcode %u\n",
+                          opcode);
+            return;
+        }
+
+        if (consumed & 1) {
+            if (consumed == words) {
+                break;
+            }
+            consumed++;
+        }
+    }
+
+    qemu_log_mask(LOG_GUEST_ERROR,
+                  "imx6-gpu: GC880 command stream ended without END\n");
 }
 
 static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
@@ -464,7 +609,15 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
     uint32_t words, consumed = 0;
     hwaddr address;
 
-    if (core->index != 1 || !(control & GPU_FE_CONTROL_ENABLE)) {
+    if (!(control & GPU_FE_CONTROL_ENABLE)) {
+        return;
+    }
+
+    if (core->index == 0) {
+        imx6_gpu_run_gc880_fe(core, control);
+        return;
+    }
+    if (core->index != 1) {
         return;
     }
 

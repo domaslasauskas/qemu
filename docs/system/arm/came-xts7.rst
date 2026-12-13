@@ -71,9 +71,18 @@ The machine-specific connections are:
   streams with LOAD_STATE, NOP, END, X8R8G8B8 CLEAR rectangles, and bounded
   source-copy BIT_BLT rectangles into guest RAM. Both pixel operations require
   linear surfaces; BIT_BLT uses disjoint source/destination ranges and the
-  PE1.0 source-copy ROP. GPU MMU translation, completion IRQ causes, other
-  2D operations, GC880 command execution, 3D acceleration and visible display
-  output remain unsupported.
+  PE1.0 source-copy ROP. The GC880 FE accepts a bounded initialization stream
+  containing one-word LOAD_STATE packets for the MTLB configuration, MMU safe
+  address, and FE-to-PE semaphore token, followed by the matching FE-to-PE
+  STALL and END. This qtest-defined packet subset uses encodings and state
+  indices from the NXP driver; it is not a full helper stream emitted by that
+  driver or proven compatible with the target's feature configuration. A valid
+  END advances the FE DMA pointer; unsupported packet state or opcodes do not
+  report completion. This does not walk page tables or translate GPU memory.
+  Other 3D commands, GC320 completion IRQ causes, other
+  2D operations, full 3D acceleration, and visible display output remain
+  unsupported. The supplied-DTB marker boot is a kernel boot regression; it
+  does not establish that Linux submitted this GC880 stream.
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
 * USDHC2: partial CSR UniFi SDIO discovery, function-1 page selectors and
