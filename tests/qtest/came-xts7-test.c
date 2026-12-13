@@ -13408,6 +13408,62 @@ static void test_came_xts7_gpu_draw2d_clear(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_draw2d_pattern_clear(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_COMMAND_SIZE];
+    uint32_t initial[8];
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    const uint32_t color_low = 0xff332211;
+    const uint32_t color_high = 0x88776655;
+    size_t command_size;
+    unsigned int x;
+
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        initial[x] = 0xa5a5a5a5;
+    }
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 2, (1U << 16) | 8,
+        0xff, color_low, color_high, 0, (1U << 16) | 7);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        uint32_t expected = (x >= 2 && x < 7) ?
+                            ((x & 1) ? color_high : color_low) : initial[x];
+        g_assert_cmphex(qtest_readl(qts, dest + x * sizeof(uint32_t)), ==,
+                        expected);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+
+    qtest_system_reset(qts);
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 1, (1U << 16) | 8,
+        0xff, color_low, color_high, 0, (1U << 16) | 7);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        g_assert_cmphex(qtest_readl(qts, dest + x * sizeof(uint32_t)), ==,
+                        initial[x]);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    qtest_system_reset(qts);
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_clear(
+        commands, dest, 32, 5, 2, (1U << 16) | 8,
+        0xff, color_low, color_high, 3, (1U << 16) | 7);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        g_assert_cmphex(qtest_readl(qts, dest + x * sizeof(uint32_t)), ==,
+                        initial[x]);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_draw2d_r5g6b5_clear(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -14084,7 +14140,7 @@ static void test_came_xts7_gpu_draw2d_reject(void)
 
     qtest_system_reset(qts);
     command_size = gpu_build_draw2d_clear(
-        commands, dest, 32, 5, 0, (1U << 16) | 8, 0xff,
+        commands, dest, 32, 4, 0, (1U << 16) | 8, 0xff,
         0xff332211, 0xff332210, 0, (1U << 16) | 4);
     gpu_submit_commands(qts, command_address, commands, command_size);
     for (i = 0; i < 8; i++) {
@@ -15303,6 +15359,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_command_load_state);
     qtest_add_func("came-xts7/gpu-draw2d-clear",
                    test_came_xts7_gpu_draw2d_clear);
+    qtest_add_func("came-xts7/gpu-draw2d-pattern-clear",
+                   test_came_xts7_gpu_draw2d_pattern_clear);
     qtest_add_func("came-xts7/gpu-draw2d-r5g6b5-clear",
                    test_came_xts7_gpu_draw2d_r5g6b5_clear);
     qtest_add_func("came-xts7/gpu-draw2d-packed16-clear",

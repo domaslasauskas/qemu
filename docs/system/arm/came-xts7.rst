@@ -74,7 +74,13 @@ The machine-specific connections are:
   YUY2 and UYVY source-copy BIT_BLT rectangles into guest RAM. CLEAR converts
   the documented BGRA word into the named packed RGB fields; X4R4G4B4 and
   X1R5G5B5 clear remain unsupported because their unused-bit output is not
-  established. The GC320
+  established. For 32-bit X8R8G8B8/A8R8G8B8 CLEAR, the PE1.0 low/high words
+  form a repeating eight-byte pattern. Distinct-word fills are limited to even
+  rectangle x origins where left clipping preserves pattern alignment; odd or
+  phase-shifted origins are rejected because the pattern phase is not established.
+  Partial byte masks remain unsupported:
+  the i.MX6 reference manual and PE1.0 state description disagree on the mask
+  width, and no target command trace resolves the conflict. The GC320
   WAIT/LINK subset recognizes the captured driver's WAIT(200) followed by a
   two-word LINK back to the WAIT address, leaves the DMA pointer parked, and
   reports the driver's idle mask until a replacement LINK resumes the queue.

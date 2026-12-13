@@ -590,6 +590,7 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     uint32_t clip_right = clip_br & 0x7fff;
     uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
     uint32_t color = regs[GPU_2D_CLEAR_PIXEL_LOW / 4];
+    uint32_t color_high = regs[GPU_2D_CLEAR_PIXEL_HIGH / 4];
     uint32_t format = config & GPU_2D_FORMAT_MASK;
     uint32_t pixel_bytes = format <= GPU_2D_FORMAT_R5G6B5 ? 2 : 4;
     uint32_t pixel = color;
@@ -608,7 +609,7 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
         stride > 0x3ffff || !stride || (stride & (8 * pixel_bytes - 1)) ||
         (dest & (pixel_bytes - 1)) ||
         regs[GPU_2D_CLEAR_BYTE_MASK / 4] != 0xff ||
-        regs[GPU_2D_CLEAR_PIXEL_HIGH / 4] != color ||
+        (pixel_bytes == 2 && color_high != color) ||
         clip_left > clip_right || clip_top > clip_bottom) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported GC320 DRAW_2D clear state\n");
@@ -638,6 +639,12 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
         bottom = MIN(rects[i].bottom, clip_bottom);
         if (left >= right || top >= bottom) {
             continue;
+        }
+        if (pixel_bytes == 4 && color != color_high &&
+            ((rects[i].left & 1) || ((left - rects[i].left) & 1))) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: unsupported GC320 CLEAR pattern phase\n");
+            return false;
         }
         rect_pixels = (uint64_t)(right - left) * (bottom - top);
         if (rect_pixels > GPU_2D_MAX_PIXELS - total_pixels) {
@@ -699,6 +706,16 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
                 uint32_t pixels_now = MIN(remaining,
                                           sizeof(pixels) / pixel_bytes);
                 size_t bytes = pixels_now * pixel_bytes;
+
+                if (pixel_bytes == 4 && color != color_high) {
+                    uint32_t x = right - remaining;
+
+                    for (uint32_t j = 0; j < pixels_now; j++) {
+                        uint32_t pattern = ((x + j) & 1) ?
+                                           color_high : color;
+                        stl_le_p(pixels + j * pixel_bytes, pattern);
+                    }
+                }
 
                 if (address_space_write(&address_space_memory, address,
                                        MEMTXATTRS_UNSPECIFIED, pixels,
