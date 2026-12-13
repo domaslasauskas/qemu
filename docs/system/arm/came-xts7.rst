@@ -1021,6 +1021,16 @@ GC320 revision 0x5007 maps to PE2.0 in the Etnaviv compatibility database. The
 QEMU probe advertises only the 2DPE20 capability bit; the target feature register
 was not read, and no target Linux destination-key command stream or visible
 output is claimed.
+Round 233 extends both bounded PE2.0 key paths to inclusive low/high ranges.
+Source pixels inside the range are transparent; destination pixels inside the
+range are eligible for replacement. Equal bounds retain exact-key behavior,
+while reversed bounds are rejected before memory effects. The implementation
+compares packed 32-bit words as unsigned numeric values; component-wise color
+comparison and other formats are not claimed. Focused qtests cover both
+endpoints, values immediately outside the range, clipping, FE completion and
+reversed-bound rejection. The manual and captured HAL support ranges, but no
+target Linux range-key command stream, visible output, or full 3D work is
+claimed.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

@@ -900,6 +900,26 @@ static bool imx6_gpu_format_16bpp(uint32_t format)
            format == GPU_2D_FORMAT_UYVY;
 }
 
+static bool imx6_gpu_bitblt_pixel_copy(bool source_key_enabled,
+                                      uint32_t source_pixel,
+                                      uint32_t source_key_low,
+                                      uint32_t source_key_high,
+                                      bool dest_key_enabled,
+                                      uint32_t dest_pixel,
+                                      uint32_t dest_key_low,
+                                      uint32_t dest_key_high)
+{
+    if (source_key_enabled && source_pixel >= source_key_low &&
+        source_pixel <= source_key_high) {
+        return false;
+    }
+    if (dest_key_enabled && (dest_pixel < dest_key_low ||
+                             dest_pixel > dest_key_high)) {
+        return false;
+    }
+    return true;
+}
+
 static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                                   const IMX6GPURect *rects, unsigned int count)
 {
@@ -952,9 +972,9 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         ((source_color_key_enabled || dest_color_key_enabled) &&
          format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||
-        (source_color_key_enabled && color_key != color_key_high) ||
+        (source_color_key_enabled && color_key > color_key_high) ||
         (dest_color_key_enabled &&
-         dest_color_key != dest_color_key_high) ||
+         dest_color_key > dest_color_key_high) ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
         dest_config != ((GPU_2D_BIT_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
                         format) ||
@@ -1101,38 +1121,36 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                         uint32_t first;
 
                         while (pixel < pixels_now) {
-                            bool copy = true;
+                            uint32_t source_pixel = ldl_le_p(
+                                pixels + pixel * pixel_bytes);
+                            uint32_t dest_pixel = dest_color_key_enabled ?
+                                ldl_le_p(dest_pixels + pixel * pixel_bytes) :
+                                0;
 
-                            if (source_color_key_enabled &&
-                                ldl_le_p(pixels + pixel * pixel_bytes) ==
-                                color_key) {
-                                copy = false;
-                            }
-                            if (dest_color_key_enabled &&
-                                ldl_le_p(dest_pixels + pixel * pixel_bytes) !=
-                                dest_color_key) {
-                                copy = false;
-                            }
-                            if (copy) {
+                            if (imx6_gpu_bitblt_pixel_copy(
+                                    source_color_key_enabled, source_pixel,
+                                    color_key, color_key_high,
+                                    dest_color_key_enabled, dest_pixel,
+                                    dest_color_key,
+                                    dest_color_key_high)) {
                                 break;
                             }
                             pixel++;
                         }
                         first = pixel;
                         while (pixel < pixels_now) {
-                            bool copy = true;
+                            uint32_t source_pixel = ldl_le_p(
+                                pixels + pixel * pixel_bytes);
+                            uint32_t dest_pixel = dest_color_key_enabled ?
+                                ldl_le_p(dest_pixels + pixel * pixel_bytes) :
+                                0;
 
-                            if (source_color_key_enabled &&
-                                ldl_le_p(pixels + pixel * pixel_bytes) ==
-                                color_key) {
-                                copy = false;
-                            }
-                            if (dest_color_key_enabled &&
-                                ldl_le_p(dest_pixels + pixel * pixel_bytes) !=
-                                dest_color_key) {
-                                copy = false;
-                            }
-                            if (!copy) {
+                            if (!imx6_gpu_bitblt_pixel_copy(
+                                    source_color_key_enabled, source_pixel,
+                                    color_key, color_key_high,
+                                    dest_color_key_enabled, dest_pixel,
+                                    dest_color_key,
+                                    dest_color_key_high)) {
                                 break;
                             }
                             pixel++;

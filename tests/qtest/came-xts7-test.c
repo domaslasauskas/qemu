@@ -13995,7 +13995,7 @@ static void test_came_xts7_gpu_draw2d_bitblt_color_key(void)
     qtest_system_reset(qts);
     qtest_memwrite(qts, dest, initial, sizeof(initial));
     command_size = gpu_build_draw2d_bitblt_key(
-        commands, source_address, 32, 5, 0, source_key, source_key + 1,
+        commands, source_address, 32, 5, 0, source_key + 1, source_key,
         dest, 32, 0x2005, (1U << 20) | 0x0c,
         0, (1U << 16) | 8, 0, (1U << 16) | 8);
     gpu_submit_commands(qts, command_address, commands, command_size);
@@ -14069,7 +14069,7 @@ static void test_came_xts7_gpu_draw2d_bitblt_dest_color_key(void)
 
     qtest_memwrite(qts, dest, initial, sizeof(initial));
     command_size = gpu_build_draw2d_bitblt_dest_key(
-        commands, source_address, 32, 5, 0, dest_key, dest_key + 1,
+        commands, source_address, 32, 5, 0, dest_key + 1, dest_key,
         2U << 8, dest, 32, 0x2005, (1U << 20) | 0x0c,
         0, (1U << 16) | 8, 0, (1U << 16) | 8);
     gpu_submit_commands(qts, command_address, commands, command_size);
@@ -14095,6 +14095,140 @@ static void test_came_xts7_gpu_draw2d_bitblt_dest_color_key(void)
     command_size = gpu_build_draw2d_bitblt_dest_key(
         commands, source_address, 32, 5, 0, dest_key, dest_key,
         (2U << 8) | 2U, dest, 32, 0x2005, (1U << 20) | 0x0c,
+        0, (1U << 16) | 8, 0, (1U << 16) | 8);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        g_assert_cmphex(qtest_readl(qts, dest + x * 4), ==, initial[x]);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_draw2d_bitblt_color_key_range(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_KEY_COMMAND_SIZE];
+    uint8_t source[8 * 3 * sizeof(uint32_t)];
+    uint32_t initial[8 * 3];
+    const uint32_t key_low = 0xff00aa55;
+    const uint32_t key_high = 0xff00aa66;
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t source_address = RAM_BASE + 0x6000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    size_t command_size;
+    unsigned int x, y;
+
+    for (y = 0; y < 3; y++) {
+        for (x = 0; x < 8; x++) {
+            uint32_t pixel = 0xff010000 | (y << 8) | x;
+
+            if (y == 1 && x == 2) {
+                pixel = key_low - 1;
+            } else if (y == 1 && x == 3) {
+                pixel = key_low;
+            } else if (y == 1 && x == 4) {
+                pixel = key_high;
+            } else if (y == 1 && x == 5) {
+                pixel = key_high + 1;
+            }
+            stl_le_p(source + (y * 8 + x) * sizeof(uint32_t), pixel);
+            initial[y * 8 + x] = 0xa5a5a5a5;
+        }
+    }
+    qtest_memwrite(qts, source_address, source, sizeof(source));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+
+    command_size = gpu_build_draw2d_bitblt_key(
+        commands, source_address, 32, 5, 0, key_low, key_high,
+        dest, 32, 0x2005, (1U << 20) | 0x0c,
+        (1U << 16) | 1, (2U << 16) | 7,
+        0, (2U << 16) | 8);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (y = 0; y < 3; y++) {
+        for (x = 0; x < 8; x++) {
+            uint32_t pixel = ldl_le_p(source + (y * 8 + x) * 4);
+            bool clipped = y == 1 && x >= 1 && x < 7;
+            uint32_t expected = clipped &&
+                (pixel < key_low || pixel > key_high) ? pixel :
+                initial[y * 8 + x];
+
+            g_assert_cmphex(qtest_readl(qts, dest + (y * 8 + x) * 4), ==,
+                            expected);
+        }
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+
+    qtest_system_reset(qts);
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_bitblt_key(
+        commands, source_address, 32, 5, 0, key_high, key_low,
+        dest, 32, 0x2005, (1U << 20) | 0x0c,
+        0, (1U << 16) | 8, 0, (1U << 16) | 8);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        g_assert_cmphex(qtest_readl(qts, dest + x * 4), ==, initial[x]);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_draw2d_bitblt_dest_color_key_range(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_KEY_COMMAND_SIZE];
+    uint8_t source[8 * 3 * sizeof(uint32_t)];
+    uint32_t initial[8 * 3];
+    const uint32_t key_low = 0xff00aa55;
+    const uint32_t key_high = 0xff00aa66;
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t source_address = RAM_BASE + 0x6000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    size_t command_size;
+    unsigned int x, y;
+
+    for (y = 0; y < 3; y++) {
+        for (x = 0; x < 8; x++) {
+            stl_le_p(source + (y * 8 + x) * sizeof(uint32_t),
+                     0xff100000 | (y << 8) | x);
+            initial[y * 8 + x] = 0xa5a5a5a5;
+        }
+    }
+    initial[1 * 8 + 2] = key_low;
+    initial[1 * 8 + 3] = key_high;
+    initial[1 * 8 + 4] = key_low + 1;
+    initial[1 * 8 + 5] = key_low - 1;
+    initial[1 * 8 + 6] = key_high + 1;
+    initial[1 * 8 + 7] = key_low; /* Outside the clip rectangle. */
+    qtest_memwrite(qts, source_address, source, sizeof(source));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+
+    command_size = gpu_build_draw2d_bitblt_dest_key(
+        commands, source_address, 32, 5, 0, key_low, key_high,
+        2U << 8, dest, 32, 0x2005, (1U << 20) | 0x0c,
+        (1U << 16) | 1, (2U << 16) | 7,
+        0, (2U << 16) | 8);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (y = 0; y < 3; y++) {
+        for (x = 0; x < 8; x++) {
+            bool clipped = y == 1 && x >= 1 && x < 7;
+            bool in_key_range = initial[y * 8 + x] >= key_low &&
+                                initial[y * 8 + x] <= key_high;
+            uint32_t expected = clipped && in_key_range ?
+                ldl_le_p(source + (y * 8 + x) * 4) : initial[y * 8 + x];
+
+            g_assert_cmphex(qtest_readl(qts, dest + (y * 8 + x) * 4), ==,
+                            expected);
+        }
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+
+    qtest_system_reset(qts);
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_bitblt_dest_key(
+        commands, source_address, 32, 5, 0, key_high, key_low,
+        2U << 8, dest, 32, 0x2005, (1U << 20) | 0x0c,
         0, (1U << 16) | 8, 0, (1U << 16) | 8);
     gpu_submit_commands(qts, command_address, commands, command_size);
     for (x = 0; x < ARRAY_SIZE(initial); x++) {
@@ -15243,9 +15377,9 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, GPU2D_DE_SRC_CONFIG, 5);
     qtest_writel(src, GPU2D_DE_PE_TRANSPARENCY, 2U << 8);
     qtest_writel(src, GPU2D_DE_SRC_COLOR_BG, gc320_source_key);
-    qtest_writel(src, GPU2D_DE_SRC_COLOR_KEY_HIGH, gc320_source_key);
+    qtest_writel(src, GPU2D_DE_SRC_COLOR_KEY_HIGH, gc320_source_key + 0x22);
     qtest_writel(src, GPU2D_DE_DEST_COLOR_KEY, gc320_dest_key);
-    qtest_writel(src, GPU2D_DE_DEST_COLOR_KEY_HIGH, gc320_dest_key);
+    qtest_writel(src, GPU2D_DE_DEST_COLOR_KEY_HIGH, gc320_dest_key + 0x11);
     qtest_writel(src, gc880_mtlb + 0x100, gc880_boot_stlb | 1);
     qtest_writel(src, gc880_boot_stlb + 8 * sizeof(uint32_t),
                  gc880_command_address | 5);
@@ -15401,11 +15535,11 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_SRC_COLOR_BG), ==,
                     gc320_source_key);
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_SRC_COLOR_KEY_HIGH), ==,
-                    gc320_source_key);
+                    gc320_source_key + 0x22);
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_DEST_COLOR_KEY), ==,
                     gc320_dest_key);
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_DEST_COLOR_KEY_HIGH), ==,
-                    gc320_dest_key);
+                    gc320_dest_key + 0x11);
     g_assert_cmphex(qtest_readl(dst, dest), ==, 0x55667788);
     g_assert_cmphex(qtest_readl(dst, dest + 4), ==, 0);
     g_assert_cmphex(qtest_readl(dst, dest + 8), ==, 0);
@@ -15765,6 +15899,10 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_draw2d_bitblt_color_key);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt-dest-color-key",
                    test_came_xts7_gpu_draw2d_bitblt_dest_color_key);
+    qtest_add_func("came-xts7/gpu-draw2d-bitblt-color-key-range",
+                   test_came_xts7_gpu_draw2d_bitblt_color_key_range);
+    qtest_add_func("came-xts7/gpu-draw2d-bitblt-dest-color-key-range",
+                   test_came_xts7_gpu_draw2d_bitblt_dest_color_key_range);
     qtest_add_func("came-xts7/gpu-draw2d-r5g6b5-bitblt",
                    test_came_xts7_gpu_draw2d_r5g6b5_bitblt);
     qtest_add_func("came-xts7/gpu-draw2d-r5g6b5-bitblt-reject",
