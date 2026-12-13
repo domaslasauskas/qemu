@@ -714,30 +714,35 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
     uint32_t src_origin_x = src_origin & 0xffff;
     uint32_t src_origin_y = src_origin >> 16;
+    uint32_t format = src_config;
+    uint32_t pixel_bytes = format == GPU_2D_FORMAT_R5G6B5 ? 2 : 4;
     uint32_t src_row_pixels, dest_row_pixels, i;
     uint64_t total_pixels = 0;
     uint64_t src_min = UINT64_MAX, src_max = 0;
     uint64_t dest_min = UINT64_MAX, dest_max = 0;
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
-    if (src_config != GPU_2D_FORMAT_X8R8G8B8 ||
+    if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
+         format != GPU_2D_FORMAT_R5G6B5) ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
         dest_config != ((GPU_2D_BIT_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
-                        GPU_2D_FORMAT_X8R8G8B8) ||
+                        format) ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_SOURCE_COPY ||
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
-        src_stride > 0x3ffff || !src_stride || (src_stride & 31) ||
-        dest_stride > 0x3ffff || !dest_stride || (dest_stride & 31) ||
-        (src & 3) || (dest & 3) ||
+        src_stride > 0x3ffff || !src_stride ||
+        (src_stride & (8 * pixel_bytes - 1)) ||
+        dest_stride > 0x3ffff || !dest_stride ||
+        (dest_stride & (8 * pixel_bytes - 1)) ||
+        (src & (pixel_bytes - 1)) || (dest & (pixel_bytes - 1)) ||
         clip_left > clip_right || clip_top > clip_bottom) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported GC320 DRAW_2D bitblt state\n");
         return false;
     }
 
-    src_row_pixels = src_stride / sizeof(uint32_t);
-    dest_row_pixels = dest_stride / sizeof(uint32_t);
+    src_row_pixels = src_stride / pixel_bytes;
+    dest_row_pixels = dest_stride / pixel_bytes;
     if (clip_right > dest_row_pixels) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: GC320 bitblt clip exceeds destination stride\n");
@@ -779,9 +784,9 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
             return false;
         }
         source_end = (uint64_t)src + (uint64_t)(source_bottom - 1) *
-                     src_stride + (uint64_t)source_right * sizeof(uint32_t);
+                     src_stride + (uint64_t)source_right * pixel_bytes;
         dest_end = (uint64_t)dest + (uint64_t)(bottom - 1) * dest_stride +
-                   (uint64_t)right * sizeof(uint32_t);
+                   (uint64_t)right * pixel_bytes;
         if (source_end > (uint64_t)UINT32_MAX + 1 ||
             dest_end > (uint64_t)UINT32_MAX + 1) {
             qemu_log_mask(LOG_GUEST_ERROR,
@@ -791,11 +796,11 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
 
         src_min = MIN(src_min, (uint64_t)src +
                       (uint64_t)source_top * src_stride +
-                      (uint64_t)source_left * sizeof(uint32_t));
+                      (uint64_t)source_left * pixel_bytes);
         src_max = MAX(src_max, source_end);
         dest_min = MIN(dest_min, (uint64_t)dest +
                        (uint64_t)top * dest_stride +
-                       (uint64_t)left * sizeof(uint32_t));
+                       (uint64_t)left * pixel_bytes);
         dest_max = MAX(dest_max, dest_end);
         total_pixels += rect_pixels;
     }
@@ -818,14 +823,14 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
             uint32_t source_x = src_origin_x + left - rects[i].left;
             uint32_t source_y = src_origin_y + y - rects[i].top;
             hwaddr source_address = (hwaddr)src + (hwaddr)source_y *
-                                    src_stride + (hwaddr)source_x * 4;
+                                    src_stride + (hwaddr)source_x * pixel_bytes;
             hwaddr dest_address = (hwaddr)dest + (hwaddr)y * dest_stride +
-                                  (hwaddr)left * 4;
+                                  (hwaddr)left * pixel_bytes;
 
             while (remaining) {
                 uint32_t pixels_now = MIN(remaining,
-                                          sizeof(pixels) / sizeof(uint32_t));
-                size_t bytes = pixels_now * sizeof(uint32_t);
+                                          sizeof(pixels) / pixel_bytes);
+                size_t bytes = pixels_now * pixel_bytes;
 
                 if (address_space_read(&address_space_memory, source_address,
                                        MEMTXATTRS_UNSPECIFIED, pixels,

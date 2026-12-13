@@ -13598,6 +13598,89 @@ static void test_came_xts7_gpu_draw2d_bitblt(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_draw2d_r5g6b5_bitblt(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_BLIT_COMMAND_SIZE];
+    uint8_t source[8 * 4 * sizeof(uint16_t)];
+    uint16_t initial[8 * 4];
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t source_address = RAM_BASE + 0x6000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    size_t command_size;
+    unsigned int x, y;
+
+    for (y = 0; y < 4; y++) {
+        for (x = 0; x < 8; x++) {
+            stw_le_p(source + (y * 8 + x) * sizeof(uint16_t),
+                     0x5000 | (y << 8) | x);
+        }
+    }
+    memset(initial, 0xa5, sizeof(initial));
+    qtest_memwrite(qts, source_address, source, sizeof(source));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_bitblt(
+        commands, source_address, 16, 4, 1, dest, 16, 0x2004,
+        (1U << 20) | 0x0c, (1U << 16) | 1, (3U << 16) | 6,
+        0, (3U << 16) | 5);
+    g_assert_cmpuint(command_size, ==, sizeof(commands));
+    gpu_submit_commands(qts, command_address, commands, command_size);
+
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_CONFIG), ==, 4);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_CONFIG), ==, 0x2004);
+    for (y = 0; y < 4; y++) {
+        for (x = 0; x < 8; x++) {
+            uint16_t expected = (y >= 1 && y < 3 && x >= 1 && x < 5) ?
+                                (0x5000 | (y << 8) | (x + 1)) : 0xa5a5;
+            g_assert_cmphex(qtest_readw(qts, dest + (y * 8 + x) * 2), ==,
+                            expected);
+        }
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readw(qts, dest + (1 * 8 + 1) * 2), ==,
+                    (0x5000 | (1 << 8) | 2));
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_draw2d_r5g6b5_bitblt_reject(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_BLIT_COMMAND_SIZE];
+    uint16_t initial[8];
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t source_address = RAM_BASE + 0x6000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    size_t command_size;
+    unsigned int i;
+
+    memset(initial, 0xa5, sizeof(initial));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_bitblt(
+        commands, source_address, 16, 4, 0, dest, 16, 0x2005,
+        (1U << 20) | 0x0c, 0, (1U << 16) | 8, 0, (1U << 16) | 4);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < ARRAY_SIZE(initial); i++) {
+        g_assert_cmphex(qtest_readw(qts, dest + i * 2), ==, 0xa5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    qtest_system_reset(qts);
+    command_size = gpu_build_draw2d_bitblt(
+        commands, source_address, 16, 4, 7, dest, 16, 0x2004,
+        (1U << 20) | 0x0c, 0, (1U << 16) | 8, 0, (1U << 16) | 4);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    for (i = 0; i < ARRAY_SIZE(initial); i++) {
+        g_assert_cmphex(qtest_readw(qts, dest + i * 2), ==, 0xa5a5);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_draw2d_bitblt_reject(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -14925,6 +15008,10 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_2d_fe_waitlink);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt",
                    test_came_xts7_gpu_draw2d_bitblt);
+    qtest_add_func("came-xts7/gpu-draw2d-r5g6b5-bitblt",
+                   test_came_xts7_gpu_draw2d_r5g6b5_bitblt);
+    qtest_add_func("came-xts7/gpu-draw2d-r5g6b5-bitblt-reject",
+                   test_came_xts7_gpu_draw2d_r5g6b5_bitblt_reject);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt-reject",
                    test_came_xts7_gpu_draw2d_bitblt_reject);
     qtest_add_func("came-xts7/gpu-draw2d-reject",
