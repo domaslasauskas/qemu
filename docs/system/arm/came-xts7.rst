@@ -69,11 +69,10 @@ The machine-specific connections are:
   to the userspace marker. Read-only target debugfs reports GC880 revision
   ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
   streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8, R5G6B5,
-  and A8R8G8B8 CLEAR rectangles and bounded matching-format source-copy BIT_BLT
-  rectangles into guest RAM. R5G6B5 clear converts the documented BGRA clear
-  word into packed RGB565 pixels. The GC320 WAIT/LINK subset recognizes the
-  captured driver's
-  WAIT(200) followed by a
+  and A8R8G8B8 CLEAR rectangles and bounded matching-format X8R8G8B8, R5G6B5,
+  A8R8G8B8 and YUY2 source-copy BIT_BLT rectangles into guest RAM. R5G6B5 clear
+  converts the documented BGRA word into packed RGB565 pixels. The GC320
+  WAIT/LINK subset recognizes the captured driver's WAIT(200) followed by a
   two-word LINK back to the WAIT address, leaves the DMA pointer parked, and
   reports the driver's idle mask until a replacement LINK resumes the queue.
   Linked segments use bounded prefetch and direct physical command fetch. A
@@ -929,8 +928,12 @@ source-row overruns before any write. It adds no format conversion or new device
 state; the target command stream remains uncaptured.
 Round 225 adds PE1.0 A8R8G8B8 CLEAR and matching-format source-copy BIT_BLT,
 preserving the 32-bit alpha/color word in clipped guest-memory pixels. YUY2
-format code 7 remains unimplemented by this QEMU subset. These format tests do
-establish that the target Linux driver submits these operations.
+CLEAR format code 7 remains unimplemented by this QEMU subset. These format tests
+do not establish that the target Linux driver submits these operations.
+Round 226 adds matching-format YUY2 source-copy ``BIT_BLT`` when horizontal
+source-origin, rectangle and clip edges are even, so each copied span contains
+complete two-pixel 4:2:2 pairs. It copies raw bytes without conversion; YUY2
+CLEAR and captured target workloads remain unsupported or unverified.
 The GC880 front end now fetches command words through its configured 4 KiB or
 64 KiB MTLB/STLB mapping, and follows bounded ``LINK`` commands (opcode 8) to
 successor command segments. LINK's prefetch field counts 64-bit words; all
