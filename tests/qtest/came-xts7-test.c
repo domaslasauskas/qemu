@@ -13141,13 +13141,13 @@ static void gpu_submit_event(QTestState *qts, uint64_t core_base,
     qtest_writel(qts, core_base + 0x658, (1U << 16) | 2);
 }
 
-static size_t gpu_build_gc880_pixel_event(uint8_t *commands, uint32_t event,
-                                          uint32_t delay_state_value)
+static size_t gpu_build_pixel_event(uint8_t *commands, uint32_t event,
+                                    uint32_t delay_state_value)
 {
     uint32_t words[] = {
         (1U << 27) | (1U << 16) | 0xe01,
         (1U << 6) | event,
-        (1U << 27) | (5U << 16) | 0x40,
+        (1U << 27) | (5U << 16) | 0x100,
         delay_state_value,
         delay_state_value,
         delay_state_value,
@@ -13170,10 +13170,12 @@ static void test_came_xts7_gpu_event_irq(void)
     const uint64_t gc320_command = RAM_BASE + 0x1000;
     const uint64_t gc880_command = RAM_BASE + 0x2000;
     uint8_t gc880_pixel_commands[40] = { 0 };
+    uint8_t gc320_pixel_commands[40] = { 0 };
     uint8_t gc880_short_delay[sizeof(uint32_t) * 6] = { 0 };
     const uint32_t event_bit = 1U << 5;
     const uint32_t gc880_event_bit = 1U << 29;
     size_t gc880_pixel_size;
+    size_t gc320_pixel_size;
     uint32_t dma_before_invalid_event;
 
     qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
@@ -13183,6 +13185,7 @@ static void test_came_xts7_gpu_event_irq(void)
     g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ENABLE), ==, 0);
     /* This compatibility value selects the captured HAL's five-word delay. */
     g_assert_cmphex(qtest_readl(qts, GPU3D_CHIP_MINOR_FEATURES1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_2D_BASE + 0x038), ==, 0);
     g_assert_false(qtest_get_irq(qts, 9));
     g_assert_false(qtest_get_irq(qts, 10));
 
@@ -13232,7 +13235,7 @@ static void test_came_xts7_gpu_event_irq(void)
     g_assert_false(qtest_get_irq(qts, 9));
 
     /* MinorFeatures1[3] == 0 makes the HAL append five zero state words. */
-    gc880_pixel_size = gpu_build_gc880_pixel_event(
+    gc880_pixel_size = gpu_build_pixel_event(
         gc880_pixel_commands, 29, 0);
     qtest_memwrite(qts, gc880_command, gc880_pixel_commands,
                    gc880_pixel_size);
@@ -13248,7 +13251,7 @@ static void test_came_xts7_gpu_event_irq(void)
 
     /* Nonzero delay data is rejected and does not complete END. */
     dma_before_invalid_event = qtest_readl(qts, GPU3D_FE_DMA_ADDRESS);
-    gc880_pixel_size = gpu_build_gc880_pixel_event(
+    gc880_pixel_size = gpu_build_pixel_event(
         gc880_pixel_commands, 29, 1);
     qtest_memwrite(qts, gc880_command, gc880_pixel_commands,
                    gc880_pixel_size);
@@ -13265,7 +13268,7 @@ static void test_came_xts7_gpu_event_irq(void)
     /* The spacing range rejects a one-state packet even when its data is 0. */
     stl_le_p(gc880_short_delay, (1U << 27) | (1U << 16) | 0xe01);
     stl_le_p(gc880_short_delay + 4, (1U << 6) | 29);
-    stl_le_p(gc880_short_delay + 8, (1U << 27) | (1U << 16) | 0x40);
+    stl_le_p(gc880_short_delay + 8, (1U << 27) | (1U << 16) | 0x100);
     stl_le_p(gc880_short_delay + 16, 2U << 27);
     dma_before_invalid_event = qtest_readl(qts, GPU3D_FE_DMA_ADDRESS);
     qtest_memwrite(qts, gc880_command, gc880_short_delay,
@@ -13281,10 +13284,10 @@ static void test_came_xts7_gpu_event_irq(void)
     g_assert_false(qtest_get_irq(qts, 9));
 
     /* The spacing range rejects a five-state packet at the wrong index. */
-    gc880_pixel_size = gpu_build_gc880_pixel_event(
+    gc880_pixel_size = gpu_build_pixel_event(
         gc880_pixel_commands, 29, 0);
     stl_le_p(gc880_pixel_commands + 8,
-             (1U << 27) | (5U << 16) | 0x41);
+             (1U << 27) | (5U << 16) | 0x101);
     dma_before_invalid_event = qtest_readl(qts, GPU3D_FE_DMA_ADDRESS);
     qtest_memwrite(qts, gc880_command, gc880_pixel_commands,
                    gc880_pixel_size);
@@ -13298,11 +13301,26 @@ static void test_came_xts7_gpu_event_irq(void)
                     gc880_event_bit);
     g_assert_false(qtest_get_irq(qts, 9));
 
-    /* GC320 has no pixel destination in this modeled subset. */
-    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
-                     (1U << 6) | 3);
+    /* The HAL's padded pixel event completes and latches while masked. */
+    gc320_pixel_size = gpu_build_pixel_event(
+        gc320_pixel_commands, 3, 0);
+    qtest_memwrite(qts, gc320_command, gc320_pixel_commands,
+                   gc320_pixel_size);
+    qtest_writel(qts, GPU2D_FE_COMMAND_ADDRESS, gc320_command);
+    qtest_writel(qts, GPU2D_FE_CONTROL,
+                 (1U << 16) | (gc320_pixel_size / 8));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    gc320_command + gc320_pixel_size);
     g_assert_false(qtest_get_irq(qts, 10));
-    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 3);
+    g_assert_true(qtest_get_irq(qts, 10));
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 3);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==,
+                    1U << 3);
+    g_assert_false(qtest_get_irq(qts, 10));
 
     /* Reserved EVENT payload bits are rejected without latching status. */
     dma_before_invalid_event = qtest_readl(qts, GPU2D_FE_DMA_ADDRESS);
@@ -13314,7 +13332,13 @@ static void test_came_xts7_gpu_event_irq(void)
     g_assert_false(qtest_get_irq(qts, 10));
 
     qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 5);
-    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command, (1U << 5) | 5);
+    gc320_pixel_size = gpu_build_pixel_event(
+        gc320_pixel_commands, 5, 0);
+    qtest_memwrite(qts, gc320_command, gc320_pixel_commands,
+                   gc320_pixel_size);
+    qtest_writel(qts, GPU2D_FE_COMMAND_ADDRESS, gc320_command);
+    qtest_writel(qts, GPU2D_FE_CONTROL,
+                 (1U << 16) | (gc320_pixel_size / 8));
     g_assert_true(qtest_get_irq(qts, 10));
     qtest_writel(qts, GPU3D_IRQ_ENABLE, gc880_event_bit);
     gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_command,
@@ -15471,6 +15495,7 @@ static void test_came_xts7_gpu_migration(void)
     uint8_t gc880_gate_event[16] = { 0 };
     uint8_t gc320_waitlink[16] = { 0 };
     uint8_t gc320_end[8] = { 0 };
+    uint8_t gc320_pixel_commands[40] = { 0 };
     const uint64_t gc320_irq_command = RAM_BASE + 0xb000;
     const uint32_t gc320_dest_key = 0xff00aa55;
     uint8_t source[2 * sizeof(uint32_t)];
@@ -15494,6 +15519,7 @@ static void test_came_xts7_gpu_migration(void)
     size_t command_size;
     size_t gc880_command_size;
     size_t gc880_pixel_size;
+    size_t gc320_pixel_size;
 
     fd = g_file_open_tmp("came-xts7-gpu-migration-XXXXXX", &path, NULL);
     g_assert_cmpint(fd, >=, 0);
@@ -15558,7 +15584,7 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(src, GPU3D_FE_DMA_ADDRESS), ==,
                     gc880_virtual_address);
     qtest_writel(src, GPU3D_IRQ_ENABLE, 1U << 29);
-    gc880_pixel_size = gpu_build_gc880_pixel_event(
+    gc880_pixel_size = gpu_build_pixel_event(
         gc880_pixel_commands, 29, 0);
     qtest_memwrite(src, gc880_page1, gc880_pixel_commands,
                    gc880_pixel_size);
@@ -15592,8 +15618,15 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
     qtest_writel(src, IMX6_GPU_2D_BASE + 0x418, 0x90a0b0c0);
     qtest_writel(src, GPU2D_IRQ_ENABLE, 1U << 29);
-    gpu_submit_event(src, IMX6_GPU_2D_BASE, gc320_irq_command,
-                     (1U << 5) | 29);
+    gc320_pixel_size = gpu_build_pixel_event(
+        gc320_pixel_commands, 29, 0);
+    qtest_memwrite(src, gc320_irq_command, gc320_pixel_commands,
+                   gc320_pixel_size);
+    qtest_writel(src, GPU2D_FE_COMMAND_ADDRESS, gc320_irq_command);
+    qtest_writel(src, GPU2D_FE_CONTROL,
+                 (1U << 16) | (gc320_pixel_size / 8));
+    g_assert_cmphex(qtest_readl(src, GPU2D_FE_DMA_ADDRESS), ==,
+                    gc320_irq_command + gc320_pixel_size);
     g_assert_true(qtest_get_irq(src, 10));
     g_assert_true(qtest_get_irq(src, 9));
     /* Keep the independently parked GC320 queue state unchanged as well. */

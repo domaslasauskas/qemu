@@ -50,7 +50,7 @@
 #define GPU_FE_EVENT_ID_MASK         0x1f
 #define GPU_FE_EVENT_DEST_COMMAND    (1U << 5)
 #define GPU_FE_EVENT_DEST_PIXEL      (1U << 6)
-#define GPU_FE_EVENT_DELAY_STATE_BASE 0x0100
+#define GPU_FE_EVENT_DELAY_STATE_BASE 0x0400
 #define GPU_FE_EVENT_DELAY_STATE_COUNT 5
 #define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
 #define GPU_FE_3D_MMU_CONFIGURATION 0x0184
@@ -247,12 +247,6 @@ static bool imx6_gpu_event(IMX6GPUCore *core, uint32_t value)
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported EVENT value 0x%08x\n", value);
         return false;
-    }
-
-    if (destination == GPU_FE_EVENT_DEST_PIXEL && core->index != 0) {
-        qemu_log_mask(LOG_UNIMP,
-                      "imx6-gpu: GC320 pixel event destination is unsupported\n");
-        return true;
     }
 
     s->regs[core->index][GPU_REG_IRQ_ACKNOWLEDGE / sizeof(uint32_t)] |=
@@ -1187,6 +1181,17 @@ static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
         return imx6_gpu_event(core, value);
     }
 
+    if (offset >= GPU_FE_EVENT_DELAY_STATE_BASE &&
+        offset < GPU_FE_EVENT_DELAY_STATE_BASE +
+                 GPU_FE_EVENT_DELAY_STATE_COUNT * sizeof(uint32_t)) {
+        if (value) {
+            return false;
+        }
+        s->regs[core->index][offset / sizeof(uint32_t)] = value;
+        trace_imx6_gpu_register_write(core->index, offset, value);
+        return true;
+    }
+
     if ((offset & 3) || offset < GPU_FE_STATE_BASE ||
         offset >= GPU_FE_STATE_END) {
         return false;
@@ -1211,6 +1216,9 @@ static bool imx6_gpu_gc320_state_valid(uint32_t header, hwaddr offset,
     }
     if (offset == GPU_FE_EVENT_STATE_OFFSET) {
         return count == 1;
+    }
+    if (offset == GPU_FE_EVENT_DELAY_STATE_BASE) {
+        return count == GPU_FE_EVENT_DELAY_STATE_COUNT;
     }
     return offset >= GPU_FE_STATE_BASE &&
            offset + count * sizeof(uint32_t) <= GPU_FE_STATE_END;
