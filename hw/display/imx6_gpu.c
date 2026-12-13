@@ -85,6 +85,7 @@
 #define GPU_2D_CLEAR_PIXEL_HIGH      0x1274
 #define GPU_2D_ALPHA_CONTROL         0x127c
 #define GPU_2D_FORMAT_MASK           0x1f
+#define GPU_2D_FORMAT_R5G6B5         4
 #define GPU_2D_FORMAT_X8R8G8B8       5
 #define GPU_2D_COMMAND_SHIFT         12
 #define GPU_2D_COMMAND_MASK          0xf
@@ -584,16 +585,20 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     uint32_t clip_right = clip_br & 0x7fff;
     uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
     uint32_t color = regs[GPU_2D_CLEAR_PIXEL_LOW / 4];
+    uint32_t format = config & GPU_2D_FORMAT_MASK;
+    uint32_t pixel_bytes = format == GPU_2D_FORMAT_R5G6B5 ? 2 : 4;
+    uint32_t pixel = color;
     uint32_t row_pixels, i;
     uint64_t total_pixels = 0;
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
-    if ((config & GPU_2D_FORMAT_MASK) != GPU_2D_FORMAT_X8R8G8B8 ||
+    if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
+         format != GPU_2D_FORMAT_R5G6B5) ||
         command != GPU_2D_CLEAR_COMMAND ||
         (config & ~(GPU_2D_FORMAT_MASK | (GPU_2D_COMMAND_MASK <<
                                           GPU_2D_COMMAND_SHIFT))) ||
-        stride > 0x3ffff || !stride || (stride & 31) ||
-        (dest & 3) ||
+        stride > 0x3ffff || !stride || (stride & (8 * pixel_bytes - 1)) ||
+        (dest & (pixel_bytes - 1)) ||
         regs[GPU_2D_CLEAR_BYTE_MASK / 4] != 0xff ||
         regs[GPU_2D_CLEAR_PIXEL_HIGH / 4] != color ||
         clip_left > clip_right || clip_top > clip_bottom) {
@@ -602,7 +607,7 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
         return false;
     }
 
-    row_pixels = stride / sizeof(uint32_t);
+    row_pixels = stride / pixel_bytes;
     if (clip_right > row_pixels) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: GC320 DRAW_2D clip exceeds destination stride\n");
@@ -633,7 +638,7 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
             return false;
         }
         if ((uint64_t)dest + (uint64_t)(bottom - 1) * stride +
-            (uint64_t)right * sizeof(uint32_t) >
+            (uint64_t)right * pixel_bytes >
             (uint64_t)UINT32_MAX + 1) {
             qemu_log_mask(LOG_GUEST_ERROR,
                           "imx6-gpu: GC320 DRAW_2D destination wraps\n");
@@ -642,9 +647,16 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
         total_pixels += rect_pixels;
     }
 
-    stl_le_p(pixels, color);
-    for (i = sizeof(uint32_t); i < sizeof(pixels); i += sizeof(uint32_t)) {
-        memcpy(pixels + i, pixels, sizeof(uint32_t));
+    if (pixel_bytes == 2) {
+        pixel = (((color >> 19) & 0x1f) << 11) |
+                (((color >> 10) & 0x3f) << 5) |
+                ((color >> 3) & 0x1f);
+        stw_le_p(pixels, pixel);
+    } else {
+        stl_le_p(pixels, pixel);
+    }
+    for (i = pixel_bytes; i < sizeof(pixels); i += pixel_bytes) {
+        memcpy(pixels + i, pixels, pixel_bytes);
     }
 
     for (i = 0; i < count; i++) {
@@ -657,12 +669,12 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
         for (y = top; y < bottom && left < right; y++) {
             uint32_t remaining = right - left;
             hwaddr address = (hwaddr)dest + (hwaddr)y * stride +
-                             (hwaddr)left * sizeof(uint32_t);
+                             (hwaddr)left * pixel_bytes;
 
             while (remaining) {
                 uint32_t pixels_now = MIN(remaining,
-                                          sizeof(pixels) / sizeof(uint32_t));
-                size_t bytes = pixels_now * sizeof(uint32_t);
+                                          sizeof(pixels) / pixel_bytes);
+                size_t bytes = pixels_now * pixel_bytes;
 
                 if (address_space_write(&address_space_memory, address,
                                        MEMTXATTRS_UNSPECIFIED, pixels,

@@ -68,9 +68,11 @@ The machine-specific connections are:
   retained initialization-register writes so the GPU-enabled kernel can boot
   to the userspace marker. Read-only target debugfs reports GC880 revision
   ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
-  streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8 CLEAR
-  rectangles and bounded source-copy BIT_BLT rectangles into guest RAM. Its
-  WAIT/LINK subset recognizes the captured driver's WAIT(200) followed by a
+  streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8 and R5G6B5
+  CLEAR rectangles and bounded X8R8G8B8 source-copy BIT_BLT rectangles into
+  guest RAM. R5G6B5 clear converts the documented BGRA clear word to packed
+  RGB565 pixels. The GC320 WAIT/LINK subset recognizes the captured driver's
+  WAIT(200) followed by a
   two-word LINK back to the WAIT address, leaves the DMA pointer parked, and
   reports the driver's idle mask until a replacement LINK resumes the queue.
   Linked segments use bounded prefetch and direct physical command fetch. A
@@ -908,8 +910,11 @@ loaded state is visible through the GC320 register window. Round 209 adds the
 FE ``DRAW_2D`` rectangle packet and a bounded solid-clear operation for clipped,
 linear X8R8G8B8 destination pixels in guest RAM. It requires the PE1.0 clear
 byte mask to select every byte and both clear-pattern words to match;
-unsupported formats and state are rejected. Qtests cover pixel writes,
-clip/sentinel behavior, unsupported state, reset and migration. These qtests do
+unsupported formats and state are rejected. Round 223 adds PE1.0 R5G6B5
+rectangle clear with 16-bit guest-memory writes, clipping and the same bounded
+pixel budget; it leaves other formats unsupported. Qtests cover both pixel
+formats, clip/sentinel behavior, unsupported state, reset and migration of the
+existing GPU state. These qtests do
 not prove that the captured Linux userspace submits these commands. Round 210
 adds a bounded GC320 ``BIT_BLT`` source-copy subset: clipped linear X8R8G8B8
 rectangles copy from an absolute source origin with the PE1.0 ROP2 source-copy
