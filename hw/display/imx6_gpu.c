@@ -761,24 +761,29 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
     uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
     uint32_t row_pixels;
     uint32_t color = regs[GPU_2D_PATTERN_FG_COLOR / 4];
+    uint32_t pixel_bytes = format == GPU_2D_FORMAT_R5G6B5 ? 2 : 4;
+    uint32_t pixel = color;
     uint64_t total_steps = 0;
     unsigned int i;
 
-    if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
+    if ((format != GPU_2D_FORMAT_R5G6B5 &&
+         format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||
         config != ((GPU_2D_LINE_COMMAND << GPU_2D_COMMAND_SHIFT) | format) ||
         regs[GPU_2D_PATTERN_CONFIG / 4] != format ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_PATTERN_COPY ||
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
-        stride > 0x3ffff || !stride || (stride & 31) || (dest & 3) ||
+        stride > 0x3ffff || !stride ||
+        (stride & (8 * pixel_bytes - 1)) ||
+        (dest & (pixel_bytes - 1)) ||
         clip_left > clip_right || clip_top > clip_bottom) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported GC320 DRAW_2D line state\n");
         return false;
     }
 
-    row_pixels = stride / sizeof(uint32_t);
+    row_pixels = stride / pixel_bytes;
     if (clip_right > row_pixels) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: GC320 line clip exceeds destination stride\n");
@@ -812,7 +817,7 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
             if ((uint32_t)x >= clip_left && (uint32_t)x < clip_right &&
                 (uint32_t)y >= clip_top && (uint32_t)y < clip_bottom &&
                 (uint64_t)dest + (uint64_t)y * stride +
-                ((uint64_t)x + 1) * sizeof(uint32_t) >
+                ((uint64_t)x + 1) * pixel_bytes >
                 (uint64_t)UINT32_MAX + 1) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: GC320 line destination wraps\n");
@@ -836,6 +841,12 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
         }
     }
 
+    if (pixel_bytes == 2) {
+        pixel = (((color >> 19) & 0x1f) << 11) |
+                (((color >> 10) & 0x3f) << 5) |
+                ((color >> 3) & 0x1f);
+    }
+
     for (i = 0; i < count; i++) {
         int32_t x = lines[i].left;
         int32_t y = lines[i].top;
@@ -852,14 +863,18 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
         for (step = 0; step < pixels; step++) {
             if ((uint32_t)x >= clip_left && (uint32_t)x < clip_right &&
                 (uint32_t)y >= clip_top && (uint32_t)y < clip_bottom) {
-                uint8_t pixel[sizeof(uint32_t)];
                 hwaddr address = (hwaddr)dest + (hwaddr)y * stride +
-                                 (hwaddr)x * sizeof(uint32_t);
+                                 (hwaddr)x * pixel_bytes;
+                uint8_t pixel_data[sizeof(uint32_t)];
 
-                stl_le_p(pixel, color);
+                if (pixel_bytes == 2) {
+                    stw_le_p(pixel_data, pixel);
+                } else {
+                    stl_le_p(pixel_data, pixel);
+                }
                 if (address_space_write(&address_space_memory, address,
-                                        MEMTXATTRS_UNSPECIFIED, pixel,
-                                        sizeof(pixel)) != MEMTX_OK) {
+                                        MEMTXATTRS_UNSPECIFIED, pixel_data,
+                                        pixel_bytes) != MEMTX_OK) {
                     qemu_log_mask(LOG_GUEST_ERROR,
                                   "imx6-gpu: GC320 line memory write failed\n");
                     return false;

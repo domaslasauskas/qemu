@@ -991,15 +991,19 @@ adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
 prove a successful Linux GPU workload or 3D rendering.
 Visible display output and full 3D acceleration remain separate open goals.
 Round 230 adds bounded GC320 PE1.0 ``LINE`` drawing for solid X8R8G8B8 and
-A8R8G8B8 colors. The FE ``DRAW_2D`` packet supplies start and end coordinates;
-the model applies integer Bresenham stepping, omits the end point, clips each
-pixel against the programmed rectangle, and writes the resulting color to
+A8R8G8B8 colors; Round 236 adds R5G6B5 output using the same foreground-color
+conversion as the tested CLEAR path. The FE ``DRAW_2D`` packet supplies start
+and end coordinates; the model applies integer Bresenham stepping, omits the
+end point, clips each pixel against the programmed rectangle, and writes the
+resulting color to
 guest RAM. This subset accepts only the solid-pattern ROP2 copy configuration.
 Other formats, patterned lines, ROP4, blending and rotated/tiled surfaces remain
-unsupported. The focused qtest checks a clipped diagonal and horizontal line,
-untouched sentinel pixels, FE completion, and rejection of an unsupported
-format before any write. It does not show that the captured Linux driver submits
-LINE commands. AC5, visible output and full 3D acceleration remain open.
+unsupported. Focused qtests check clipped 32-bit and R5G6B5 lines, exact pixel
+values, clipping, endpoint exclusion, FE completion, and rejection of YUY2 LINE
+before any write. The tests do not establish that the captured Linux driver
+submits LINE commands. The 32-bit qtest checks clipped diagonal and horizontal
+lines; the R5G6B5 qtest checks exact packed output and unsupported-format
+rejection. AC5, visible output and full 3D acceleration remain open.
 Round 231 adds PE2.0 source color-key transparency to the bounded 32-bit
 X8R8G8B8/A8R8G8B8 ``BIT_BLT`` path. The ``PE_TRANSPARENCY`` source selector
 uses KEY mode with an equal low/high
