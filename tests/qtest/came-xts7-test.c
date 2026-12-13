@@ -154,8 +154,12 @@
 #define ANATOP_PLL4_AUDIO_NUM (ANATOP_BASE + 0x80)
 #define ANATOP_PLL4_AUDIO_DENOM (ANATOP_BASE + 0x90)
 #define ANATOP_PFD_480 (ANATOP_BASE + 0xf0)
+#define ANATOP_PLL_USB1 (ANATOP_BASE + 0x10)
 #define ANATOP_MISC2 (ANATOP_BASE + 0x170)
 #define ANATOP_PFD_528 (ANATOP_BASE + 0x100)
+#define ANATOP_PFD1_FRAC_SHIFT 8
+#define ANATOP_PFD1_FRAC_MASK (0x3fU << ANATOP_PFD1_FRAC_SHIFT)
+#define ANATOP_PFD1_GATE (1U << 15)
 #define ANATOP_PFD_528_SET (ANATOP_BASE + 0x104)
 #define ANATOP_PFD_528_CLR (ANATOP_BASE + 0x108)
 #define ANATOP_PFD_528_TOG (ANATOP_BASE + 0x10c)
@@ -13924,23 +13928,129 @@ static void test_came_xts7_gpu_clock_reset(void)
     const uint64_t gc880_wait = RAM_BASE + 0x3000;
     const uint64_t gc880_retry = RAM_BASE + 0x4000;
     const uint64_t gc320_command = RAM_BASE + 0x2000;
+    const uint64_t gpu2d_sources[] = {
+        264000000, 480000000, 352000000, (480000000ULL * 18) / 17,
+    };
+    const uint64_t gpu3d_sources[] = {
+        528000000, 480000000, 594000000, 396000000,
+    };
     uint8_t gc880_waitlink[16] = { 0 };
+    uint32_t cbcmr;
+    unsigned int selector;
     uint32_t scr;
 
+    /* Silicon reset selects the PLL2 bypass source and PLL3 bypass. */
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ((24000000ULL * 18) / 17));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ((24000000ULL * 18) / 16));
+    qtest_writel(qts, ANATOP_PLL_USB1,
+                 (qtest_readl(qts, ANATOP_PLL_USB1) & ~(1U << 16)) |
+                 (1U << 12));
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(594000000));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ((480000000ULL * 18) / 17));
+
+    /* Each 2-bit selector is live; every encoded Solo parent is covered. */
+    cbcmr = qtest_readl(qts, CCM_CBCMR);
+    for (selector = 0; selector < ARRAY_SIZE(gpu2d_sources); selector++) {
+        uint32_t programmed = (cbcmr & ~(3U << 8)) | (selector << 8);
+
+        qtest_writel(qts, CCM_CBCMR, programmed);
+        g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH),
+                         ==, CLOCK_PERIOD_FROM_HZ(gpu2d_sources[selector]));
+    }
+    for (selector = 0; selector < ARRAY_SIZE(gpu3d_sources); selector++) {
+        uint32_t programmed = (cbcmr & ~(3U << 4)) | (selector << 4);
+
+        qtest_writel(qts, CCM_CBCMR, programmed);
+        g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH),
+                         ==, CLOCK_PERIOD_FROM_HZ(gpu3d_sources[selector]));
+    }
+
+    qtest_system_reset(qts);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ((24000000ULL * 18) / 17));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ((24000000ULL * 18) / 16));
+    qtest_writel(qts, ANATOP_PLL_USB1,
+                 (qtest_readl(qts, ANATOP_PLL_USB1) & ~(1U << 16)) |
+                 (1U << 12));
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+
+    cbcmr = qtest_readl(qts, CCM_CBCMR);
+    cbcmr &= ~((3U << 8) | (7U << 29) | (3U << 4) | (7U << 26));
+    cbcmr |= (2U << 8) | (2U << 4);
+    qtest_writel(qts, CCM_CBCMR, cbcmr);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(352000000));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(594000000));
+
+    cbcmr |= (1U << 29) | (1U << 26);
+    qtest_writel(qts, CCM_CBCMR, cbcmr);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(176000000));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(297000000));
+
+    qtest_writel(qts, ANATOP_PFD_528,
+                 (qtest_readl(qts, ANATOP_PFD_528) &
+                  ~ANATOP_PFD1_FRAC_MASK) | (18U << ANATOP_PFD1_FRAC_SHIFT));
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(264000000));
+
+    cbcmr &= ~((7U << 29) | (7U << 26));
+    qtest_writel(qts, CCM_CBCMR, cbcmr);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(352000000));
     g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
                      CLOCK_PERIOD_FROM_HZ(528000000));
-    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 16) | (1U << 13) | 1U);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(24000000));
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | (1U << 12) | 1U);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==, 0);
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
                      CLOCK_PERIOD_FROM_HZ(528000000));
     qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
     qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
     qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 29);
+
+    /* A selected PFD gate also stalls FE work until the guest reopens it. */
+    qtest_writel(qts, ANATOP_PFD_528,
+                 qtest_readl(qts, ANATOP_PFD_528) | ANATOP_PFD1_GATE);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==, 0);
+    gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_wait,
+                     (1U << 5) | 29);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 9));
+    qtest_writel(qts, ANATOP_PFD_528,
+                 qtest_readl(qts, ANATOP_PFD_528) & ~ANATOP_PFD1_GATE);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
+    gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_retry,
+                     (1U << 5) | 29);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    gc880_retry + 16);
+    g_assert_true(qtest_get_irq(qts, 9));
+    (void)qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE);
 
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) &
                  ~(3U << 26));
     g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), ==, 0);
     gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_command,
                      (1U << 5) | 29);
-    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    gc880_retry + 16);
     g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 0);
     g_assert_false(qtest_get_irq(qts, 9));
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) | (3U << 26));
@@ -13986,7 +14096,7 @@ static void test_came_xts7_gpu_clock_reset(void)
     g_assert_false(qtest_get_irq(qts, 10));
     qtest_writel(qts, CCM_CCGR1, qtest_readl(qts, CCM_CCGR1) | (3U << 24));
     g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), ==,
-                     CLOCK_PERIOD_FROM_HZ(528000000));
+                     CLOCK_PERIOD_FROM_HZ(352000000));
     gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
                      (1U << 5) | 29);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
@@ -14058,6 +14168,7 @@ static void test_came_xts7_gpu_migration(void)
     const uint32_t gc880_virtual_address = 0x40000000;
     const uint64_t source_address = RAM_BASE + 0x6000;
     const uint64_t dest = RAM_BASE + 0x4000;
+    uint32_t cbcmr;
     size_t command_size;
     size_t gc880_command_size;
     size_t gc880_pixel_size;
@@ -14073,6 +14184,8 @@ static void test_came_xts7_gpu_migration(void)
     qtest_irq_intercept_in(src, IMX6_GIC_QOM_PATH);
     qtest_irq_intercept_in(dst, IMX6_GIC_QOM_PATH);
 
+    qtest_writel(src, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
     stl_le_p(source, 0x11223344);
     stl_le_p(source + sizeof(uint32_t), 0x55667788);
     qtest_memwrite(src, source_address, source, sizeof(source));
@@ -14162,6 +14275,22 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, GPU2D_FE_CONTROL, (1U << 16) | 2);
     g_assert_cmphex(qtest_readl(src, GPU2D_FE_DMA_ADDRESS), ==,
                     gc320_wait_address);
+    qtest_writel(src, ANATOP_PFD_528,
+                 (qtest_readl(src, ANATOP_PFD_528) &
+                  ~ANATOP_PFD1_FRAC_MASK) | (18U << ANATOP_PFD1_FRAC_SHIFT));
+    qtest_writel(src, ANATOP_PLL_USB1,
+                 (qtest_readl(src, ANATOP_PLL_USB1) & ~(1U << 16)) |
+                 (1U << 12));
+    qtest_writel(src, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+    cbcmr = qtest_readl(src, CCM_CBCMR);
+    cbcmr &= ~((3U << 8) | (7U << 29) | (3U << 4) | (7U << 26));
+    cbcmr |= (2U << 8) | (2U << 4);
+    qtest_writel(src, CCM_CBCMR, cbcmr);
+    g_assert_cmpuint(qtest_clock_period(src, GPU3D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(528000000));
+    g_assert_cmpuint(qtest_clock_period(src, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(352000000));
     qtest_writel(src, CCM_CCGR1, qtest_readl(src, CCM_CCGR1) &
                  ~(3U << 26));
     pcf8563_migrate(src, dst, uri);
@@ -14187,6 +14316,20 @@ static void test_came_xts7_gpu_migration(void)
                     (7U << 8) | 1U);
     g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
                     gc880_virtual_address);
+    g_assert_cmphex(qtest_readl(dst, CCM_CBCMR) &
+                    ((3U << 8) | (7U << 29) | (3U << 4) | (7U << 26)), ==,
+                    cbcmr &
+                    ((3U << 8) | (7U << 29) | (3U << 4) | (7U << 26)));
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PFD_528) &
+                    ANATOP_PFD1_FRAC_MASK, ==, 18U << ANATOP_PFD1_FRAC_SHIFT);
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PLL_USB1) &
+                    ((1U << 16) | (1U << 13) | (1U << 12)), ==,
+                    qtest_readl(src, ANATOP_PLL_USB1) &
+                    ((1U << 16) | (1U << 13) | (1U << 12)));
+    g_assert_cmphex(qtest_readl(dst, ANATOP_PLL2_CTRL_ADDR) &
+                    ((1U << 16) | (1U << 13) | (1U << 12)), ==,
+                    qtest_readl(src, ANATOP_PLL2_CTRL_ADDR) &
+                    ((1U << 16) | (1U << 13) | (1U << 12)));
     g_assert_cmphex(qtest_readl(dst, CCM_CCGR1) & (3U << 26), ==, 0);
     g_assert_cmpuint(qtest_clock_period(dst, GPU3D_CCM_CLOCK_QOM_PATH), ==, 0);
     g_assert_cmphex(qtest_readl(dst, GPU3D_IDLE), ==, 0xff);
@@ -14218,6 +14361,8 @@ static void test_came_xts7_gpu_migration(void)
                  qtest_readl(dst, CCM_CCGR1) | (3U << 26));
     g_assert_cmpuint(qtest_clock_period(dst, GPU3D_CCM_CLOCK_QOM_PATH), ==,
                      CLOCK_PERIOD_FROM_HZ(528000000));
+    g_assert_cmpuint(qtest_clock_period(dst, GPU2D_CCM_CLOCK_QOM_PATH), ==,
+                     CLOCK_PERIOD_FROM_HZ(352000000));
     qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS,
                  gc880_virtual_address + 0x2000);
     qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 2);

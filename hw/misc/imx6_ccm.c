@@ -233,38 +233,55 @@ static const char *imx6_analog_reg_name(uint32_t reg)
 #define CKIH_FREQ 24000000 /* 24MHz crystal input */
 #define PLL_ENABLE      (1U << 13)
 #define PLL3_POWER      (1U << 12)
+#define PLL2_POWERDOWN  (1U << 12)
 #define PLL_AUDIO_POWERDOWN (1U << 12)
 #define PLL_BYPASS      (1U << 16)
 #define PLL_BYPASS_SRC_SHIFT 14
 #define SSI1_CLK_SEL_SHIFT 10
 #define SSI1_CLK_PRED_SHIFT 6
 #define SSI1_CLK_PODF_SHIFT 0
+#define AXI_SEL_SHIFT 6
+#define AXI_ALT_SEL_SHIFT 7
+#define AXI_PODF_SHIFT 16
+#define MMDC_CH0_AXI_PODF_SHIFT 19
+#define GPU2D_CORE_SEL_SHIFT 8
+#define GPU2D_CORE_PODF_SHIFT 29
+#define GPU3D_CORE_SEL_SHIFT 4
+#define GPU3D_CORE_PODF_SHIFT 26
+#define PFD1_FRAC_SHIFT 8
 #define PFD3_FRAC_SHIFT 24
+#define PFD1_GATE (1U << 15)
 #define PFD2_GATE      (1U << 23)
 #define PFD3_GATE      (1U << 31)
 #define PLL_AUDIO_NUM_MASK 0x3fffffff
 #define PLL_AUDIO_DENOM_MASK 0x3fffffff
 #define PLL_AUDIO_DIV_MSB (1U << 23)
 #define PLL_AUDIO_DIV_LSB (1U << 15)
-#define IMX6_GPU_CORE_HZ 528000000
-
 static int imx6_ccm_post_load(void *opaque, int version_id);
 
 static void imx6_ccm_update_ssi1(IMX6CCMState *s, bool propagate);
 static bool imx6_ccm_clock_gate_enabled(uint32_t ccgr, unsigned int shift);
+static uint64_t imx6_ccm_get_gpu2d_core_clk(IMX6CCMState *s);
+static uint64_t imx6_ccm_get_gpu3d_core_clk(IMX6CCMState *s);
 
 static void imx6_ccm_update_gpu_core_clocks(IMX6CCMState *s, bool propagate)
 {
     uint32_t ccgr1 = s->ccm[CCM_CCGR1];
     Clock *clocks[] = { s->gpu2d_core_clk, s->gpu3d_core_clk };
     unsigned int shifts[] = { 24, 26 };
+    uint64_t freqs[] = {
+        imx6_ccm_get_gpu2d_core_clk(s),
+        imx6_ccm_get_gpu3d_core_clk(s),
+    };
     unsigned int i;
 
     for (i = 0; i < ARRAY_SIZE(clocks); i++) {
-        uint64_t period = imx6_ccm_clock_gate_enabled(ccgr1, shifts[i]) ?
-                          CLOCK_PERIOD_FROM_HZ(IMX6_GPU_CORE_HZ) : 0;
+        uint64_t freq = imx6_ccm_clock_gate_enabled(ccgr1, shifts[i]) ?
+                        freqs[i] : 0;
+        uint64_t period = CLOCK_PERIOD_FROM_HZ(freq);
 
         clock_set(clocks[i], period);
+        trace_imx6_ccm_gpu_core_clock(i, freq);
         if (propagate) {
             /* Force the restored gate level into connected clock inputs. */
             clock_propagate(clocks[i]);
@@ -312,7 +329,7 @@ static uint64_t imx6_analog_get_pll3_clk(IMX6CCMState *dev)
     return freq;
 }
 
-static uint64_t imx6_analog_get_pll3_ssi_parent(IMX6CCMState *s)
+static uint64_t imx6_analog_get_pll3_sw_clk(IMX6CCMState *s)
 {
     uint32_t pll3 = s->analog[CCM_ANALOG_PLL_USB1];
 
@@ -329,9 +346,9 @@ static uint64_t imx6_analog_get_pll3_ssi_parent(IMX6CCMState *s)
     return imx6_analog_get_pll3_clk(s);
 }
 
-static uint64_t imx6_analog_get_pll3_pfd_ssi(IMX6CCMState *s,
-                                             unsigned int shift,
-                                             uint32_t gate)
+static uint64_t imx6_analog_get_pll3_pfd_clk(IMX6CCMState *s,
+                                            unsigned int shift,
+                                            uint32_t gate)
 {
     uint32_t pfd480 = s->analog[CCM_ANALOG_PFD_480];
     uint32_t frac = extract32(pfd480, shift, 6);
@@ -339,7 +356,7 @@ static uint64_t imx6_analog_get_pll3_pfd_ssi(IMX6CCMState *s,
     if ((pfd480 & gate) || frac < 12 || frac > 35) {
         return 0;
     }
-    return imx6_analog_get_pll3_ssi_parent(s) * 18 / frac;
+    return imx6_analog_get_pll3_sw_clk(s) * 18 / frac;
 }
 
 static uint64_t imx6_analog_get_pll4_audio_ssi(IMX6CCMState *s)
@@ -420,12 +437,12 @@ static uint64_t imx6_ccm_get_ssi1_frequency(IMX6CCMState *s)
 
     switch (selector) {
     case 0:
-        parent_freq = imx6_analog_get_pll3_pfd_ssi(s, PFD2_FRAC_SHIFT,
+        parent_freq = imx6_analog_get_pll3_pfd_clk(s, PFD2_FRAC_SHIFT,
                                                    PFD2_GATE);
         break;
     case 1:
-        parent_freq = imx6_analog_get_pll3_pfd_ssi(s, PFD3_FRAC_SHIFT,
-                                                   PFD3_GATE);
+        parent_freq = imx6_analog_get_pll3_pfd_clk(s, PFD3_FRAC_SHIFT,
+                                                  PFD3_GATE);
         break;
     case 2:
         parent_freq = imx6_analog_get_pll4_audio_ssi(s);
@@ -483,6 +500,59 @@ static uint64_t imx6_analog_get_pll2_pfd2_clk(IMX6CCMState *dev)
     return freq;
 }
 
+/*
+ * GPU source routes honor the PLL2 control state. Existing CCM consumers use
+ * imx6_analog_get_pll2_clk() as a configured-rate approximation.
+ */
+static uint64_t imx6_analog_get_gpu_pll2_sw_clk(IMX6CCMState *s)
+{
+    uint32_t pll2 = s->analog[CCM_ANALOG_PLL_SYS];
+
+    if (!(pll2 & PLL_ENABLE)) {
+        return 0;
+    }
+    if (pll2 & PLL_BYPASS) {
+        return extract32(pll2, PLL_BYPASS_SRC_SHIFT, 2) == 0 ?
+               CKIH_FREQ : 0;
+    }
+    if (pll2 & PLL2_POWERDOWN) {
+        return 0;
+    }
+    return imx6_analog_get_pll2_clk(s);
+}
+
+static uint64_t imx6_analog_get_gpu_pll2_pfd_clk(IMX6CCMState *s,
+                                                unsigned int shift,
+                                                uint32_t gate)
+{
+    uint32_t pfd528 = s->analog[CCM_ANALOG_PFD_528];
+    uint32_t frac = extract32(pfd528, shift, 6);
+    uint64_t parent = imx6_analog_get_gpu_pll2_sw_clk(s);
+
+    if (!parent || (pfd528 & gate) || frac < 12 || frac > 35) {
+        return 0;
+    }
+    return parent * 18 / frac;
+}
+
+static uint64_t imx6_analog_get_gpu_periph_clk(IMX6CCMState *s)
+{
+    switch (EXTRACT(s->ccm[CCM_CBCMR], PRE_PERIPH_CLK_SEL)) {
+    case 0:
+        return imx6_analog_get_gpu_pll2_sw_clk(s);
+    case 1:
+        return imx6_analog_get_gpu_pll2_pfd_clk(s, PFD2_FRAC_SHIFT,
+                                                PFD2_GATE);
+    case 2:
+        return imx6_analog_get_gpu_pll2_pfd_clk(s, 0, 1U << 7);
+    case 3:
+        return imx6_analog_get_gpu_pll2_pfd_clk(s, PFD2_FRAC_SHIFT,
+                                                PFD2_GATE) / 2;
+    default:
+        g_assert_not_reached();
+    }
+}
+
 static uint64_t imx6_analog_get_periph_clk(IMX6CCMState *dev)
 {
     uint64_t freq = 0;
@@ -508,6 +578,88 @@ static uint64_t imx6_analog_get_periph_clk(IMX6CCMState *dev)
     trace_imx6_analog_get_periph_clk(freq);
 
     return freq;
+}
+
+static uint64_t imx6_analog_get_axi_clk(IMX6CCMState *s)
+{
+    uint64_t parent;
+
+    if (extract32(s->ccm[CCM_CBCMR], AXI_SEL_SHIFT, 1)) {
+        parent = extract32(s->ccm[CCM_CBCMR], AXI_ALT_SEL_SHIFT, 1) ?
+                 imx6_analog_get_pll3_pfd_clk(s, PFD1_FRAC_SHIFT, PFD1_GATE) :
+                 imx6_analog_get_gpu_pll2_pfd_clk(s, PFD2_FRAC_SHIFT,
+                                                  PFD2_GATE);
+    } else {
+        parent = imx6_analog_get_gpu_periph_clk(s);
+    }
+
+    return parent / (1 + extract32(s->ccm[CCM_CBCDR], AXI_PODF_SHIFT, 3));
+}
+
+static uint64_t imx6_analog_get_mmdc_ch0_axi_clk(IMX6CCMState *s)
+{
+    uint64_t parent = imx6_analog_get_gpu_periph_clk(s);
+
+    return parent / (1 + extract32(s->ccm[CCM_CBCDR],
+                                   MMDC_CH0_AXI_PODF_SHIFT, 3));
+}
+
+static uint64_t imx6_ccm_get_gpu2d_core_clk(IMX6CCMState *s)
+{
+    uint32_t selector = extract32(s->ccm[CCM_CBCMR],
+                                  GPU2D_CORE_SEL_SHIFT, 2);
+    uint32_t divider = extract32(s->ccm[CCM_CBCMR],
+                                 GPU2D_CORE_PODF_SHIFT, 3) + 1;
+    uint64_t parent;
+
+    switch (selector) {
+    case 0:
+        parent = imx6_analog_get_axi_clk(s);
+        break;
+    case 1:
+        parent = imx6_analog_get_pll3_sw_clk(s);
+        break;
+    case 2:
+        parent = imx6_analog_get_gpu_pll2_pfd_clk(s, 0, 1U << 7);
+        break;
+    case 3:
+        parent = imx6_analog_get_pll3_pfd_clk(s, PFD2_FRAC_SHIFT, PFD2_GATE);
+        break;
+    default:
+        g_assert_not_reached();
+    }
+
+    return parent / divider;
+}
+
+static uint64_t imx6_ccm_get_gpu3d_core_clk(IMX6CCMState *s)
+{
+    uint32_t selector = extract32(s->ccm[CCM_CBCMR],
+                                  GPU3D_CORE_SEL_SHIFT, 2);
+    uint32_t divider = extract32(s->ccm[CCM_CBCMR],
+                                 GPU3D_CORE_PODF_SHIFT, 3) + 1;
+    uint64_t parent;
+
+    switch (selector) {
+    case 0:
+        parent = imx6_analog_get_mmdc_ch0_axi_clk(s);
+        break;
+    case 1:
+        parent = imx6_analog_get_pll3_sw_clk(s);
+        break;
+    case 2:
+        parent = imx6_analog_get_gpu_pll2_pfd_clk(s, PFD1_FRAC_SHIFT,
+                                                  PFD1_GATE);
+        break;
+    case 3:
+        parent = imx6_analog_get_gpu_pll2_pfd_clk(s, PFD2_FRAC_SHIFT,
+                                                  PFD2_GATE);
+        break;
+    default:
+        g_assert_not_reached();
+    }
+
+    return parent / divider;
 }
 
 static uint64_t imx6_ccm_get_ahb_clk(IMX6CCMState *dev)
@@ -865,6 +1017,9 @@ static void imx6_ccm_write(void *opaque, hwaddr offset, uint64_t value,
     case CCM_CSCMR1:
     case CCM_CCGR4:
         imx6_ccm_update_pwm_highfreq(s, true);
+        if (index == CCM_CBCMR || index == CCM_CBCDR) {
+            imx6_ccm_update_gpu_core_clocks(s, true);
+        }
         break;
     default:
         break;
@@ -1069,6 +1224,17 @@ static void imx6_analog_write(void *opaque, hwaddr offset, uint64_t value,
          index <= CCM_ANALOG_PFD_528_TOG)) {
         imx6_ccm_update_ipu1_di0(s, true, true);
         imx6_ccm_update_pwm_highfreq(s, true);
+    }
+
+    if ((index >= CCM_ANALOG_PLL_SYS &&
+         index <= CCM_ANALOG_PLL_SYS_TOG) ||
+        (index >= CCM_ANALOG_PFD_528 &&
+         index <= CCM_ANALOG_PFD_528_TOG) ||
+        (index >= CCM_ANALOG_PLL_USB1 &&
+         index <= CCM_ANALOG_PLL_USB1_TOG) ||
+        (index >= CCM_ANALOG_PFD_480 &&
+         index <= CCM_ANALOG_PFD_480_TOG)) {
+        imx6_ccm_update_gpu_core_clocks(s, true);
     }
 
     if ((index >= CCM_ANALOG_PLL_USB1 &&

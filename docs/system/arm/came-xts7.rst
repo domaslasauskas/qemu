@@ -954,10 +954,20 @@ A read-only target clock summary shows the selector on PFD0, the GPU2D gate
 parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. It reports
 528 MHz for the GPU3D core, shader, and GPU2D gate parent. QEMU publishes that
 captured effective core rate while each CCGR1 gate is enabled and stops the
-output while the gate is closed. It does not implement source mux/divider
-programming or repair the Linux clock-parent request. Further graphics command
-coverage, general surface translation, GPU interrupt causes, full 3D
-acceleration, and visible display output remain open.
+output while the gate is closed. Round 221 implements the i.MX6Solo CBCMR
+GPU2D and GPU3D selector and plus-one divider fields and derives the clocks from
+the selected PLL/PFD route, including AXI and MMDC CH0 AXI parents. The physical
+SOM marking identifies i.MX6Solo, so these fields follow the Solo reference
+manual despite the captured ``i.MX6DL`` Linux family ID and the matching kernel
+clock driver's DualLite-specific GPU2D selector at bits 17:16. The two views
+remain an integration risk: this model keeps the captured family identity, but
+models the physical Solo register map. Qtests cover all four encoded parents
+for both cores, dividers, PLL2 powerdown/bypass, PLL3 reset bypass, PFD changes,
+gate interaction, front-end stall/resume, and route migration. This does not
+establish that the captured Linux driver programs the Solo map or successfully
+submits GPU work.
+Further graphics command coverage, general surface translation, GPU interrupt
+causes, full 3D acceleration, and visible display output remain open.
 
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
