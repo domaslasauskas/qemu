@@ -239,6 +239,16 @@ static void imx6_src_write(void *opaque, hwaddr offset, uint64_t value,
             /* We pretend the IPU1 is reset */
             clear_bit(SW_IPU1_RST_SHIFT, &current_value);
         }
+        if (test_bit(GPU3D_RST_SHIFT, &change_mask) &&
+            test_bit(GPU3D_RST_SHIFT, &current_value)) {
+            qemu_irq_pulse(s->gpu_reset[0]);
+            clear_bit(GPU3D_RST_SHIFT, &current_value);
+        }
+        if (test_bit(GPU2D_RST_SHIFT, &change_mask) &&
+            test_bit(GPU2D_RST_SHIFT, &current_value)) {
+            qemu_irq_pulse(s->gpu_reset[1]);
+            clear_bit(GPU2D_RST_SHIFT, &current_value);
+        }
         s->regs[index] = current_value;
         break;
     default:
@@ -273,6 +283,14 @@ static void imx6_src_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
 }
 
+static void imx6_src_init(Object *obj)
+{
+    IMX6SRCState *s = IMX6_SRC(obj);
+
+    qdev_init_gpio_out_named(DEVICE(obj), s->gpu_reset, "gpu-reset",
+                             ARRAY_SIZE(s->gpu_reset));
+}
+
 static void imx6_src_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -287,6 +305,7 @@ static const TypeInfo imx6_src_info = {
     .name          = TYPE_IMX6_SRC,
     .parent        = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(IMX6SRCState),
+    .instance_init = imx6_src_init,
     .class_init    = imx6_src_class_init,
 };
 

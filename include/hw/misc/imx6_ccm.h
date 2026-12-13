@@ -200,6 +200,8 @@ struct IMX6CCMState {
     Clock *ldb_di0_serial_clk;
     Clock *ipu1_di0_clk;
     Clock *ssi1_clk;
+    Clock *gpu2d_core_clk;
+    Clock *gpu3d_core_clk;
     Clock *pwm_highfreq_clk[4];
     uint64_t unimplemented_clock_routes;
 

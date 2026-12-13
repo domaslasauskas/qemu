@@ -12,6 +12,7 @@
 #define IMX6_SRC_H
 
 #include "hw/core/sysbus.h"
+#include "hw/core/irq.h"
 #include "qemu/bitops.h"
 #include "qom/object.h"
 
@@ -52,6 +53,8 @@
 #define SW_IPU1_RST_LENGTH     1
 #define SW_IPU2_RST_SHIFT      12
 #define SW_IPU2_RST_LENGTH     1
+#define GPU3D_RST_SHIFT        1
+#define GPU2D_RST_SHIFT        4
 #define WARM_RST_ENABLE_SHIFT  0
 #define WARM_RST_ENABLE_LENGTH 1
 
@@ -68,6 +71,7 @@ struct IMX6SRCState {
     MemoryRegion iomem;
 
     uint32_t regs[SRC_MAX];
+    qemu_irq gpu_reset[2];
 
 };
 

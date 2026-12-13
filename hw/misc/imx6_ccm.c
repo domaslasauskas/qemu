@@ -252,9 +252,29 @@ static int imx6_ccm_post_load(void *opaque, int version_id);
 static void imx6_ccm_update_ssi1(IMX6CCMState *s, bool propagate);
 static bool imx6_ccm_clock_gate_enabled(uint32_t ccgr, unsigned int shift);
 
+/* Clock rates are not modeled yet; nonzero indicates an open core gate. */
+static void imx6_ccm_update_gpu_core_clocks(IMX6CCMState *s, bool propagate)
+{
+    uint32_t ccgr1 = s->ccm[CCM_CCGR1];
+    Clock *clocks[] = { s->gpu2d_core_clk, s->gpu3d_core_clk };
+    unsigned int shifts[] = { 24, 26 };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(clocks); i++) {
+        uint64_t period = imx6_ccm_clock_gate_enabled(ccgr1, shifts[i]) ?
+                          CLOCK_PERIOD_FROM_HZ(1) : 0;
+
+        clock_set(clocks[i], period);
+        if (propagate) {
+            /* Force the restored gate level into connected clock inputs. */
+            clock_propagate(clocks[i]);
+        }
+    }
+}
+
 static const VMStateDescription vmstate_imx6_ccm = {
     .name = TYPE_IMX6_CCM,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .post_load = imx6_ccm_post_load,
     .fields = (const VMStateField[]) {
@@ -262,6 +282,8 @@ static const VMStateDescription vmstate_imx6_ccm = {
         VMSTATE_UINT32_ARRAY(analog, IMX6CCMState, CCM_ANALOG_MAX),
         VMSTATE_CLOCK_V(ipu1_di0_clk, IMX6CCMState, 2),
         VMSTATE_CLOCK_V(ldb_di0_serial_clk, IMX6CCMState, 3),
+        VMSTATE_CLOCK_V(gpu2d_core_clk, IMX6CCMState, 4),
+        VMSTATE_CLOCK_V(gpu3d_core_clk, IMX6CCMState, 4),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -668,6 +690,8 @@ static int imx6_ccm_post_load(void *opaque, int version_id)
     imx6_ccm_update_ipu1_di0(s, false, false);
     imx6_ccm_update_pwm_highfreq(s, false);
     imx6_ccm_update_ssi1(s, true);
+    /* GPU consumers need the migrated CCGR1 gate level propagated. */
+    imx6_ccm_update_gpu_core_clocks(s, true);
     return 0;
 }
 
@@ -796,6 +820,7 @@ static void imx6_ccm_reset(DeviceState *dev)
     imx6_ccm_update_ipu1_di0(s, false, true);
     imx6_ccm_update_pwm_highfreq(s, true);
     imx6_ccm_update_ssi1(s, true);
+    imx6_ccm_update_gpu_core_clocks(s, true);
 }
 
 static uint64_t imx6_ccm_read(void *opaque, hwaddr offset, unsigned size)
@@ -831,6 +856,9 @@ static void imx6_ccm_write(void *opaque, hwaddr offset, uint64_t value,
     case CCM_CHSCCDR:
     case CCM_CCGR3:
         imx6_ccm_update_ipu1_di0(s, true, true);
+        break;
+    case CCM_CCGR1:
+        imx6_ccm_update_gpu_core_clocks(s, true);
         break;
     case CCM_CBCMR:
     case CCM_CBCDR:
@@ -1118,6 +1146,8 @@ static void imx6_ccm_init(Object *obj)
     s->ldb_di0_serial_clk = qdev_init_clock_out(dev, "ldb-di0-serial");
     s->ipu1_di0_clk = qdev_init_clock_out(dev, "ipu1-di0");
     s->ssi1_clk = qdev_init_clock_out(dev, "ssi1");
+    s->gpu2d_core_clk = qdev_init_clock_out(dev, "gpu2d-core");
+    s->gpu3d_core_clk = qdev_init_clock_out(dev, "gpu3d-core");
     s->pwm_highfreq_clk[0] = qdev_init_clock_out(dev,
                                                   "pwm1-ipg-highfreq");
     s->pwm_highfreq_clk[1] = qdev_init_clock_out(dev,

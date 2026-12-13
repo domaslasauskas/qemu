@@ -4,6 +4,8 @@
 #include "hw/display/imx6_gpu.h"
 #include "hw/core/register.h"
 #include "hw/core/irq.h"
+#include "hw/core/clock.h"
+#include "hw/core/qdev-clock.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "trace.h"
@@ -153,6 +155,7 @@ typedef struct IMX6GPUCore {
     struct IMX6GPUState *parent;
     unsigned int index;
     MemoryRegion iomem;
+    Clock *core_clock;
 } IMX6GPUCore;
 
 struct IMX6GPUState {
@@ -232,6 +235,14 @@ static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
 {
     IMX6GPUCore *core = reg->opaque;
 
+    if (!clock_get_hz(core->core_clock)) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC%u command submission while core clock is gated\n",
+                      core->index ? 320 : 880);
+        core->parent->regs[core->index]
+            [GPU_REG_FE_COMMAND_CONTROL / 4] &= ~GPU_FE_CONTROL_ENABLE;
+        return;
+    }
     core->parent->fe_wait_parked[core->index] = false;
     imx6_gpu_run_fe(core, value);
     core->parent->regs[core->index][GPU_REG_FE_COMMAND_CONTROL / 4] &=
@@ -1184,18 +1195,35 @@ static const MemoryRegionOps imx6_gpu_ops = {
     },
 };
 
+static void imx6_gpu_reset_core(IMX6GPUCore *core)
+{
+    IMX6GPUState *s = core->parent;
+    unsigned int i;
+
+    memset(s->regs[core->index], 0, sizeof(s->regs[core->index]));
+    s->fe_wait_parked[core->index] = false;
+    qemu_set_irq(s->irq[core->index], false);
+    for (i = 0; i < GPU_PROBE_REG_COUNT; i++) {
+        register_reset(&s->probe_regs[core->index][i]);
+    }
+}
+
+static void imx6_gpu_core_reset_irq(void *opaque, int n, int level)
+{
+    IMX6GPUState *s = opaque;
+
+    if (level) {
+        imx6_gpu_reset_core(&s->core[n]);
+    }
+}
+
 static void imx6_gpu_reset(DeviceState *dev)
 {
     IMX6GPUState *s = IMX6_GPU(dev);
-    unsigned int core, i;
+    unsigned int i;
 
-    memset(s->regs, 0, sizeof(s->regs));
-    memset(s->fe_wait_parked, 0, sizeof(s->fe_wait_parked));
-    for (core = 0; core < ARRAY_SIZE(s->core); core++) {
-        qemu_set_irq(s->irq[core], false);
-        for (i = 0; i < GPU_PROBE_REG_COUNT; i++) {
-            register_reset(&s->probe_regs[core][i]);
-        }
+    for (i = 0; i < ARRAY_SIZE(s->core); i++) {
+        imx6_gpu_reset_core(&s->core[i]);
     }
     trace_imx6_gpu_reset();
 }
@@ -1220,6 +1248,10 @@ static void imx6_gpu_init(Object *obj)
     for (i = 0; i < ARRAY_SIZE(s->core); i++) {
         s->core[i].parent = s;
         s->core[i].index = i;
+        s->core[i].core_clock = qdev_init_clock_in(DEVICE(obj),
+                                                    i ? "gc320-core" :
+                                                    "gc880-core",
+                                                    NULL, NULL, 0);
         for (j = 0; j < GPU_PROBE_REG_COUNT; j++) {
             RegisterInfo *reg = &s->probe_regs[i][j];
             RegisterAccessInfo *access = &s->probe_access[i][j];
@@ -1285,6 +1317,8 @@ static void imx6_gpu_init(Object *obj)
     }
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq[0]);
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq[1]);
+    qdev_init_gpio_in_named(DEVICE(obj), imx6_gpu_core_reset_irq,
+                            "core-reset", ARRAY_SIZE(s->core));
 }
 
 static const VMStateDescription vmstate_imx6_gpu = {

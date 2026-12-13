@@ -6,6 +6,7 @@
 #include "hw/arm/fsl-imx6.h"
 #include "hw/core/boards.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/i2c/i2c.h"
 #include "hw/misc/led.h"
 #include "hw/misc/adv7280.h"
@@ -244,6 +245,14 @@ static void came_xts7_init(MachineState *machine)
     /* The captured DT has independent 3D and 2D Vivante register windows. */
     s->gpu = qdev_new(TYPE_IMX6_GPU);
     object_property_add_child(OBJECT(machine), "gpu", OBJECT(s->gpu));
+    qdev_connect_clock_in(s->gpu, "gc880-core", s->soc.ccm.gpu3d_core_clk);
+    qdev_connect_clock_in(s->gpu, "gc320-core", s->soc.ccm.gpu2d_core_clk);
+    qdev_connect_gpio_out_named(
+        DEVICE(&s->soc.src), "gpu-reset", 0,
+        qdev_get_gpio_in_named(s->gpu, "core-reset", 0));
+    qdev_connect_gpio_out_named(
+        DEVICE(&s->soc.src), "gpu-reset", 1,
+        qdev_get_gpio_in_named(s->gpu, "core-reset", 1));
     sysbus_realize(SYS_BUS_DEVICE(s->gpu), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(s->gpu), 0, IMX6_GPU_3D_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(s->gpu), 1, IMX6_GPU_2D_BASE);

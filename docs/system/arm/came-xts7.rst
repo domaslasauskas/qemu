@@ -916,8 +916,9 @@ pointer in the linked GPU virtual address space. Invalid links and failed
 translations leave the last completion unchanged. Qtests cover direct and
 translated links, malformed packets, reset and a linked submission after
 migration. This is command-fetch and limited state progress only: FE/PE timing,
-MMU cache-flush behavior, general 3D state, rendering, completion interrupts
-and a successful target GPU workload remain unverified.
+MMU cache-flush behavior, general 3D state, rendering, interrupt causes beyond
+the modeled EVENT packets, and a successful target GPU workload remain
+unverified.
 Round214 and Round215 marker-boot diagnostic logs are historical: they record
 submitted GC880 and GC320 FE commands with opcode 7 rejected as unsupported
 before the WAIT/LINK implementation. Round216 adds bounded GC320 WAIT/LINK
@@ -931,11 +932,17 @@ It parks the DMA pointer at that loop so guest software can replace WAIT with a
 LINK to queued commands; the linked segment is fetched by the existing FE path.
 While parked, IDLE reports all required pipeline-idle bits, and the FE DMA
 pointer remains in the driver's wait/link range. A new FE submission clears
-that parked status. WAIT cycle timing is not modeled because the FE currently
-has no GPU clock input. Round214 and Round215 logs showed the GC320 opcode-7
-path rejected as unsupported; Round216 adds only bounded GC320 WAIT/LINK
-support. A supplied-DTB boot marker does not prove a successful Linux GPU
-workload or 3D rendering.
+that parked status. Round 219 connects the CCM CCGR1 GPU2D/GPU3D core gates to
+the GC320/GC880 front ends; a submission while its gate is closed is dropped
+without DMA progress or an event, and the guest can resubmit after enabling
+the gate. Enabled clocks carry a binary gate indication; their selected rates,
+AXI/shader dependencies and GPC power sequencing are not modeled. SRC_SCR
+GPU2D/GPU3D software-reset requests pulse the corresponding core reset and
+self-clear, leaving the other core's state and IRQ intact. The qtests cover
+independent gating/reset and migration of a closed GC880 gate. Round214 and
+Round215 logs showed the GC320 opcode-7 path rejected as unsupported; Round216
+adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
+prove a successful Linux GPU workload or 3D rendering.
 Visible display output and full 3D acceleration remain separate open goals.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
@@ -1358,3 +1365,8 @@ References
   Rev. L3.14.28_1.0.0-ga, §§13.1–13.1.1.1; identifies Solo/DualLite GPU cores
   as GC880 3D and GC320 2D and points to the processor reference manual for
   hardware programming details.
+* GPU core clock gates and resets: captured Linux ``clk-imx6q.c`` maps the
+  i.MX6DL GPU2D/GPU3D core gates to CCGR1 bits 24/26. Captured
+  ``gc_hal_kernel_platform_imx6q14.c`` obtains per-core reset controls and its
+  SRC fallback uses SCR bits 4/1 for GPU2D/GPU3D. This is software/driver
+  evidence; target GPU MMIO or reset-effect readback was not captured.
