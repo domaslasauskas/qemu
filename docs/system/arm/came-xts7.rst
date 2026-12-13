@@ -92,10 +92,18 @@ The machine-specific connections are:
   page offsets. Unmapped entries fail the fetch without advancing completion.
   The MMU qtest maps the remaining helper words and END packets through both
   table formats in guest RAM; target Linux submission is not established. This
-  models FE command fetch translation only. It does not translate drawing
-  operands, execute the 3D pipeline, or render. Other 3D commands, GC320
-  completion IRQ causes, additional 2D operations, full 3D acceleration, and
-  visible display output remain unsupported. The supplied-DTB marker boot is a
+  GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
+  at state index ``0xE01`` for command-destination events. The event ID sets a
+  bit in ``AQIntrAcknowledge`` at offset ``0x10``; ``AQIntrEnbl`` at ``0x14``
+  masks the level-high core IRQ, and reading the acknowledge register clears
+  pending bits. The board routes GC880 and GC320 IRQs to GIC SPIs 9 and 10.
+  Pixel-destination events and other interrupt causes remain unsupported.
+  Focused qtests cover both core routes, masking, clear-on-read, reset, and
+  migration with a pending interrupt. This models FE command fetch translation
+  only. It does not translate drawing operands, execute the 3D pipeline, or
+  render. Other 3D commands, automatically generated completion/error IRQ
+  causes, additional 2D operations, full 3D acceleration, and visible display
+  output remain unsupported. The supplied-DTB marker boot is a
   kernel boot regression; it
   does not establish that Linux submitted this GC880 stream.
 

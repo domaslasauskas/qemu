@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "hw/display/imx6_gpu.h"
 #include "hw/core/register.h"
+#include "hw/core/irq.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "trace.h"
@@ -14,6 +15,8 @@
 #define IMX6_GPU_REG_COUNT (IMX6_GPU_CORE_SIZE / sizeof(uint32_t))
 #define GPU_REG_CONTROL       0x0000
 #define GPU_REG_IDLE          0x0004
+#define GPU_REG_IRQ_ACKNOWLEDGE 0x0010
+#define GPU_REG_IRQ_ENABLE    0x0014
 #define GPU_REG_CHIP_IDENTITY 0x0018
 #define GPU_REG_CHIP_FEATURES 0x001c
 #define GPU_REG_CHIP_MODEL    0x0020
@@ -40,6 +43,10 @@
 #define GPU_FE_LOAD_STATE_OFFSET_MASK 0xffff
 #define GPU_FE_STATE_BASE            0x1200
 #define GPU_FE_STATE_END             0x1320
+#define GPU_FE_EVENT_STATE_OFFSET    0x3804
+#define GPU_FE_EVENT_ID_MASK         0x1f
+#define GPU_FE_EVENT_DEST_COMMAND    (1U << 5)
+#define GPU_FE_EVENT_DEST_PIXEL      (1U << 6)
 #define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
 #define GPU_FE_3D_MMU_CONFIGURATION 0x0184
 #define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
@@ -83,7 +90,7 @@
 #define GPU_2D_MAX_RECTS             255
 #define GPU_2D_MAX_PIXELS            65536
 #define GPU_2D_WRITE_BUFFER_SIZE     4096
-#define GPU_PROBE_REG_COUNT   11
+#define GPU_PROBE_REG_COUNT   13
 
 typedef struct IMX6GPURect {
     uint32_t left;
@@ -104,6 +111,8 @@ static const char *const imx6_gpu_probe_names[] = {
     [8] = "FE_COMMAND_ADDRESS",
     [9] = "FE_COMMAND_CONTROL",
     [10] = "FE_DMA_ADDRESS",
+    [11] = "IRQ_ACKNOWLEDGE",
+    [12] = "IRQ_ENABLE",
 };
 
 enum {
@@ -118,6 +127,8 @@ enum {
     GPU_PROBE_FE_COMMAND_ADDRESS,
     GPU_PROBE_FE_COMMAND_CONTROL,
     GPU_PROBE_FE_DMA_ADDRESS,
+    GPU_PROBE_IRQ_ACKNOWLEDGE,
+    GPU_PROBE_IRQ_ENABLE,
 };
 
 static const hwaddr imx6_gpu_probe_offsets[GPU_PROBE_REG_COUNT] = {
@@ -132,6 +143,8 @@ static const hwaddr imx6_gpu_probe_offsets[GPU_PROBE_REG_COUNT] = {
     [GPU_PROBE_FE_COMMAND_ADDRESS] = GPU_REG_FE_COMMAND_ADDRESS,
     [GPU_PROBE_FE_COMMAND_CONTROL] = GPU_REG_FE_COMMAND_CONTROL,
     [GPU_PROBE_FE_DMA_ADDRESS] = GPU_REG_FE_DMA_ADDRESS,
+    [GPU_PROBE_IRQ_ACKNOWLEDGE] = GPU_REG_IRQ_ACKNOWLEDGE,
+    [GPU_PROBE_IRQ_ENABLE] = GPU_REG_IRQ_ENABLE,
 };
 
 typedef struct IMX6GPUCore {
@@ -153,6 +166,65 @@ struct IMX6GPUState {
 
 static int imx6_gpu_probe_reg_index(hwaddr offset);
 static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control);
+static void imx6_gpu_update_irq(IMX6GPUCore *core);
+
+static void imx6_gpu_update_irq(IMX6GPUCore *core)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t status = s->regs[core->index]
+                           [GPU_REG_IRQ_ACKNOWLEDGE / sizeof(uint32_t)];
+    uint32_t enable = s->regs[core->index]
+                           [GPU_REG_IRQ_ENABLE / sizeof(uint32_t)];
+    bool level = (status & enable) != 0;
+
+    trace_imx6_gpu_irq(core->index, status, enable, level);
+    qemu_set_irq(s->irq[core->index], level);
+}
+
+static uint64_t imx6_gpu_irq_acknowledge_post_read(RegisterInfo *reg,
+                                                  uint64_t value)
+{
+    IMX6GPUCore *core = reg->opaque;
+
+    imx6_gpu_update_irq(core);
+    return value;
+}
+
+static void imx6_gpu_irq_enable_post_write(RegisterInfo *reg, uint64_t value)
+{
+    IMX6GPUCore *core = reg->opaque;
+
+    imx6_gpu_update_irq(core);
+}
+
+static bool imx6_gpu_event(IMX6GPUCore *core, uint32_t value)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t destination = value & (GPU_FE_EVENT_DEST_COMMAND |
+                                    GPU_FE_EVENT_DEST_PIXEL);
+    uint32_t event = value & GPU_FE_EVENT_ID_MASK;
+
+    if (value & ~(GPU_FE_EVENT_ID_MASK | GPU_FE_EVENT_DEST_COMMAND |
+                  GPU_FE_EVENT_DEST_PIXEL) ||
+        (destination != GPU_FE_EVENT_DEST_COMMAND &&
+         destination != GPU_FE_EVENT_DEST_PIXEL)) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: unsupported EVENT value 0x%08x\n", value);
+        return false;
+    }
+
+    if (destination == GPU_FE_EVENT_DEST_PIXEL) {
+        qemu_log_mask(LOG_UNIMP,
+                      "imx6-gpu: pixel event destination is unsupported\n");
+        return true;
+    }
+
+    s->regs[core->index][GPU_REG_IRQ_ACKNOWLEDGE / sizeof(uint32_t)] |=
+        1U << event;
+    trace_imx6_gpu_event(core->index, event, destination);
+    imx6_gpu_update_irq(core);
+    return true;
+}
 
 static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
 {
@@ -235,6 +307,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     IMX6GPUState *s = core->parent;
 
     switch (offset) {
+    case GPU_FE_EVENT_STATE_OFFSET:
+        return imx6_gpu_event(core, value);
     case GPU_FE_3D_MMU_SAFE_ADDRESS:
         if (value & 0x3f) {
             return false;
@@ -714,6 +788,10 @@ static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
     IMX6GPUState *s = core->parent;
     int probe_reg;
 
+    if (offset == GPU_FE_EVENT_STATE_OFFSET) {
+        return imx6_gpu_event(core, value);
+    }
+
     if ((offset & 3) || offset < GPU_FE_STATE_BASE ||
         offset >= GPU_FE_STATE_END) {
         return false;
@@ -728,6 +806,19 @@ static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
     }
     trace_imx6_gpu_register_write(core->index, offset, value);
     return true;
+}
+
+static bool imx6_gpu_gc320_state_valid(uint32_t header, hwaddr offset,
+                                       uint32_t count)
+{
+    if (header & (1U << 26)) {
+        return false;
+    }
+    if (offset == GPU_FE_EVENT_STATE_OFFSET) {
+        return count == 1;
+    }
+    return offset >= GPU_FE_STATE_BASE &&
+           offset + count * sizeof(uint32_t) <= GPU_FE_STATE_END;
 }
 
 static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
@@ -911,8 +1002,7 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
             if (!count) {
                 count = GPU_FE_LOAD_STATE_COUNT_MASK + 1;
             }
-            if (header & (1U << 26) || state_offset < GPU_FE_STATE_BASE ||
-                state_offset + count * sizeof(uint32_t) > GPU_FE_STATE_END) {
+            if (!imx6_gpu_gc320_state_valid(header, state_offset, count)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: unsupported GC320 LOAD_STATE range "
                               "(0x%" HWADDR_PRIx ", %u)\n",
@@ -935,9 +1025,15 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
                     return;
                 }
                 consumed++;
-                imx6_gpu_load_state(core,
-                                    state_offset + i * sizeof(uint32_t),
-                                    value);
+                if (!imx6_gpu_load_state(core,
+                                         state_offset +
+                                         i * sizeof(uint32_t), value)) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: unsupported GC320 LOAD_STATE "
+                                  "(0x%" HWADDR_PRIx ", 0x%08x)\n",
+                                  state_offset + i * sizeof(uint32_t), value);
+                    return;
+                }
             }
         } else {
             qemu_log_mask(LOG_UNIMP,
@@ -1069,11 +1165,23 @@ static void imx6_gpu_reset(DeviceState *dev)
     memset(s->regs, 0, sizeof(s->regs));
     memset(s->fe_wait_parked, 0, sizeof(s->fe_wait_parked));
     for (core = 0; core < ARRAY_SIZE(s->core); core++) {
+        qemu_set_irq(s->irq[core], false);
         for (i = 0; i < GPU_PROBE_REG_COUNT; i++) {
             register_reset(&s->probe_regs[core][i]);
         }
     }
     trace_imx6_gpu_reset();
+}
+
+static int imx6_gpu_post_load(void *opaque, int version_id)
+{
+    IMX6GPUState *s = opaque;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(s->core); i++) {
+        imx6_gpu_update_irq(&s->core[i]);
+    }
+    return 0;
 }
 
 static void imx6_gpu_init(Object *obj)
@@ -1118,6 +1226,17 @@ static void imx6_gpu_init(Object *obj)
             case GPU_PROBE_FE_DMA_ADDRESS:
                 access->ro = UINT32_MAX;
                 break;
+            case GPU_PROBE_IRQ_ACKNOWLEDGE:
+                access->ro = UINT32_MAX;
+                access->cor = UINT32_MAX;
+                access->post_read = imx6_gpu_irq_acknowledge_post_read;
+                reg->opaque = &s->core[i];
+                break;
+            case GPU_PROBE_IRQ_ENABLE:
+                access->ro = 0;
+                access->post_write = imx6_gpu_irq_enable_post_write;
+                reg->opaque = &s->core[i];
+                break;
             default:
                 access->reset = 0;
                 break;
@@ -1150,6 +1269,7 @@ static const VMStateDescription vmstate_imx6_gpu = {
         VMSTATE_UINT8_ARRAY_V(fe_wait_parked, IMX6GPUState, 2, 2),
         VMSTATE_END_OF_LIST()
     },
+    .post_load = imx6_gpu_post_load,
 };
 
 static void imx6_gpu_class_init(ObjectClass *klass, const void *data)

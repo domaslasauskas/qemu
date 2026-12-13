@@ -29,6 +29,10 @@
   GPU support enabled that reaches the existing userspace marker; include the
   evidence contract, focused qtests, boot verification, documentation, and
   independent review in the same implementation slice.
+- Build the smallest complete GC880/GC320 probe and initialization path needed
+  for that captured driver boot. Treat reaching the userspace marker as
+  initialization progress; visible display output and full 3D acceleration are
+  separate later goals.
 - Reuse existing QEMU devices and the shared `TYPE_FSL_IMX6` SoC where they
   apply. Do not create a separate SoC model.
 - Define and implement the smallest useful GPU feature that lets the captured

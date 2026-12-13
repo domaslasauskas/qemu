@@ -29,6 +29,8 @@
 #define GPU2D_FE_COMMAND_ADDRESS (IMX6_GPU_2D_BASE + 0x654)
 #define GPU2D_FE_DMA_ADDRESS (IMX6_GPU_2D_BASE + 0x664)
 #define GPU2D_IDLE (IMX6_GPU_2D_BASE + 0x004)
+#define GPU2D_IRQ_ACKNOWLEDGE (IMX6_GPU_2D_BASE + 0x010)
+#define GPU2D_IRQ_ENABLE (IMX6_GPU_2D_BASE + 0x014)
 #define GPU2D_DE_DEST_ADDRESS (IMX6_GPU_2D_BASE + 0x1228)
 #define GPU2D_DE_SRC_ADDRESS (IMX6_GPU_2D_BASE + 0x1200)
 #define GPU2D_DE_SRC_STRIDE (IMX6_GPU_2D_BASE + 0x1204)
@@ -48,6 +50,8 @@
 #define GPU3D_FE_COMMAND_ADDRESS (IMX6_GPU_3D_BASE + 0x654)
 #define GPU3D_FE_DMA_ADDRESS (IMX6_GPU_3D_BASE + 0x664)
 #define GPU3D_IDLE (IMX6_GPU_3D_BASE + 0x004)
+#define GPU3D_IRQ_ACKNOWLEDGE (IMX6_GPU_3D_BASE + 0x010)
+#define GPU3D_IRQ_ENABLE (IMX6_GPU_3D_BASE + 0x014)
 #define GPU3D_MMU_SAFE_ADDRESS (IMX6_GPU_3D_BASE + 0x180)
 #define GPU3D_MMU_CONFIGURATION (IMX6_GPU_3D_BASE + 0x184)
 #define GPU3D_SEMAPHORE_TOKEN (IMX6_GPU_3D_BASE + 0x3808)
@@ -12948,6 +12952,98 @@ static void gpu_submit_gc880_commands(QTestState *qts,
                  (1U << 16) | (command_size / 8));
 }
 
+static void gpu_submit_event(QTestState *qts, uint64_t core_base,
+                             uint64_t command_address, uint32_t value)
+{
+    uint8_t commands[16] = { 0 };
+
+    stl_le_p(commands, (1U << 27) | (1U << 16) | 0xe01);
+    stl_le_p(commands + 4, value);
+    stl_le_p(commands + 8, 2U << 27);
+    qtest_memwrite(qts, command_address, commands, sizeof(commands));
+    qtest_writel(qts, core_base + 0x654, command_address);
+    qtest_writel(qts, core_base + 0x658, (1U << 16) | 2);
+}
+
+static void test_came_xts7_gpu_event_irq(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    const uint64_t gc320_command = RAM_BASE + 0x1000;
+    const uint64_t gc880_command = RAM_BASE + 0x2000;
+    const uint32_t event_bit = 1U << 5;
+    uint32_t dma_before_invalid_event;
+
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ENABLE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ENABLE), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 9));
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    /* GC320 command event asserts SPI 10, and ACK is clear on read. */
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, event_bit);
+    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
+                     (1U << 5) | 5);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_false(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, event_bit);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    /* A masked pending event is delivered when its enable bit is set. */
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 0);
+    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
+                     (1U << 5) | 6);
+    g_assert_false(qtest_get_irq(qts, 10));
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 6);
+    g_assert_true(qtest_get_irq(qts, 10));
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 6);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==,
+                    1U << 6);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    /* GC880 has an independent event status and SPI 9 output. */
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+    gpu_submit_event(qts, IMX6_GPU_3D_BASE, gc880_command,
+                     (1U << 5) | 29);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_false(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==,
+                    1U << 29);
+    g_assert_false(qtest_get_irq(qts, 9));
+
+    /* Pixel destination remains unsupported and cannot signal command IRQ. */
+    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
+                     (1U << 6) | 3);
+    g_assert_false(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
+
+    /* Reserved EVENT payload bits are rejected without latching status. */
+    dma_before_invalid_event = qtest_readl(qts, GPU2D_FE_DMA_ADDRESS);
+    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command,
+                     (1U << 5) | (1U << 8) | 1);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    dma_before_invalid_event);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, 1U << 5);
+    gpu_submit_event(qts, IMX6_GPU_2D_BASE, gc320_command, (1U << 5) | 5);
+    g_assert_true(qtest_get_irq(qts, 10));
+    qtest_system_reset(qts);
+    g_assert_false(qtest_get_irq(qts, 9));
+    g_assert_false(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ENABLE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ENABLE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_draw2d_clear(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -13719,6 +13815,7 @@ static void test_came_xts7_gpu_migration(void)
     uint8_t gc880_continuation[16];
     uint8_t gc320_waitlink[16] = { 0 };
     uint8_t gc320_end[8] = { 0 };
+    const uint64_t gc320_irq_command = RAM_BASE + 0xb000;
     uint8_t source[2 * sizeof(uint32_t)];
     const uint64_t command_address = RAM_BASE + 0x1000;
     const uint64_t gc880_command_address = RAM_BASE + 0x8000;
@@ -13746,6 +13843,8 @@ static void test_came_xts7_gpu_migration(void)
 
     src = qtest_init("-machine came-xts7 -m 16M");
     dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_irq_intercept_in(src, IMX6_GIC_QOM_PATH);
+    qtest_irq_intercept_in(dst, IMX6_GIC_QOM_PATH);
 
     stl_le_p(source, 0x11223344);
     stl_le_p(source + sizeof(uint32_t), 0x55667788);
@@ -13806,11 +13905,27 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(src, GPU2D_IDLE), ==, 0xff);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
     qtest_writel(src, IMX6_GPU_2D_BASE + 0x418, 0x90a0b0c0);
+    qtest_writel(src, GPU2D_IRQ_ENABLE, 1U << 29);
+    gpu_submit_event(src, IMX6_GPU_2D_BASE, gc320_irq_command,
+                     (1U << 5) | 29);
+    g_assert_true(qtest_get_irq(src, 10));
+    /* Keep the independently parked GC320 queue state unchanged as well. */
+    qtest_memwrite(src, gc320_wait_address, gc320_waitlink,
+                   sizeof(gc320_waitlink));
+    qtest_writel(src, GPU2D_FE_COMMAND_ADDRESS, gc320_wait_address);
+    qtest_writel(src, GPU2D_FE_CONTROL, (1U << 16) | 2);
+    g_assert_cmphex(qtest_readl(src, GPU2D_FE_DMA_ADDRESS), ==,
+                    gc320_wait_address);
     pcf8563_migrate(src, dst, uri);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x418), ==,
                     0x10203040);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_2D_BASE + 0x418), ==,
                     0x90a0b0c0);
+    g_assert_true(qtest_get_irq(dst, 10));
+    g_assert_cmphex(qtest_readl(dst, GPU2D_IRQ_ENABLE), ==, 1U << 29);
+    g_assert_cmphex(qtest_readl(dst, GPU2D_IRQ_ACKNOWLEDGE), ==,
+                    1U << 29);
+    g_assert_false(qtest_get_irq(dst, 10));
     g_assert_cmphex(qtest_readl(dst, GPU3D_MMU_CONFIGURATION), ==,
                     gc880_mtlb);
     g_assert_cmphex(qtest_readl(dst, GPU3D_MMU_SAFE_ADDRESS), ==,
@@ -14132,6 +14247,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_identity);
     qtest_add_func("came-xts7/gpu-probe-reset",
                    test_came_xts7_gpu_probe_reset);
+    qtest_add_func("came-xts7/gpu-event-irq",
+                   test_came_xts7_gpu_event_irq);
     qtest_add_func("came-xts7/gpu-command-load-state",
                    test_came_xts7_gpu_command_load_state);
     qtest_add_func("came-xts7/gpu-draw2d-clear",
