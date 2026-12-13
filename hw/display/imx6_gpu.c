@@ -46,6 +46,8 @@
 #define GPU_MMU_PAGE_MASK            0xfffff000
 #define GPU_MMU_ENTRY_PRESENT        (1U << 0)
 #define GPU_MMU_MTLB_64K             (1U << 2)
+#define GPU_MMU_STLB_64K_MASK        0xffffff00
+#define GPU_MMU_PAGE_64K_MASK        0xffff0000
 #define GPU_FE_3D_SYNC_FE_TO_PE      ((7U << 8) | 1U)
 #define GPU_FE_3D_STALL_FE_TO_PE     (GPU_FE_OP_STALL << 27)
 #define GPU_FE_DRAW2D_COUNT_SHIFT    8
@@ -177,7 +179,7 @@ static bool imx6_gpu_gc880_translate(IMX6GPUCore *core, uint32_t address,
     uint32_t *regs = core->parent->regs[core->index];
     uint32_t mtlb = regs[GPU_FE_3D_MMU_CONFIGURATION / 4];
     uint32_t mtlb_index = address >> GPU_MMU_MTLB_SHIFT;
-    uint32_t stlb_index = (address >> GPU_MMU_STLB_SHIFT) & 0x3ff;
+    uint32_t stlb_index, page_mask;
     uint32_t mtlb_entry, stlb_entry;
     hwaddr stlb;
 
@@ -188,20 +190,26 @@ static bool imx6_gpu_gc880_translate(IMX6GPUCore *core, uint32_t address,
 
     if (!imx6_gpu_fetch_word((hwaddr)mtlb + mtlb_index * sizeof(uint32_t),
                              &mtlb_entry) ||
-        !(mtlb_entry & GPU_MMU_ENTRY_PRESENT) ||
-        (mtlb_entry & GPU_MMU_MTLB_64K)) {
+        !(mtlb_entry & GPU_MMU_ENTRY_PRESENT)) {
         return false;
     }
 
-    stlb = mtlb_entry & GPU_MMU_PAGE_MASK;
+    if (mtlb_entry & GPU_MMU_MTLB_64K) {
+        stlb_index = (address >> 16) & 0x3f;
+        page_mask = GPU_MMU_PAGE_64K_MASK;
+        stlb = mtlb_entry & GPU_MMU_STLB_64K_MASK;
+    } else {
+        stlb_index = (address >> GPU_MMU_STLB_SHIFT) & 0x3ff;
+        page_mask = GPU_MMU_PAGE_MASK;
+        stlb = mtlb_entry & GPU_MMU_PAGE_MASK;
+    }
     if (!imx6_gpu_fetch_word(stlb + stlb_index * sizeof(uint32_t),
                              &stlb_entry) ||
         !(stlb_entry & GPU_MMU_ENTRY_PRESENT)) {
         return false;
     }
 
-    *physical = (stlb_entry & GPU_MMU_PAGE_MASK) |
-                (address & ~GPU_MMU_PAGE_MASK);
+    *physical = (stlb_entry & page_mask) | (address & ~page_mask);
     return true;
 }
 

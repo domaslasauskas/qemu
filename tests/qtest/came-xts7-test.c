@@ -13337,6 +13337,7 @@ static void test_came_xts7_gpu_3d_fe_mmu_fetch(void)
     const uint64_t data_stlb = RAM_BASE + 0x6000;
     const uint64_t boot_stlb = RAM_BASE + 0x7000;
     const uint64_t physical_page = RAM_BASE + 0x8000;
+    const uint64_t physical_page_64k = RAM_BASE + 0x10000;
     const uint32_t virtual_address = 0x40000000;
     size_t bootstrap_size;
 
@@ -13367,18 +13368,33 @@ static void test_came_xts7_gpu_3d_fe_mmu_fetch(void)
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
                     virtual_address + sizeof(end));
 
-    /* A 64 KiB MTLB entry is outside this 4 KiB-only FE walker. */
+    /* A 64 KiB MTLB entry selects the 64-entry table format. */
     qtest_writel(qts, mtlb + 0x200 * sizeof(uint32_t), data_stlb | 5);
+    qtest_memwrite(qts, physical_page_64k, end, sizeof(end));
+    qtest_writel(qts, data_stlb, physical_page_64k | 5);
     qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, 0x80000000);
     qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 1);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
-                    virtual_address + sizeof(end));
+                    0x80000000 + sizeof(end));
+
+    /* A nonzero page offset uses the same 64 KiB mapping. */
+    qtest_memwrite(qts, physical_page_64k + 0x40, end, sizeof(end));
+    qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, 0x80000040);
+    qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 1);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    0x80000040 + sizeof(end));
+
+    /* A missing 64 KiB STLB slot preserves the last completion pointer. */
+    qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, 0x80010000);
+    qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 1);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    0x80000040 + sizeof(end));
 
     /* A present MTLB entry with an absent STLB entry must also fault. */
     qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, virtual_address + 0x1000);
     qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 1);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
-                    virtual_address + sizeof(end));
+                    0x80000040 + sizeof(end));
 
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, GPU3D_MMU_CONFIGURATION), ==, 0);
@@ -13402,8 +13418,10 @@ static void test_came_xts7_gpu_migration(void)
     const uint64_t gc880_mtlb = RAM_BASE + 0x10000;
     const uint64_t gc880_boot_stlb = RAM_BASE + 0x12000;
     const uint64_t gc880_stlb = RAM_BASE + 0x13000;
+    const uint64_t gc880_stlb_64k = RAM_BASE + 0x16000;
     const uint64_t gc880_page0 = RAM_BASE + 0x14000;
     const uint64_t gc880_page1 = RAM_BASE + 0x15000;
+    const uint64_t gc880_page_64k = RAM_BASE + 0x20000;
     const uint32_t gc880_virtual_address = 0x40000000;
     const uint64_t source_address = RAM_BASE + 0x6000;
     const uint64_t dest = RAM_BASE + 0x4000;
@@ -13432,6 +13450,9 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, gc880_mtlb + 0x400, gc880_stlb | 1);
     qtest_writel(src, gc880_stlb, gc880_page0 | 5);
     qtest_writel(src, gc880_stlb + 4, gc880_page1 | 5);
+    qtest_writel(src, gc880_mtlb + 0x200 * sizeof(uint32_t),
+                 gc880_stlb_64k | 5);
+    qtest_writel(src, gc880_stlb_64k, gc880_page_64k | 5);
     gc880_command_size = gpu_build_gc880_mmu_bootstrap(
         gc880_commands, gc880_mtlb, gc880_mtlb + 0x1000,
         (7U << 8) | 1U);
@@ -13444,6 +13465,7 @@ static void test_came_xts7_gpu_migration(void)
     stl_le_p(gc880_end, 2U << 27);
     qtest_memwrite(src, gc880_page0, gc880_end, sizeof(gc880_end));
     qtest_memwrite(src, gc880_page1, gc880_end, sizeof(gc880_end));
+    qtest_memwrite(src, gc880_page_64k, gc880_end, sizeof(gc880_end));
     qtest_writel(src, GPU3D_FE_COMMAND_ADDRESS, gc880_virtual_address);
     qtest_writel(src, GPU3D_FE_CONTROL, (1U << 16) | 1);
     g_assert_cmphex(qtest_readl(src, GPU3D_FE_DMA_ADDRESS), ==,
@@ -13479,6 +13501,12 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 1);
     g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
                     gc880_virtual_address + 0x1000 + sizeof(gc880_end));
+
+    /* Migrated guest RAM also supplies the 64 KiB STLB and mapped page. */
+    qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS, 0x80000000);
+    qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 1);
+    g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
+                    0x80000000 + sizeof(gc880_end));
 
     qtest_quit(dst);
     qtest_quit(src);

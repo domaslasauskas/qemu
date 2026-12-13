@@ -79,16 +79,16 @@ The machine-specific connections are:
   driver or proven compatible with the target's feature configuration. A valid
   END advances the FE DMA pointer; unsupported packet state or opcodes do not
   report completion. Once a nonzero MTLB base is loaded, GC880 FE command
-  fetches use the vendor's 4 KiB MTLB/STLB format: 10-bit indices in each
-  table, present bits, and a 12-bit page offset. Unmapped entries and 64 KiB
-  MTLB descriptors fail the fetch without advancing completion. The MMU qtest
-  maps the remaining helper
-  words and an END packet through guest RAM; target Linux submission is not
-  established. This models FE command fetch translation only. It does not
-  translate drawing operands, execute the 3D pipeline, or render. Other 3D
-  commands, GC320 completion IRQ causes, other
-  2D operations, full 3D acceleration, and visible display output remain
-  unsupported. The supplied-DTB marker boot is a kernel boot regression; it
+  fetches use the vendor's 4 KiB or 64 KiB MTLB/STLB format. MTLB bit 2 selects
+  the 64 KiB layout; both modes require present entries and use their encoded
+  page offsets. Unmapped entries fail the fetch without advancing completion.
+  The MMU qtest maps the remaining helper words and END packets through both
+  table formats in guest RAM; target Linux submission is not established. This
+  models FE command fetch translation only. It does not translate drawing
+  operands, execute the 3D pipeline, or render. Other 3D commands, GC320
+  completion IRQ causes, additional 2D operations, full 3D acceleration, and
+  visible display output remain unsupported. The supplied-DTB marker boot is a
+  kernel boot regression; it
   does not establish that Linux submitted this GC880 stream.
 
 * USDHC1: removable SD card, supplied with ``-drive if=sd,index=0``.
