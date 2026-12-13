@@ -893,11 +893,14 @@ pointer in the linked GPU virtual address space. Invalid links and failed
 translations leave the last completion unchanged. Qtests cover direct and
 translated links, malformed packets, reset and a linked submission after
 migration. This is command-fetch and limited state progress only: FE/PE timing,
-MMU cache-flush behavior, general 3D state, rendering, completion interrupts,
-and Linux command submission remain unverified. The marker boot's GPU trace
-shows reset only, not a guest command submission. The clock-parent error and
-unavailable optional VG clock are retained as target integration gaps; the
-model does not claim powered GPU operation or repair the captured request.
+MMU cache-flush behavior, general 3D state, rendering, completion interrupts
+and a successful target GPU workload remain unverified.
+The marker boot's unimplemented log records submitted GC880 and GC320 FE
+commands with unsupported opcode 7. This shows the FE command path is exercised,
+but it does not show a supported LINK or LOAD_STATE reaching END. The
+clock-parent error and unavailable optional VG clock are retained as target
+integration gaps; the model does not claim powered GPU operation or repair the
+captured request.
 Visible display output and full 3D acceleration remain separate open goals.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
