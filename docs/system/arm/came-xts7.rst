@@ -990,6 +990,16 @@ Round215 logs showed the GC320 opcode-7 path rejected as unsupported; Round216
 adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
 prove a successful Linux GPU workload or 3D rendering.
 Visible display output and full 3D acceleration remain separate open goals.
+Round 230 adds bounded GC320 PE1.0 ``LINE`` drawing for solid X8R8G8B8 and
+A8R8G8B8 colors. The FE ``DRAW_2D`` packet supplies start and end coordinates;
+the model applies integer Bresenham stepping, omits the end point, clips each
+pixel against the programmed rectangle, and writes the resulting color to
+guest RAM. This subset accepts only the solid-pattern ROP2 copy configuration.
+Other formats, patterned lines, ROP4, blending and rotated/tiled surfaces remain
+unsupported. The focused qtest checks a clipped diagonal and horizontal line,
+untouched sentinel pixels, FE completion, and rejection of an unsupported
+format before any write. It does not show that the captured Linux driver submits
+LINE commands. AC5, visible output and full 3D acceleration remain open.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

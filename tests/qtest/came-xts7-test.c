@@ -38,6 +38,8 @@
 #define GPU2D_DE_SRC_ORIGIN (IMX6_GPU_2D_BASE + 0x1210)
 #define GPU2D_DE_DEST_STRIDE (IMX6_GPU_2D_BASE + 0x122c)
 #define GPU2D_DE_DEST_CONFIG (IMX6_GPU_2D_BASE + 0x1234)
+#define GPU2D_DE_PATTERN_CONFIG (IMX6_GPU_2D_BASE + 0x123c)
+#define GPU2D_DE_PATTERN_FG_COLOR (IMX6_GPU_2D_BASE + 0x1254)
 #define GPU2D_DE_ROP (IMX6_GPU_2D_BASE + 0x125c)
 #define GPU2D_DE_CLIP_TOP_LEFT (IMX6_GPU_2D_BASE + 0x1260)
 #define GPU2D_DE_CLIP_BOTTOM_RIGHT (IMX6_GPU_2D_BASE + 0x1264)
@@ -45,8 +47,10 @@
 #define GPU2D_DE_CLEAR_PIXEL_LOW (IMX6_GPU_2D_BASE + 0x1270)
 #define GPU2D_DE_CLEAR_PIXEL_HIGH (IMX6_GPU_2D_BASE + 0x1274)
 #define GPU2D_BIT_BLT_COMMAND 2
+#define GPU2D_LINE_COMMAND 1
 #define GPU2D_DRAW2D_COMMAND_SIZE 112
 #define GPU2D_DRAW2D_BLIT_COMMAND_SIZE 160
+#define GPU2D_DRAW2D_LINE_COMMAND_SIZE 144
 #define GPU3D_FE_CONTROL (IMX6_GPU_3D_BASE + 0x658)
 #define GPU3D_FE_COMMAND_ADDRESS (IMX6_GPU_3D_BASE + 0x654)
 #define GPU3D_FE_DMA_ADDRESS (IMX6_GPU_3D_BASE + 0x664)
@@ -12888,6 +12892,49 @@ static size_t gpu_build_draw2d_clear(uint8_t *commands, uint32_t dest,
     return word * sizeof(uint32_t);
 }
 
+static size_t gpu_build_draw2d_lines(uint8_t *commands, uint32_t dest,
+                                    uint32_t stride, uint32_t format,
+                                    uint32_t color, uint32_t clip_tl,
+                                    uint32_t clip_br,
+                                    const uint32_t *points,
+                                    unsigned int line_count)
+{
+    uint32_t state[22] = { 0 };
+    size_t word = 0;
+    unsigned int i;
+
+    g_assert_cmpuint(line_count, >, 0);
+    g_assert_cmpuint(line_count, <=, 255);
+    memset(commands, 0, GPU2D_DRAW2D_LINE_COMMAND_SIZE);
+    state[0] = dest;
+    state[1] = stride;
+    state[3] = (GPU2D_LINE_COMMAND << 12) | format;
+    state[5] = format; /* Solid-color pattern in the destination format. */
+    state[11] = color;
+    state[13] = 0x0c; /* ROP2 pattern copy. */
+    state[14] = clip_tl;
+    state[15] = clip_br;
+
+    stl_le_p(commands + word++ * 4,
+             (1U << 27) | (ARRAY_SIZE(state) << 16) |
+             (0x1228U / sizeof(uint32_t)));
+    for (i = 0; i < ARRAY_SIZE(state); i++) {
+        stl_le_p(commands + word++ * 4, state[i]);
+    }
+    word = (word + 1) & ~1U;
+    stl_le_p(commands + word++ * 4,
+             (4U << 27) | (line_count << 8));
+    word = (word + 1) & ~1U;
+    for (i = 0; i < line_count * 2; i++) {
+        stl_le_p(commands + word++ * 4, points[i]);
+    }
+    stl_le_p(commands + word++ * 4, 2U << 27);
+    word = (word + 1) & ~1U;
+    g_assert_cmpuint(word * sizeof(uint32_t), <=,
+                     GPU2D_DRAW2D_LINE_COMMAND_SIZE);
+    return word * sizeof(uint32_t);
+}
+
 static size_t gpu_build_draw2d_bitblt(uint8_t *commands, uint32_t src,
                                      uint32_t src_stride,
                                      uint32_t src_config,
@@ -13461,6 +13508,72 @@ static void test_came_xts7_gpu_draw2d_pattern_clear(void)
                         initial[x]);
     }
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_draw2d_line(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[GPU2D_DRAW2D_LINE_COMMAND_SIZE];
+    uint32_t initial[8 * 6];
+    const uint32_t points[] = {
+        (1U << 16) | 1, (4U << 16) | 7,
+        (5U << 16) | 0, (5U << 16) | 4,
+        (0U << 16) | 6, (5U << 16) | 2,
+    };
+    bool expected[6][8] = { 0 };
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    const uint32_t color = 0xff123456;
+    size_t command_size;
+    unsigned int x, y;
+
+    memset(initial, 0xa5, sizeof(initial));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_lines(
+        commands, dest, 32, 5, color, 2, (6U << 16) | 6,
+        points, ARRAY_SIZE(points) / 2);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+
+    /* P1 is excluded; clip [2,6) x [0,6). */
+    expected[2][2] = true;
+    expected[2][3] = true;
+    expected[3][4] = true;
+    expected[3][5] = true;
+    expected[5][2] = true;
+    expected[5][3] = true;
+    expected[1][5] = true;
+    expected[2][4] = true;
+    expected[3][4] = true;
+    expected[4][3] = true;
+    for (y = 0; y < 6; y++) {
+        for (x = 0; x < 8; x++) {
+            uint32_t value = qtest_readl(qts, dest + (y * 8 + x) * 4);
+
+            if (value != (expected[y][x] ? color : 0xa5a5a5a5)) {
+                g_test_message("unexpected pixel at (%u,%u): 0x%08x",
+                               x, y, value);
+            }
+            g_assert_cmphex(value, ==,
+                           expected[y][x] ? color : 0xa5a5a5a5);
+        }
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_CONFIG), ==,
+                    (GPU2D_LINE_COMMAND << 12) | 5);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+
+    qtest_system_reset(qts);
+    memset(initial, 0x5a, sizeof(initial));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+    command_size = gpu_build_draw2d_lines(
+        commands, dest, 32, 4, color, 2, (6U << 16) | 6,
+        points, 1);
+    gpu_submit_commands(qts, command_address, commands, command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    for (x = 0; x < ARRAY_SIZE(initial); x++) {
+        g_assert_cmphex(qtest_readl(qts, dest + x * 4), ==, 0x5a5a5a5a);
+    }
     qtest_quit(qts);
 }
 
@@ -15361,6 +15474,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_draw2d_clear);
     qtest_add_func("came-xts7/gpu-draw2d-pattern-clear",
                    test_came_xts7_gpu_draw2d_pattern_clear);
+    qtest_add_func("came-xts7/gpu-draw2d-line",
+                   test_came_xts7_gpu_draw2d_line);
     qtest_add_func("came-xts7/gpu-draw2d-r5g6b5-clear",
                    test_came_xts7_gpu_draw2d_r5g6b5_clear);
     qtest_add_func("came-xts7/gpu-draw2d-packed16-clear",

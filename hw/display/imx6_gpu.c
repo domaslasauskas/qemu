@@ -70,6 +70,8 @@
 #define GPU_2D_DEST_ADDRESS          0x1228
 #define GPU_2D_DEST_STRIDE           0x122c
 #define GPU_2D_DEST_CONFIG           0x1234
+#define GPU_2D_PATTERN_CONFIG        0x123c
+#define GPU_2D_PATTERN_FG_COLOR      0x1254
 #define GPU_2D_SRC_ADDRESS           0x1200
 #define GPU_2D_SRC_STRIDE            0x1204
 #define GPU_2D_SRC_ROTATION_CONFIG   0x1208
@@ -95,7 +97,9 @@
 #define GPU_2D_COMMAND_SHIFT         12
 #define GPU_2D_COMMAND_MASK          0xf
 #define GPU_2D_CLEAR_COMMAND         0
+#define GPU_2D_LINE_COMMAND          1
 #define GPU_2D_BIT_BLT_COMMAND       2
+#define GPU_2D_ROP2_PATTERN_COPY     0x0c
 #define GPU_2D_ROP2_SOURCE_COPY      ((1U << 20) | 0x0c)
 #define GPU_2D_MAX_RECTS             255
 #define GPU_2D_MAX_PIXELS            65536
@@ -735,6 +739,149 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     return true;
 }
 
+static bool imx6_gpu_line_rects(IMX6GPUCore *core,
+                                const IMX6GPURect *lines, unsigned int count)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t *regs = s->regs[core->index];
+    uint32_t dest = regs[GPU_2D_DEST_ADDRESS / 4];
+    uint32_t stride = regs[GPU_2D_DEST_STRIDE / 4];
+    uint32_t config = regs[GPU_2D_DEST_CONFIG / 4];
+    uint32_t format = config & GPU_2D_FORMAT_MASK;
+    uint32_t clip_tl = regs[GPU_2D_CLIP_TOP_LEFT / 4];
+    uint32_t clip_br = regs[GPU_2D_CLIP_BOTTOM_RIGHT / 4];
+    uint32_t clip_left = clip_tl & 0x7fff;
+    uint32_t clip_top = (clip_tl >> 16) & 0x7fff;
+    uint32_t clip_right = clip_br & 0x7fff;
+    uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
+    uint32_t row_pixels;
+    uint32_t color = regs[GPU_2D_PATTERN_FG_COLOR / 4];
+    uint64_t total_steps = 0;
+    unsigned int i;
+
+    if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
+         format != GPU_2D_FORMAT_A8R8G8B8) ||
+        config != ((GPU_2D_LINE_COMMAND << GPU_2D_COMMAND_SHIFT) | format) ||
+        regs[GPU_2D_PATTERN_CONFIG / 4] != format ||
+        regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_PATTERN_COPY ||
+        regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
+        stride > 0x3ffff || !stride || (stride & 31) || (dest & 3) ||
+        clip_left > clip_right || clip_top > clip_bottom) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: unsupported GC320 DRAW_2D line state\n");
+        return false;
+    }
+
+    row_pixels = stride / sizeof(uint32_t);
+    if (clip_right > row_pixels) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC320 line clip exceeds destination stride\n");
+        return false;
+    }
+
+    /* Validate every line before writing any destination pixel. */
+    for (i = 0; i < count; i++) {
+        int32_t x = lines[i].left;
+        int32_t y = lines[i].top;
+        int32_t end_x = lines[i].right;
+        int32_t end_y = lines[i].bottom;
+        int32_t dx = abs(end_x - x);
+        int32_t dy = -abs(end_y - y);
+        int32_t sx = x < end_x ? 1 : -1;
+        int32_t sy = y < end_y ? 1 : -1;
+        int32_t error = dx + dy;
+        uint32_t pixels = MAX(dx, -dy);
+        uint32_t step;
+
+        if (x > 0x7fff || y > 0x7fff ||
+            end_x > 0x7fff || end_y > 0x7fff ||
+            pixels > GPU_2D_MAX_PIXELS - total_steps) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: invalid GC320 line coordinates/budget\n");
+            return false;
+        }
+        total_steps += pixels;
+
+        for (step = 0; step < pixels; step++) {
+            if ((uint32_t)x >= clip_left && (uint32_t)x < clip_right &&
+                (uint32_t)y >= clip_top && (uint32_t)y < clip_bottom &&
+                (uint64_t)dest + (uint64_t)y * stride +
+                ((uint64_t)x + 1) * sizeof(uint32_t) >
+                (uint64_t)UINT32_MAX + 1) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC320 line destination wraps\n");
+                return false;
+            }
+            if (step + 1 == pixels) {
+                break;
+            }
+            {
+                int32_t twice_error = 2 * error;
+
+                if (twice_error >= dy) {
+                    error += dy;
+                    x += sx;
+                }
+                if (twice_error <= dx) {
+                    error += dx;
+                    y += sy;
+                }
+            }
+        }
+    }
+
+    for (i = 0; i < count; i++) {
+        int32_t x = lines[i].left;
+        int32_t y = lines[i].top;
+        int32_t end_x = lines[i].right;
+        int32_t end_y = lines[i].bottom;
+        int32_t dx = abs(end_x - x);
+        int32_t dy = -abs(end_y - y);
+        int32_t sx = x < end_x ? 1 : -1;
+        int32_t sy = y < end_y ? 1 : -1;
+        int32_t error = dx + dy;
+        uint32_t pixels = MAX(dx, -dy);
+        uint32_t step;
+
+        for (step = 0; step < pixels; step++) {
+            if ((uint32_t)x >= clip_left && (uint32_t)x < clip_right &&
+                (uint32_t)y >= clip_top && (uint32_t)y < clip_bottom) {
+                uint8_t pixel[sizeof(uint32_t)];
+                hwaddr address = (hwaddr)dest + (hwaddr)y * stride +
+                                 (hwaddr)x * sizeof(uint32_t);
+
+                stl_le_p(pixel, color);
+                if (address_space_write(&address_space_memory, address,
+                                        MEMTXATTRS_UNSPECIFIED, pixel,
+                                        sizeof(pixel)) != MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 line memory write failed\n");
+                    return false;
+                }
+            }
+            if (step + 1 == pixels) {
+                break;
+            }
+            {
+                int32_t twice_error = 2 * error;
+
+                if (twice_error >= dy) {
+                    error += dy;
+                    x += sx;
+                }
+                if (twice_error <= dx) {
+                    error += dx;
+                    y += sy;
+                }
+            }
+        }
+    }
+
+    trace_imx6_gpu_draw_2d(core->index, dest, count, total_steps, color);
+    return true;
+}
+
 static bool imx6_gpu_format_16bpp(uint32_t format)
 {
     return format <= GPU_2D_FORMAT_R5G6B5 ||
@@ -1106,6 +1253,11 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
                     GPU_2D_COMMAND_MASK) {
             case GPU_2D_CLEAR_COMMAND:
                 if (!imx6_gpu_clear_rects(core, rects, count)) {
+                    return;
+                }
+                break;
+            case GPU_2D_LINE_COMMAND:
+                if (!imx6_gpu_line_rects(core, rects, count)) {
                     return;
                 }
                 break;
