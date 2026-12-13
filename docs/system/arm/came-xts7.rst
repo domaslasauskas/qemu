@@ -68,10 +68,18 @@ The machine-specific connections are:
   retained initialization-register writes so the GPU-enabled kernel can boot
   to the userspace marker. Read-only target debugfs reports GC880 revision
   ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
-  streams with LOAD_STATE, NOP, END, X8R8G8B8 CLEAR rectangles, and bounded
-  source-copy BIT_BLT rectangles into guest RAM. Both pixel operations require
-  linear surfaces; BIT_BLT uses disjoint source/destination ranges and the
-  PE1.0 source-copy ROP. The GC880 FE accepts a bounded initialization stream
+  streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8 CLEAR
+  rectangles and bounded source-copy BIT_BLT rectangles into guest RAM. Its
+  WAIT/LINK subset recognizes the captured driver's WAIT(200) followed by a
+  two-word LINK back to the WAIT address, leaves the DMA pointer parked, and
+  reports the driver's idle mask until a replacement LINK resumes the queue.
+  Linked segments use bounded prefetch and direct physical command fetch. A
+  qtest verifies a replacement LINK to a CLEAR command changes guest pixels,
+  reset clears a parked queue, malformed WAIT bits are rejected, and migration
+  preserves and resumes the queue. WAIT timing and GPU clock behavior are not
+  modeled. Both pixel operations require linear surfaces; BIT_BLT uses
+  disjoint source/destination ranges and the PE1.0 source-copy ROP. The GC880 FE
+  accepts a bounded initialization stream
   containing one-word LOAD_STATE packets for the MTLB configuration, MMU safe
   address, and FE-to-PE semaphore token, followed by the matching FE-to-PE
   STALL and END. This qtest-defined packet subset uses encodings and state
@@ -895,12 +903,13 @@ translated links, malformed packets, reset and a linked submission after
 migration. This is command-fetch and limited state progress only: FE/PE timing,
 MMU cache-flush behavior, general 3D state, rendering, completion interrupts
 and a successful target GPU workload remain unverified.
-The marker boot's unimplemented log records submitted GC880 and GC320 FE
-commands with unsupported opcode 7. This shows the FE command path is exercised,
-but it does not show a supported LINK or LOAD_STATE reaching END. The
-clock-parent error and unavailable optional VG clock are retained as target
-integration gaps; the model does not claim powered GPU operation or repair the
-captured request.
+Round214 and Round215 marker-boot diagnostic logs are historical: they record
+submitted GC880 and GC320 FE commands with opcode 7 rejected as unsupported
+before the WAIT/LINK implementation. Round216 adds bounded GC320 WAIT/LINK
+support, but those historical logs and the current boot marker do not prove a
+successful Linux GPU workload or rendered output. The clock-parent error and
+unavailable optional VG clock remain target integration gaps; the model does
+not claim powered GPU operation or repair the captured request.
 The GC880 FE now decodes opcode 7 WAIT headers (including their 16-bit delay
 field) and recognizes the vendor driver's WAIT(200)/LINK-to-self idle queue.
 It parks the DMA pointer at that loop so guest software can replace WAIT with a
@@ -908,9 +917,10 @@ LINK to queued commands; the linked segment is fetched by the existing FE path.
 While parked, IDLE reports all required pipeline-idle bits, and the FE DMA
 pointer remains in the driver's wait/link range. A new FE submission clears
 that parked status. WAIT cycle timing is not modeled because the FE currently
-has no GPU clock input. The supplied-DTB boot's opcode-7 traffic includes GC320
-commands, which remain unsupported, and does not by itself prove a successful
-3D workload.
+has no GPU clock input. Round214 and Round215 logs showed the GC320 opcode-7
+path rejected as unsupported; Round216 adds only bounded GC320 WAIT/LINK
+support. A supplied-DTB boot marker does not prove a successful Linux GPU
+workload or 3D rendering.
 Visible display output and full 3D acceleration remain separate open goals.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then

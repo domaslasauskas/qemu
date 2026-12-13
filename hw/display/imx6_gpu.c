@@ -734,8 +734,11 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
 {
     IMX6GPUState *s = core->parent;
     uint32_t prefetch = control & GPU_FE_CONTROL_PREFETCH_MASK;
-    uint32_t words, consumed = 0;
+    uint32_t words, consumed = 0, total_prefetch = prefetch;
+    hwaddr wait_address = 0;
+    bool wait_pending = false;
     hwaddr address;
+    uint64_t stream_end;
 
     if (!(control & GPU_FE_CONTROL_ENABLE)) {
         return;
@@ -756,6 +759,13 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
                       "(0x%" HWADDR_PRIx ", %u)\n", address, prefetch);
         return;
     }
+    stream_end = (uint64_t)address + (uint64_t)prefetch * 8;
+    if (stream_end > UINT32_MAX) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC320 command buffer wraps 32-bit address "
+                      "space\n");
+        return;
+    }
     words = prefetch * 2;
     trace_imx6_gpu_command_submit(core->index, address, prefetch);
 
@@ -772,6 +782,10 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
         consumed++;
         opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
 
+        if (wait_pending && opcode != GPU_FE_OP_LINK) {
+            wait_pending = false;
+        }
+
         if (opcode == GPU_FE_OP_END) {
             consumed = (consumed + 1) & ~1U;
             s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] =
@@ -782,6 +796,51 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
             return;
         } else if (opcode == GPU_FE_OP_NOP) {
             /* NOP has no payload. */
+        } else if (opcode == GPU_FE_OP_WAIT) {
+            if (header & 0x07ff0000) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: invalid GC320 WAIT header\n");
+                return;
+            }
+            wait_address = command_address;
+            wait_pending = true;
+        } else if (opcode == GPU_FE_OP_LINK) {
+            uint32_t next_prefetch = header & GPU_FE_CONTROL_PREFETCH_MASK;
+            uint32_t target;
+            uint64_t next_stream_end;
+
+            if ((header & 0x07ff0000) || !next_prefetch ||
+                next_prefetch > GPU_FE_MAX_PREFETCH - total_prefetch ||
+                consumed >= words ||
+                !imx6_gpu_fetch_word(address + consumed * sizeof(uint32_t),
+                                     &target) ||
+                (target & 7)) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: invalid GC320 LINK command\n");
+                return;
+            }
+            next_stream_end = (uint64_t)target +
+                              (uint64_t)next_prefetch * 8;
+            if (next_stream_end > UINT32_MAX) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC320 linked segment wraps 32-bit "
+                              "address space\n");
+                return;
+            }
+
+            /* Match the driver's WAIT(200)/two-word LINK-to-self queue. */
+            if (wait_pending && next_prefetch == 2 &&
+                target == wait_address) {
+                s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] = target;
+                s->fe_wait_parked[core->index] = true;
+                return;
+            }
+
+            total_prefetch += next_prefetch;
+            address = target;
+            words = next_prefetch * 2;
+            consumed = 0;
+            continue;
         } else if (opcode == GPU_FE_OP_DRAW_2D) {
             uint32_t count = (header >> GPU_FE_DRAW2D_COUNT_SHIFT) &
                              GPU_FE_DRAW2D_COUNT_MASK;
