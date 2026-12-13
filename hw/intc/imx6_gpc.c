@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "hw/core/irq.h"
 #include "hw/intc/imx6_gpc.h"
 #include "hw/core/register.h"
 #include "migration/vmstate.h"
@@ -16,6 +17,7 @@
 #define IMX6_GPC_GPU_PGC_CTRL         0x260
 #define IMX6_GPC_GPU_PUPSCR           0x264
 #define IMX6_GPC_GPU_PDNSCR           0x268
+#define IMX6_GPC_GPU_SR               0x26c
 #define IMX6_GPC_MMIO_SIZE            0x4000
 #define IMX6_GPC_REG_COUNT            (IMX6_GPC_MMIO_SIZE / sizeof(uint32_t))
 #define IMX6_GPC_CNTR_GPCIRQM         BIT(21)
@@ -27,6 +29,7 @@
 #define IMX6_GPC_GPU_SEQ_MASK         0x00003f3f
 #define IMX6_GPC_GPU_VPU_PUP_REQ      BIT(1)
 #define IMX6_GPC_GPU_VPU_PDN_REQ      BIT(0)
+#define IMX6_GPC_GPU_SR_PSR           BIT(0)
 #define IMX6_GPC_UNIMP_WORDS          (IMX6_GPC_REG_COUNT / 64)
 
 struct IMX6GPCState {
@@ -37,7 +40,20 @@ struct IMX6GPCState {
     RegisterAccessInfo *regs_access;
     uint64_t unimp_reads[IMX6_GPC_UNIMP_WORDS];
     uint64_t unimp_writes[IMX6_GPC_UNIMP_WORDS];
+    bool gpu_domain_powered;
+    qemu_irq gpu_power_irq;
 };
+
+static void imx6_gpc_set_gpu_powered(IMX6GPCState *s, bool powered)
+{
+    if (s->gpu_domain_powered == powered) {
+        return;
+    }
+
+    s->gpu_domain_powered = powered;
+    qemu_set_irq(s->gpu_power_irq, powered);
+    trace_imx6_gpc_gpu_power_state(powered);
+}
 
 static uint64_t imx6_gpc_read_post(RegisterInfo *reg, uint64_t value)
 {
@@ -62,9 +78,20 @@ static void imx6_gpc_write_post(RegisterInfo *reg, uint64_t value)
 /* GPC_RULE_CNTR_POWER_REQUEST */
 static void imx6_gpc_cntr_post_write(RegisterInfo *reg, uint64_t value)
 {
+    IMX6GPCState *s = IMX6_GPC(reg->opaque);
     uint32_t *stored = reg->data;
 
     trace_imx6_gpc_register_write(reg->access->addr, value);
+    if (value & IMX6_GPC_GPU_VPU_PDN_REQ) {
+        if (s->regs[IMX6_GPC_GPU_PGC_CTRL / 4] &
+            IMX6_GPC_GPU_PGC_CTRL_MASK) {
+            s->regs[IMX6_GPC_GPU_SR / 4] |= IMX6_GPC_GPU_SR_PSR;
+            imx6_gpc_set_gpu_powered(s, false);
+        }
+    }
+    if (value & IMX6_GPC_GPU_VPU_PUP_REQ) {
+        imx6_gpc_set_gpu_powered(s, true);
+    }
     *stored &= ~(IMX6_GPC_GPU_VPU_PUP_REQ | IMX6_GPC_GPU_VPU_PDN_REQ);
     *stored &= IMX6_GPC_CNTR_GPCIRQM | IMX6_GPC_CNTR_RESERVED_ONE;
     *stored |= IMX6_GPC_CNTR_RESERVED_ONE;
@@ -142,6 +169,10 @@ static void imx6_gpc_reset(DeviceState *dev)
     memset(s->unimp_writes, 0, sizeof(s->unimp_writes));
     s->regs[IMX6_GPC_CNTR / sizeof(uint32_t)] =
         IMX6_GPC_CNTR_RESERVED_ONE;
+    s->regs[IMX6_GPC_GPU_PUPSCR / 4] = 0x00000f01;
+    s->regs[IMX6_GPC_GPU_PDNSCR / 4] = 0x00000101;
+    s->regs[IMX6_GPC_GPU_SR / 4] = 0;
+    imx6_gpc_set_gpu_powered(s, true);
     trace_imx6_gpc_reset();
 }
 
@@ -198,6 +229,7 @@ static const RegisterAccessInfo imx6_gpc_known_regs[] = {
         .name = "PGC_GPU_PUPSCR",
         .addr = IMX6_GPC_GPU_PUPSCR,
         .rsvd = ~IMX6_GPC_GPU_SEQ_MASK,
+        .reset = 0x00000f01,
         .post_read = imx6_gpc_read_post,
         .post_write = imx6_gpc_write_post,
     },
@@ -206,6 +238,17 @@ static const RegisterAccessInfo imx6_gpc_known_regs[] = {
         .name = "PGC_GPU_PDNSCR",
         .addr = IMX6_GPC_GPU_PDNSCR,
         .rsvd = ~IMX6_GPC_GPU_SEQ_MASK,
+        .reset = 0x00000101,
+        .post_read = imx6_gpc_read_post,
+        .post_write = imx6_gpc_write_post,
+    },
+    /* PGC_GPU_SR_POWER_STATUS_W1C */
+    {
+        .name = "PGC_GPU_SR",
+        .addr = IMX6_GPC_GPU_SR,
+        .w1c = IMX6_GPC_GPU_SR_PSR,
+        .rsvd = ~IMX6_GPC_GPU_SR_PSR,
+        .reset = 0,
         .post_read = imx6_gpc_read_post,
         .post_write = imx6_gpc_write_post,
     },
@@ -234,12 +277,16 @@ static void imx6_gpc_init(Object *obj)
 
         s->regs_access[reg->addr / sizeof(uint32_t)] = *reg;
     }
-
     reg_array = register_init_block32(DEVICE(obj), s->regs_access,
                                       IMX6_GPC_REG_COUNT, s->regs_info,
                                       s->regs, &imx6_gpc_ops, false,
                                       IMX6_GPC_MMIO_SIZE);
+    s->regs_info[IMX6_GPC_CNTR / sizeof(uint32_t)].opaque = s;
     sysbus_init_mmio(sbd, &reg_array->mem);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->gpu_power_irq,
+                             "gpu-power", 1);
+    /* Let reset drive the initial powered state onto the connected output. */
+    s->gpu_domain_powered = false;
 }
 
 static void imx6_gpc_finalize(Object *obj)
@@ -250,25 +297,29 @@ static void imx6_gpc_finalize(Object *obj)
     g_free(s->regs_info);
 }
 
-/* GPC v1 VMState predates the manual-backed CNTR masks. */
+/* GPC v1 migration predates the GPU power-domain state. */
 static int imx6_gpc_post_load(void *opaque, int version_id)
 {
     IMX6GPCState *s = opaque;
     uint32_t *cntr = &s->regs[IMX6_GPC_CNTR / sizeof(uint32_t)];
 
-    (void)version_id;
+    if (version_id < 2) {
+        s->gpu_domain_powered = true;
+    }
     *cntr = (*cntr & IMX6_GPC_CNTR_GPCIRQM) |
             IMX6_GPC_CNTR_RESERVED_ONE;
+    qemu_set_irq(s->gpu_power_irq, s->gpu_domain_powered);
     return 0;
 }
 
 static const VMStateDescription vmstate_imx6_gpc = {
     .name = TYPE_IMX6_GPC,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = imx6_gpc_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, IMX6GPCState, IMX6_GPC_REG_COUNT),
+        VMSTATE_BOOL_V(gpu_domain_powered, IMX6GPCState, 2),
         VMSTATE_END_OF_LIST()
     },
 };

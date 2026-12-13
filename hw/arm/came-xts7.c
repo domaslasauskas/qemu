@@ -253,6 +253,9 @@ static void came_xts7_init(MachineState *machine)
     qdev_connect_gpio_out_named(
         DEVICE(&s->soc.src), "gpu-reset", 1,
         qdev_get_gpio_in_named(s->gpu, "core-reset", 1));
+    qdev_connect_gpio_out_named(
+        DEVICE(s->soc.gpc), "gpu-power", 0,
+        qdev_get_gpio_in_named(s->gpu, "domain-power", 0));
     sysbus_realize(SYS_BUS_DEVICE(s->gpu), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(s->gpu), 0, IMX6_GPU_3D_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(s->gpu), 1, IMX6_GPU_2D_BASE);

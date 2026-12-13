@@ -19,6 +19,8 @@ imx6_gpu_draw_2d(uint32_t core, uint32_t address, uint32_t rectangles, uint64_t 
 imx6_gpu_bitblt(uint32_t core, uint32_t source, uint32_t destination, uint32_t rectangles, uint64_t pixels) "GPU core %u BIT_BLT source 0x%08x destination 0x%08x rectangles %u pixels %" PRIu64
 imx6_gpu_event(uint32_t core, uint32_t event, uint32_t destination) "GPU core %u EVENT %u destination 0x%x"
 imx6_gpu_irq(uint32_t core, uint32_t status, uint32_t enable, bool level) "GPU core %u irq status 0x%08x enable 0x%08x level %d"
+imx6_gpu_power_state(bool powered) "GPU/VPU domain powered %d"
+imx6_gpu_power_block(uint32_t core) "GPU core %u FE submission blocked by power domain"
 imx6_ipu_register_write(uint64_t offset, uint64_t value) "IPU register write offset 0x%" PRIx64 " value 0x%" PRIx64
 imx6_ipu_int_ctrl_write(uint64_t offset, uint64_t value) "IPU interrupt-enable write offset 0x%" PRIx64 " value 0x%" PRIx64
 imx6_ipu_int_stat_read(uint64_t offset, uint64_t value) "IPU interrupt-status read offset 0x%" PRIx64 " value 0x%" PRIx64

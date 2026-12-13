@@ -261,10 +261,18 @@ The shared SoC also instantiates a separate partial i.MX6 GPC v1 model at
 power request and GPU PGC control/timing registers. GPC_CNTR uses the
 Solo/DualLite manual reset value ``0x00100000``; bit 20 reads as one, bit 21
 stores the GPCIRQM interrupt/event-mask field, and request bits 1:0 self-clear.
-The mask is stored but not routed to interrupts in this model. The model does
-not switch clocks, route wake interrupts, produce PGC status, propagate resets,
-or change GPU/VPU power state. QEMU's existing GPCv2 model is for i.MX7 and
-i.MX6UL and is not used for this i.MX6Solo target.
+The mask is stored but not routed to interrupts in this model. GPU PGC control
+bit 0 enables the bit-0 power-down request. When enabled, the GPC records GPU
+PGC status bit 0 and gates new GC880 and GC320 front-end submissions; bit-1
+power-up reopens submissions, while the status remains set until written as
+one. Submissions made while gated do not fetch commands, update DMA/event
+state, or assert completion IRQs. After power-up, guest software can resubmit
+and the existing supported command subset progresses. Reset starts with the
+GPU domain available, and migration preserves the domain state. This is a
+synchronous QEMU policy: it does not model PGC timing, analog rails, bus
+isolation, VPU behavior, wake IRQ routing, or coupling to core-clock and
+software-reset controls. QEMU's existing GPCv2 model is for i.MX7 and i.MX6UL
+and is not used for this i.MX6Solo target.
 
 The shared SoC has a partial MMDC0 register model at ``0x021b0000``. It starts
 MDMISC and MAPSR from the captured boot DCD values and completes the Linux
@@ -926,8 +934,9 @@ submitted GC880 and GC320 FE commands with opcode 7 rejected as unsupported
 before the WAIT/LINK implementation. Round216 adds bounded GC320 WAIT/LINK
 support, but those historical logs and the current boot marker do not prove a
 successful Linux GPU workload or rendered output. The clock-parent error and
-unavailable optional VG clock remain target integration gaps; the model does
-not claim powered GPU operation or repair the captured request.
+unavailable optional VG clock remain target integration gaps; the GPC power
+control does not repair the captured clock-parent request or prove that the
+captured Linux driver submits a workload.
 The GC880 FE now decodes opcode 7 WAIT headers (including their 16-bit delay
 field) and recognizes the vendor driver's WAIT(200)/LINK-to-self idle queue.
 It parks the DMA pointer at that loop so guest software can replace WAIT with a
@@ -939,10 +948,12 @@ the GC320/GC880 front ends; a submission while its gate is closed is dropped
 without DMA progress or an event, and the guest can resubmit after enabling
 the gate. An enabled core clock carries the target-observed effective rate of
 528 MHz; a closed gate stops the output. Dynamic mux/divider programming,
-AXI/shader dependencies and GPC power sequencing are not modeled. SRC_SCR
-GPU2D/GPU3D software-reset requests pulse the corresponding core reset and
-self-clear, leaving the other core's state and IRQ intact. The qtests cover
-independent gating/reset and migration of a closed GC880 gate. Round214 and
+AXI/shader dependencies and detailed GPC power sequencing are not modeled;
+GPC power requests synchronously gate new FE submissions and are documented
+above. SRC_SCR GPU2D/GPU3D software-reset requests pulse the corresponding core
+reset and self-clear, leaving the other core's state and IRQ intact. The
+qtests cover independent gating/reset and migration of a closed GC880 gate.
+Round214 and
 Round215 logs showed the GC320 opcode-7 path rejected as unsupported; Round216
 adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
 prove a successful Linux GPU workload or 3D rendering.

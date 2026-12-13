@@ -164,6 +164,7 @@ struct IMX6GPUState {
     IMX6GPUCore core[2];
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
     uint8_t fe_wait_parked[2];
+    bool domain_powered;
     RegisterInfo probe_regs[2][GPU_PROBE_REG_COUNT];
     RegisterAccessInfo probe_access[2][GPU_PROBE_REG_COUNT];
     qemu_irq irq[2];
@@ -202,6 +203,15 @@ static void imx6_gpu_irq_enable_post_write(RegisterInfo *reg, uint64_t value)
     imx6_gpu_update_irq(core);
 }
 
+static void imx6_gpu_power_in(void *opaque, int n, int level)
+{
+    IMX6GPUState *s = opaque;
+
+    (void)n;
+    s->domain_powered = level;
+    trace_imx6_gpu_power_state(level);
+}
+
 static bool imx6_gpu_event(IMX6GPUCore *core, uint32_t value)
 {
     IMX6GPUState *s = core->parent;
@@ -235,6 +245,12 @@ static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
 {
     IMX6GPUCore *core = reg->opaque;
 
+    if (!core->parent->domain_powered) {
+        trace_imx6_gpu_power_block(core->index);
+        core->parent->regs[core->index]
+            [GPU_REG_FE_COMMAND_CONTROL / 4] &= ~GPU_FE_CONTROL_ENABLE;
+        return;
+    }
     if (!clock_get_hz(core->core_clock)) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: GC%u command submission while core clock is gated\n",
@@ -1245,6 +1261,8 @@ static void imx6_gpu_init(Object *obj)
     unsigned int i;
     unsigned int j;
 
+    s->domain_powered = true;
+
     for (i = 0; i < ARRAY_SIZE(s->core); i++) {
         s->core[i].parent = s;
         s->core[i].index = i;
@@ -1319,6 +1337,8 @@ static void imx6_gpu_init(Object *obj)
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq[1]);
     qdev_init_gpio_in_named(DEVICE(obj), imx6_gpu_core_reset_irq,
                             "core-reset", ARRAY_SIZE(s->core));
+    qdev_init_gpio_in_named(DEVICE(obj), imx6_gpu_power_in,
+                            "domain-power", 1);
 }
 
 static const VMStateDescription vmstate_imx6_gpu = {
