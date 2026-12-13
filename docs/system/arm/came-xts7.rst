@@ -1000,6 +1000,16 @@ unsupported. The focused qtest checks a clipped diagonal and horizontal line,
 untouched sentinel pixels, FE completion, and rejection of an unsupported
 format before any write. It does not show that the captured Linux driver submits
 LINE commands. AC5, visible output and full 3D acceleration remain open.
+Round 231 adds PE1.0 source color-key transparency to the bounded 32-bit
+X8R8G8B8/A8R8G8B8 ``BIT_BLT`` path. The ``PE_TRANSPARENCY`` source selector
+uses KEY mode with an equal low/high
+source color range. A matching packed source pixel leaves the destination
+unchanged, while other pixels copy through the existing clipped path. The
+qtest checks mixed keyed/non-keyed pixels, clipped edges, FE completion, reset,
+migration of the selector/key bounds, rejection of R5G6B5 key mode, and rejection
+of unequal key bounds before writes. The reference describes the range and
+selector, but no target Linux color-key command
+stream has been captured; other formats and transparency modes remain open.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
@@ -1434,6 +1444,10 @@ References
   Rev. L3.14.28_1.0.0-ga, §§13.1–13.1.1.1; identifies Solo/DualLite GPU cores
   as GC880 3D and GC320 2D and points to the processor reference manual for
   hardware programming details.
+* PE1.0 2D state names and source-key fields: Etnaviv's public
+  ``rnndb/state_2d.xml`` (``2D_SRC_CONFIG``, ``2D_SRC_COLOR_BG`` and
+  ``2D_TRANSPARENCY_KIND``). The reference is mutable and does not establish
+  that the captured target driver submits a color-key operation.
 * GPU core clock gates and resets: captured Linux ``clk-imx6q.c`` maps the
   i.MX6DL GPU2D/GPU3D core gates to CCGR1 bits 24/26. Captured
   ``gc_hal_kernel_platform_imx6q14.c`` obtains per-core reset controls and its
