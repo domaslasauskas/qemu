@@ -85,6 +85,8 @@
 #define GPU_2D_CLEAR_PIXEL_HIGH      0x1274
 #define GPU_2D_ALPHA_CONTROL         0x127c
 #define GPU_2D_FORMAT_MASK           0x1f
+#define GPU_2D_FORMAT_A4R4G4B4       1
+#define GPU_2D_FORMAT_A1R5G5B5       3
 #define GPU_2D_FORMAT_R5G6B5         4
 #define GPU_2D_FORMAT_X8R8G8B8       5
 #define GPU_2D_FORMAT_A8R8G8B8       6
@@ -589,13 +591,15 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
     uint32_t color = regs[GPU_2D_CLEAR_PIXEL_LOW / 4];
     uint32_t format = config & GPU_2D_FORMAT_MASK;
-    uint32_t pixel_bytes = format == GPU_2D_FORMAT_R5G6B5 ? 2 : 4;
+    uint32_t pixel_bytes = format <= GPU_2D_FORMAT_R5G6B5 ? 2 : 4;
     uint32_t pixel = color;
     uint32_t row_pixels, i;
     uint64_t total_pixels = 0;
     uint8_t pixels[GPU_2D_WRITE_BUFFER_SIZE];
 
-    if ((format != GPU_2D_FORMAT_X8R8G8B8 &&
+    if ((format != GPU_2D_FORMAT_A4R4G4B4 &&
+         format != GPU_2D_FORMAT_A1R5G5B5 &&
+         format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_R5G6B5 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||
         command != GPU_2D_CLEAR_COMMAND ||
@@ -652,9 +656,25 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
     }
 
     if (pixel_bytes == 2) {
-        pixel = (((color >> 19) & 0x1f) << 11) |
-                (((color >> 10) & 0x3f) << 5) |
-                ((color >> 3) & 0x1f);
+        switch (format) {
+        case GPU_2D_FORMAT_A4R4G4B4:
+            pixel = (((color >> 28) & 0xf) << 12) |
+                    (((color >> 20) & 0xf) << 8) |
+                    (((color >> 12) & 0xf) << 4) |
+                    ((color >> 4) & 0xf);
+            break;
+        case GPU_2D_FORMAT_A1R5G5B5:
+            pixel = (((color >> 31) & 1) << 15) |
+                    (((color >> 19) & 0x1f) << 10) |
+                    (((color >> 11) & 0x1f) << 5) |
+                    ((color >> 3) & 0x1f);
+            break;
+        default:
+            pixel = (((color >> 19) & 0x1f) << 11) |
+                    (((color >> 10) & 0x3f) << 5) |
+                    ((color >> 3) & 0x1f);
+            break;
+        }
         stw_le_p(pixels, pixel);
     } else {
         stl_le_p(pixels, pixel);

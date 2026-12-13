@@ -69,10 +69,12 @@ The machine-specific connections are:
   to the userspace marker. Read-only target debugfs reports GC880 revision
   ``0x5106`` and GC320 revision ``0x5007``. GC320 accepts bounded FE command
   streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8, R5G6B5,
-  and A8R8G8B8 CLEAR rectangles and bounded matching-format X8R8G8B8, R5G6B5,
-  A8R8G8B8, packed 16-bit RGB codes 0--3, YUY2 and UYVY source-copy BIT_BLT
-  rectangles into guest RAM. R5G6B5 clear converts the documented BGRA word
-  into packed RGB565 pixels. The GC320
+  A8R8G8B8, A4R4G4B4, and A1R5G5B5 CLEAR rectangles and bounded
+  matching-format X8R8G8B8, R5G6B5, A8R8G8B8, packed 16-bit RGB codes 0--3,
+  YUY2 and UYVY source-copy BIT_BLT rectangles into guest RAM. CLEAR converts
+  the documented BGRA word into the named packed RGB fields; X4R4G4B4 and
+  X1R5G5B5 clear remain unsupported because their unused-bit output is not
+  established. The GC320
   WAIT/LINK subset recognizes the captured driver's WAIT(200) followed by a
   two-word LINK back to the WAIT address, leaves the DMA pointer parked, and
   reports the driver's idle mask until a replacement LINK resumes the queue.
