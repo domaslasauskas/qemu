@@ -93,14 +93,21 @@ The machine-specific connections are:
   The MMU qtest maps the remaining helper words and END packets through both
   table formats in guest RAM; target Linux submission is not established. This
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
-  at state index ``0xE01`` for command-destination events. The event ID sets a
-  bit in ``AQIntrAcknowledge`` at offset ``0x10``; ``AQIntrEnbl`` at ``0x14``
-  masks the level-high core IRQ, and reading the acknowledge register clears
-  pending bits. The board routes GC880 and GC320 IRQs to GIC SPIs 9 and 10.
-  Pixel-destination events and other interrupt causes remain unsupported.
-  Focused qtests cover both core routes, masking, clear-on-read, reset, and
-  migration with a pending interrupt. This models FE command fetch translation
-  only. It does not translate drawing operands, execute the 3D pipeline, or
+  at state index ``0xE01`` for command-destination events. GC880 also accepts
+  the pixel-destination EVENT used by the captured driver to signal command
+  queue events. QEMU returns zero for CHIP_MINOR_FEATURES1 bit 3, so this
+  captured driver appends five zero LOAD_STATE words at index ``0x0100``;
+  GC880 accepts only that exact count and zero payload. The event ID sets a bit in
+  ``AQIntrAcknowledge`` at offset ``0x10``; ``AQIntrEnbl`` at ``0x14`` masks
+  the level-high core IRQ, and reading the acknowledge register clears pending
+  bits. The board routes GC880 and GC320 IRQs to GIC SPIs 9 and 10. GC320
+  pixel-destination events and other interrupt causes remain unsupported.
+  Focused qtests cover both GC880 destination paths, the padded stream,
+  malformed state, masking, clear-on-read, reset, and migration with a pending
+  interrupt. EVENT handling is synchronous; it does not emulate pixel-engine
+  latency or prove that preceding rendering work occurred. GC880 MMU support
+  translates FE command fetches only; it does not translate drawing operands,
+  execute the 3D pipeline, or
   render. Other 3D commands, automatically generated completion/error IRQ
   causes, additional 2D operations, full 3D acceleration, and visible display
   output remain unsupported. The supplied-DTB marker boot is a

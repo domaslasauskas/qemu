@@ -47,6 +47,8 @@
 #define GPU_FE_EVENT_ID_MASK         0x1f
 #define GPU_FE_EVENT_DEST_COMMAND    (1U << 5)
 #define GPU_FE_EVENT_DEST_PIXEL      (1U << 6)
+#define GPU_FE_EVENT_DELAY_STATE_BASE 0x0100
+#define GPU_FE_EVENT_DELAY_STATE_COUNT 5
 #define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
 #define GPU_FE_3D_MMU_CONFIGURATION 0x0184
 #define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
@@ -213,9 +215,9 @@ static bool imx6_gpu_event(IMX6GPUCore *core, uint32_t value)
         return false;
     }
 
-    if (destination == GPU_FE_EVENT_DEST_PIXEL) {
+    if (destination == GPU_FE_EVENT_DEST_PIXEL && core->index != 0) {
         qemu_log_mask(LOG_UNIMP,
-                      "imx6-gpu: pixel event destination is unsupported\n");
+                      "imx6-gpu: GC320 pixel event destination is unsupported\n");
         return true;
     }
 
@@ -325,7 +327,13 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     default:
-        return false;
+        if (offset < GPU_FE_EVENT_DELAY_STATE_BASE ||
+            offset >= GPU_FE_EVENT_DELAY_STATE_BASE +
+                     GPU_FE_EVENT_DELAY_STATE_COUNT * sizeof(uint32_t) ||
+            value != 0) {
+            return false;
+        }
+        break;
     }
 
     s->regs[core->index][offset / sizeof(uint32_t)] = value;
@@ -420,23 +428,42 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                              GPU_FE_LOAD_STATE_COUNT_MASK;
             hwaddr state_offset =
                 (header & GPU_FE_LOAD_STATE_OFFSET_MASK) * sizeof(uint32_t);
+            bool delay_states =
+                state_offset >= GPU_FE_EVENT_DELAY_STATE_BASE &&
+                state_offset < GPU_FE_EVENT_DELAY_STATE_BASE +
+                              GPU_FE_EVENT_DELAY_STATE_COUNT *
+                              sizeof(uint32_t);
             uint32_t value;
 
-            if (count != 1 || (header & (1U << 26)) ||
-                consumed >= words ||
+            if ((delay_states ?
+                 (state_offset != GPU_FE_EVENT_DELAY_STATE_BASE ||
+                  count != GPU_FE_EVENT_DELAY_STATE_COUNT) :
+                 count != 1) ||
+                (header & (1U << 26)) ||
+                count > words - consumed ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + consumed * sizeof(uint32_t), &value)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
-                              "imx6-gpu: invalid GC880 MMU LOAD_STATE\n");
+                              "imx6-gpu: invalid GC880 LOAD_STATE\n");
                 return;
             }
-            consumed++;
-            if (!imx6_gpu_gc880_load_state(core, state_offset, value)) {
-                qemu_log_mask(LOG_GUEST_ERROR,
-                              "imx6-gpu: unsupported GC880 MMU state "
-                              "(0x%" HWADDR_PRIx ", 0x%08x)\n",
-                              state_offset, value);
-                return;
+            for (uint32_t i = 0; i < count; i++) {
+                if (i && !imx6_gpu_gc880_fetch_word(
+                             core, address + consumed * sizeof(uint32_t),
+                             &value)) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: invalid GC880 LOAD_STATE data\n");
+                    return;
+                }
+                consumed++;
+                if (!imx6_gpu_gc880_load_state(
+                        core, state_offset + i * sizeof(uint32_t), value)) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: unsupported GC880 state "
+                                  "(0x%" HWADDR_PRIx ", 0x%08x)\n",
+                                  state_offset + i * sizeof(uint32_t), value);
+                    return;
+                }
             }
         } else if (opcode == GPU_FE_OP_STALL) {
             uint32_t token;
