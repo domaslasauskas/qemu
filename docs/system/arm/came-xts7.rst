@@ -884,21 +884,29 @@ code. It rejects source-row overrun, overlapping source/destination address
 spans, other formats, alpha blending and rotation. Qtests verify copied pixels,
 clipped sentinels, rejected ROP/ranges, reset and migration. The target has no
 captured command buffer, and this integration boot does not submit ``BIT_BLT``.
-Command and surface accesses use direct system physical addresses and do not
-implement the GPU MMU. Other ``DRAW_2D`` operations, completion interrupts,
-GC880 commands, full 3D acceleration and visible display output remain open
-goals. The command format and 2D register state names follow public Etnaviv
-command-stream and 2D state descriptions; the implementation evidence packet
-records the source references and limits.
+The GC880 front end now fetches command words through its configured 4 KiB or
+64 KiB MTLB/STLB mapping, and follows bounded ``LINK`` commands (opcode 8) to
+successor command segments. LINK's prefetch field counts 64-bit words; all
+segments share a 4096-word emulator submission bound. A linked LOAD_STATE can
+update the small MMU/semaphore state whitelist and END advances the completion
+pointer in the linked GPU virtual address space. Invalid links and failed
+translations leave the last completion unchanged. Qtests cover direct and
+translated links, malformed packets, reset and a linked submission after
+migration. This is command-fetch and limited state progress only: FE/PE timing,
+MMU cache-flush behavior, general 3D state, rendering, completion interrupts,
+and Linux command submission remain unverified. The marker boot's GPU trace
+shows reset only, not a guest command submission. The clock-parent error and
+unavailable optional VG clock are retained as target integration gaps; the
+model does not claim powered GPU operation or repair the captured request.
+Visible display output and full 3D acceleration remain separate open goals.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
 A read-only target clock summary shows the selector on PFD0, the GPU2D gate
 parented to the GPU3D shader clock, and GPU2D/AXI gates disabled. The model
 does not repair this Linux clock-parent request or claim powered/clocked GPU
-operation. Graphics command execution, memory translation, GPU interrupt
-causes, full 3D acceleration, and visible display output are separate open
-goals.
+operation. Further graphics command coverage, general surface translation, GPU
+interrupt causes, full 3D acceleration, and visible display output remain open.
 
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the

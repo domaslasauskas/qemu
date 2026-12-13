@@ -32,6 +32,7 @@
 #define GPU_FE_OP_END               2
 #define GPU_FE_OP_NOP               3
 #define GPU_FE_OP_DRAW_2D             4
+#define GPU_FE_OP_LINK              8
 #define GPU_FE_OP_STALL             9
 #define GPU_FE_LOAD_STATE_COUNT_SHIFT 16
 #define GPU_FE_LOAD_STATE_COUNT_MASK  0x3ff
@@ -259,7 +260,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
 {
     IMX6GPUState *s = core->parent;
     uint32_t prefetch = control & GPU_FE_CONTROL_PREFETCH_MASK;
-    uint32_t words, consumed = 0;
+    uint32_t words, consumed = 0, total_prefetch = prefetch;
     hwaddr address;
     uint64_t stream_end;
 
@@ -273,7 +274,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
 
     words = prefetch * 2;
     stream_end = (uint64_t)address + (uint64_t)words * sizeof(uint32_t);
-    if (stream_end > (uint64_t)UINT32_MAX + 1) {
+    if (stream_end > UINT32_MAX) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: GC880 command buffer wraps 32-bit address "
                       "space\n");
@@ -295,14 +296,24 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
         opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
 
         if (opcode == GPU_FE_OP_END) {
+            uint64_t completion;
+
             if (header & 0x1ff) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: GC880 END events are unsupported\n");
                 return;
             }
             consumed = (consumed + 1) & ~1U;
+            completion = (uint64_t)address +
+                         (uint64_t)consumed * sizeof(uint32_t);
+            if (completion > UINT32_MAX) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC880 completion address wraps "
+                              "32-bit address space\n");
+                return;
+            }
             s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] =
-                address + consumed * sizeof(uint32_t);
+                completion;
             trace_imx6_gpu_command_complete(
                 core->index,
                 s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4]);
@@ -351,6 +362,36 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 return;
             }
             consumed++;
+        } else if (opcode == GPU_FE_OP_LINK) {
+            uint32_t next_prefetch = header & GPU_FE_CONTROL_PREFETCH_MASK;
+            uint32_t target;
+            uint64_t next_stream_end;
+
+            if ((header & 0x07ff0000) || !next_prefetch ||
+                next_prefetch > GPU_FE_MAX_PREFETCH - total_prefetch ||
+                consumed >= words ||
+                !imx6_gpu_gc880_fetch_word(
+                    core, address + consumed * sizeof(uint32_t), &target) ||
+                (target & 7)) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: invalid GC880 LINK command\n");
+                return;
+            }
+
+            next_stream_end = (uint64_t)target +
+                              (uint64_t)next_prefetch * 8;
+            if (next_stream_end > UINT32_MAX) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC880 linked segment wraps 32-bit "
+                              "address space\n");
+                return;
+            }
+
+            total_prefetch += next_prefetch;
+            address = target;
+            words = next_prefetch * 2;
+            consumed = 0;
+            continue;
         } else {
             qemu_log_mask(LOG_UNIMP,
                           "imx6-gpu: unsupported GC880 FE opcode %u\n",
