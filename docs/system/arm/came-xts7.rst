@@ -901,6 +901,16 @@ but it does not show a supported LINK or LOAD_STATE reaching END. The
 clock-parent error and unavailable optional VG clock are retained as target
 integration gaps; the model does not claim powered GPU operation or repair the
 captured request.
+The GC880 FE now decodes opcode 7 WAIT headers (including their 16-bit delay
+field) and recognizes the vendor driver's WAIT(200)/LINK-to-self idle queue.
+It parks the DMA pointer at that loop so guest software can replace WAIT with a
+LINK to queued commands; the linked segment is fetched by the existing FE path.
+While parked, IDLE reports all required pipeline-idle bits, and the FE DMA
+pointer remains in the driver's wait/link range. A new FE submission clears
+that parked status. WAIT cycle timing is not modeled because the FE currently
+has no GPU clock input. The supplied-DTB boot's opcode-7 traffic includes GC320
+commands, which remain unsupported, and does not by itself prove a successful
+3D workload.
 Visible display output and full 3D acceleration remain separate open goals.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then

@@ -46,6 +46,7 @@
 #define GPU3D_FE_CONTROL (IMX6_GPU_3D_BASE + 0x658)
 #define GPU3D_FE_COMMAND_ADDRESS (IMX6_GPU_3D_BASE + 0x654)
 #define GPU3D_FE_DMA_ADDRESS (IMX6_GPU_3D_BASE + 0x664)
+#define GPU3D_IDLE (IMX6_GPU_3D_BASE + 0x004)
 #define GPU3D_MMU_SAFE_ADDRESS (IMX6_GPU_3D_BASE + 0x180)
 #define GPU3D_MMU_CONFIGURATION (IMX6_GPU_3D_BASE + 0x184)
 #define GPU3D_SEMAPHORE_TOKEN (IMX6_GPU_3D_BASE + 0x3808)
@@ -13435,6 +13436,57 @@ static void test_came_xts7_gpu_3d_fe_link(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_3d_fe_waitlink(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t waitlink[16] = { 0 };
+    uint8_t link[8];
+    uint8_t continuation[16] = { 0 };
+    const uint32_t command_address = RAM_BASE + 0x1000;
+    const uint32_t continuation_address = RAM_BASE + 0x2000;
+    const uint32_t safe_address = RAM_BASE + 0x4000;
+
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IDLE), ==, 1);
+    stl_le_p(waitlink, (7U << 27) | 200);
+    stl_le_p(waitlink + 8, (8U << 27) | 2);
+    stl_le_p(waitlink + 12, command_address);
+    gpu_submit_gc880_commands(qts, command_address, waitlink,
+                              sizeof(waitlink));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IDLE), ==, 0xff);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+
+    /* Replace the vendor WAIT header with a LINK to useful commands. */
+    stl_le_p(link, (8U << 27) | 2);
+    stl_le_p(link + 4, continuation_address);
+    stl_le_p(continuation, (1U << 27) | (1U << 16) | 0x60);
+    stl_le_p(continuation + 4, safe_address);
+    stl_le_p(continuation + 8, 2U << 27);
+    qtest_memwrite(qts, continuation_address, continuation,
+                   sizeof(continuation));
+    gpu_submit_gc880_commands(qts, command_address, link, sizeof(link));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_MMU_SAFE_ADDRESS), ==,
+                    safe_address);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    continuation_address + sizeof(continuation));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IDLE), ==, 1);
+
+    gpu_submit_gc880_commands(qts, command_address, waitlink,
+                              sizeof(waitlink));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IDLE), ==, 0xff);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IDLE), ==, 1);
+
+    /* Reserved bits in a WAIT header reject the queue without completion. */
+    memset(waitlink, 0, sizeof(waitlink));
+    stl_le_p(waitlink, (7U << 27) | (1U << 16) | 200);
+    gpu_submit_gc880_commands(qts, command_address, waitlink, 8);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_3d_fe_link_mmu(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -13630,6 +13682,19 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, GPU3D_FE_CONTROL, (1U << 16) | 1);
     g_assert_cmphex(qtest_readl(src, GPU3D_FE_DMA_ADDRESS), ==,
                     gc880_virtual_address + sizeof(gc880_end));
+    {
+        uint8_t waitlink[16] = { 0 };
+
+        stl_le_p(waitlink, (7U << 27) | 200);
+        stl_le_p(waitlink + 8, (8U << 27) | 2);
+        stl_le_p(waitlink + 12, gc880_virtual_address);
+        qtest_memwrite(src, gc880_page0, waitlink, sizeof(waitlink));
+        qtest_writel(src, GPU3D_FE_COMMAND_ADDRESS,
+                     gc880_virtual_address);
+        qtest_writel(src, GPU3D_FE_CONTROL, (1U << 16) | 2);
+        g_assert_cmphex(qtest_readl(src, GPU3D_FE_DMA_ADDRESS), ==,
+                        gc880_virtual_address);
+    }
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
     qtest_writel(src, IMX6_GPU_2D_BASE + 0x418, 0x90a0b0c0);
     pcf8563_migrate(src, dst, uri);
@@ -13644,7 +13709,8 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, GPU3D_SEMAPHORE_TOKEN), ==,
                     (7U << 8) | 1U);
     g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
-                    gc880_virtual_address + sizeof(gc880_end));
+                    gc880_virtual_address);
+    g_assert_cmphex(qtest_readl(dst, GPU3D_IDLE), ==, 0xff);
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_DEST_ADDRESS), ==,
                     dest);
     g_assert_cmphex(qtest_readl(dst, GPU2D_DE_SRC_ADDRESS), ==,
@@ -13681,6 +13747,27 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
                     gc880_virtual_address + 0x2000 +
                     sizeof(gc880_continuation));
+    g_assert_cmphex(qtest_readl(dst, GPU3D_IDLE), ==, 1);
+
+    /* Replace the migrated WAIT with LINK and resume the destination FE. */
+    stl_le_p(gc880_link, (8U << 27) | 2);
+    stl_le_p(gc880_link + 4, gc880_virtual_address + 0x2000);
+    stl_le_p(gc880_continuation,
+             (1U << 27) | (1U << 16) | 0x60);
+    stl_le_p(gc880_continuation + 4, gc880_mtlb + 0x3000);
+    stl_le_p(gc880_continuation + 8, 2U << 27);
+    stl_le_p(gc880_continuation + 12, 0);
+    qtest_memwrite(dst, gc880_page0, gc880_link, sizeof(gc880_link));
+    qtest_memwrite(dst, gc880_page2, gc880_continuation,
+                   sizeof(gc880_continuation));
+    qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS, gc880_virtual_address);
+    qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 1);
+    g_assert_cmphex(qtest_readl(dst, GPU3D_MMU_SAFE_ADDRESS), ==,
+                    gc880_mtlb + 0x3000);
+    g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
+                    gc880_virtual_address + 0x2000 +
+                    sizeof(gc880_continuation));
+    g_assert_cmphex(qtest_readl(dst, GPU3D_IDLE), ==, 1);
 
     /* Migrated guest RAM also supplies the 64 KiB STLB and mapped page. */
     qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS, 0x80000000);
@@ -13942,6 +14029,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_fe_mmu_fetch);
     qtest_add_func("came-xts7/gpu-3d-fe-link",
                    test_came_xts7_gpu_3d_fe_link);
+    qtest_add_func("came-xts7/gpu-3d-fe-waitlink",
+                   test_came_xts7_gpu_3d_fe_waitlink);
     qtest_add_func("came-xts7/gpu-3d-fe-link-mmu",
                    test_came_xts7_gpu_3d_fe_link_mmu);
     qtest_add_func("came-xts7/gpu-3d-fe-link-reject",

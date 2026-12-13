@@ -32,6 +32,7 @@
 #define GPU_FE_OP_END               2
 #define GPU_FE_OP_NOP               3
 #define GPU_FE_OP_DRAW_2D             4
+#define GPU_FE_OP_WAIT              7
 #define GPU_FE_OP_LINK              8
 #define GPU_FE_OP_STALL             9
 #define GPU_FE_LOAD_STATE_COUNT_SHIFT 16
@@ -144,6 +145,7 @@ struct IMX6GPUState {
 
     IMX6GPUCore core[2];
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
+    uint8_t fe_wait_parked[2];
     RegisterInfo probe_regs[2][GPU_PROBE_REG_COUNT];
     RegisterAccessInfo probe_access[2][GPU_PROBE_REG_COUNT];
     qemu_irq irq[2];
@@ -156,6 +158,7 @@ static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
 {
     IMX6GPUCore *core = reg->opaque;
 
+    core->parent->fe_wait_parked[core->index] = false;
     imx6_gpu_run_fe(core, value);
     core->parent->regs[core->index][GPU_REG_FE_COMMAND_CONTROL / 4] &=
         ~GPU_FE_CONTROL_ENABLE;
@@ -261,6 +264,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
     IMX6GPUState *s = core->parent;
     uint32_t prefetch = control & GPU_FE_CONTROL_PREFETCH_MASK;
     uint32_t words, consumed = 0, total_prefetch = prefetch;
+    hwaddr wait_address = 0;
+    bool wait_pending = false;
     hwaddr address;
     uint64_t stream_end;
 
@@ -295,6 +300,10 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
         consumed++;
         opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
 
+        if (wait_pending && opcode != GPU_FE_OP_LINK) {
+            wait_pending = false;
+        }
+
         if (opcode == GPU_FE_OP_END) {
             uint64_t completion;
 
@@ -324,6 +333,14 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                               "imx6-gpu: invalid GC880 NOP header\n");
                 return;
             }
+        } else if (opcode == GPU_FE_OP_WAIT) {
+            if (header & 0x07ff0000) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: invalid GC880 WAIT header\n");
+                return;
+            }
+            wait_address = command_address;
+            wait_pending = true;
         } else if (opcode == GPU_FE_OP_LOAD_STATE) {
             uint32_t count = (header >> GPU_FE_LOAD_STATE_COUNT_SHIFT) &
                              GPU_FE_LOAD_STATE_COUNT_MASK;
@@ -384,6 +401,17 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: GC880 linked segment wraps 32-bit "
                               "address space\n");
+                return;
+            }
+
+            /*
+             * The Vivante driver parks its FE on a WAIT/LINK self-loop with
+             * a two-word prefetch. Keep DMA at the loop while leaving the
+             * queue enabled for the guest to replace WAIT and resubmit.
+             */
+            if (wait_pending && next_prefetch == 2 && target == wait_address) {
+                s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] = target;
+                s->fe_wait_parked[core->index] = true;
                 return;
             }
 
@@ -889,7 +917,9 @@ static uint64_t imx6_gpu_control_post_read(RegisterInfo *reg, uint64_t value)
 
 static uint64_t imx6_gpu_idle_post_read(RegisterInfo *reg, uint64_t value)
 {
-    return 1;
+    IMX6GPUCore *core = reg->opaque;
+
+    return core->parent->fe_wait_parked[core->index] ? 0xff : 1;
 }
 
 static int imx6_gpu_probe_reg_index(hwaddr offset)
@@ -978,6 +1008,7 @@ static void imx6_gpu_reset(DeviceState *dev)
     unsigned int core, i;
 
     memset(s->regs, 0, sizeof(s->regs));
+    memset(s->fe_wait_parked, 0, sizeof(s->fe_wait_parked));
     for (core = 0; core < ARRAY_SIZE(s->core); core++) {
         for (i = 0; i < GPU_PROBE_REG_COUNT; i++) {
             register_reset(&s->probe_regs[core][i]);
@@ -1015,6 +1046,7 @@ static void imx6_gpu_init(Object *obj)
                 break;
             case GPU_PROBE_IDLE:
                 access->post_read = imx6_gpu_idle_post_read;
+                reg->opaque = &s->core[i];
                 break;
             case GPU_PROBE_FE_COMMAND_ADDRESS:
                 access->ro = 0;
@@ -1052,10 +1084,11 @@ static void imx6_gpu_init(Object *obj)
 
 static const VMStateDescription vmstate_imx6_gpu = {
     .name = TYPE_IMX6_GPU,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_2DARRAY(regs, IMX6GPUState, 2, IMX6_GPU_REG_COUNT),
+        VMSTATE_UINT8_ARRAY_V(fe_wait_parked, IMX6GPUState, 2, 2),
         VMSTATE_END_OF_LIST()
     },
 };
