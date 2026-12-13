@@ -41,6 +41,11 @@
 #define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
 #define GPU_FE_3D_MMU_CONFIGURATION 0x0184
 #define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
+#define GPU_MMU_MTLB_SHIFT           22
+#define GPU_MMU_STLB_SHIFT           12
+#define GPU_MMU_PAGE_MASK            0xfffff000
+#define GPU_MMU_ENTRY_PRESENT        (1U << 0)
+#define GPU_MMU_MTLB_64K             (1U << 2)
 #define GPU_FE_3D_SYNC_FE_TO_PE      ((7U << 8) | 1U)
 #define GPU_FE_3D_STALL_FE_TO_PE     (GPU_FE_OP_STALL << 27)
 #define GPU_FE_DRAW2D_COUNT_SHIFT    8
@@ -166,6 +171,52 @@ static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value)
     return true;
 }
 
+static bool imx6_gpu_gc880_translate(IMX6GPUCore *core, uint32_t address,
+                                     hwaddr *physical)
+{
+    uint32_t *regs = core->parent->regs[core->index];
+    uint32_t mtlb = regs[GPU_FE_3D_MMU_CONFIGURATION / 4];
+    uint32_t mtlb_index = address >> GPU_MMU_MTLB_SHIFT;
+    uint32_t stlb_index = (address >> GPU_MMU_STLB_SHIFT) & 0x3ff;
+    uint32_t mtlb_entry, stlb_entry;
+    hwaddr stlb;
+
+    if (!mtlb) {
+        *physical = address;
+        return true;
+    }
+
+    if (!imx6_gpu_fetch_word((hwaddr)mtlb + mtlb_index * sizeof(uint32_t),
+                             &mtlb_entry) ||
+        !(mtlb_entry & GPU_MMU_ENTRY_PRESENT) ||
+        (mtlb_entry & GPU_MMU_MTLB_64K)) {
+        return false;
+    }
+
+    stlb = mtlb_entry & GPU_MMU_PAGE_MASK;
+    if (!imx6_gpu_fetch_word(stlb + stlb_index * sizeof(uint32_t),
+                             &stlb_entry) ||
+        !(stlb_entry & GPU_MMU_ENTRY_PRESENT)) {
+        return false;
+    }
+
+    *physical = (stlb_entry & GPU_MMU_PAGE_MASK) |
+                (address & ~GPU_MMU_PAGE_MASK);
+    return true;
+}
+
+static bool imx6_gpu_gc880_fetch_word(IMX6GPUCore *core, hwaddr address,
+                                      uint32_t *value)
+{
+    hwaddr physical;
+
+    if (address > UINT32_MAX ||
+        !imx6_gpu_gc880_translate(core, address, &physical)) {
+        return false;
+    }
+    return imx6_gpu_fetch_word(physical, value);
+}
+
 static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       uint32_t value)
 {
@@ -226,7 +277,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
         uint32_t header, opcode;
         hwaddr command_address = address + consumed * sizeof(uint32_t);
 
-        if (!imx6_gpu_fetch_word(command_address, &header)) {
+        if (!imx6_gpu_gc880_fetch_word(core, command_address, &header)) {
             qemu_log_mask(LOG_GUEST_ERROR,
                           "imx6-gpu: GC880 command DMA read failed at 0x%"
                           HWADDR_PRIx "\n", command_address);
@@ -263,8 +314,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
 
             if (count != 1 || (header & (1U << 26)) ||
                 consumed >= words ||
-                !imx6_gpu_fetch_word(address + consumed * sizeof(uint32_t),
-                                     &value)) {
+                !imx6_gpu_gc880_fetch_word(
+                    core, address + consumed * sizeof(uint32_t), &value)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: invalid GC880 MMU LOAD_STATE\n");
                 return;
@@ -281,8 +332,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             uint32_t token;
 
             if (header != GPU_FE_3D_STALL_FE_TO_PE || consumed >= words ||
-                !imx6_gpu_fetch_word(address + consumed * sizeof(uint32_t),
-                                     &token) ||
+                !imx6_gpu_gc880_fetch_word(
+                    core, address + consumed * sizeof(uint32_t), &token) ||
                 token != GPU_FE_3D_SYNC_FE_TO_PE ||
                 s->regs[core->index]
                        [GPU_FE_3D_SEMAPHORE_TOKEN / sizeof(uint32_t)] !=
