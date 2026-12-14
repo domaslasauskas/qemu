@@ -13,6 +13,7 @@
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
+#include "ui/input.h"
 #include "trace.h"
 
 #define ST1633I_NUM_REGS             0x100
@@ -65,6 +66,10 @@ struct ST1633IState {
     bool touch_active;
     uint32_t touch_x;
     uint32_t touch_y;
+    bool report_pending;
+    bool report_read_in_progress;
+    uint8_t report_read_count;
+    QemuInputHandlerState *input_handler;
     bool reset_asserted;
     bool reset_effective;
     QEMUTimer *reset_timer;
@@ -197,10 +202,19 @@ static void st1633i_reset_pulse_end(void *opaque)
 
 static void st1633i_update_irq(ST1633IState *s)
 {
-    int level = s->touch_active ? 0 : 1;
+    int level = s->report_pending ? 0 : 1;
 
-    trace_st1633i_irq(s->touch_active, level);
+    trace_st1633i_irq(s->report_pending, level);
     qemu_set_irq(s->irq, level);
+}
+
+static void st1633i_latch_report(ST1633IState *s)
+{
+    if (!s->reset_effective) {
+        s->report_pending = true;
+    }
+    st1633i_update_sample(s);
+    st1633i_update_irq(s);
 }
 
 static void st1633i_reset_regs(ST1633IState *s)
@@ -216,6 +230,9 @@ static void st1633i_reset_regs(ST1633IState *s)
     s->touch_active = false;
     s->touch_x = ST1633I_DEFAULT_X;
     s->touch_y = ST1633I_DEFAULT_Y;
+    s->report_pending = false;
+    s->report_read_in_progress = false;
+    s->report_read_count = 0;
     st1633i_update_sample(s);
     st1633i_update_irq(s);
 }
@@ -267,6 +284,8 @@ static int st1633i_send(I2CSlave *i2c, uint8_t data)
     if (s->expect_reg_address) {
         s->reg_pointer = data;
         s->expect_reg_address = false;
+        s->report_read_in_progress = data == ST1633I_KEYS_REG;
+        s->report_read_count = 0;
         return 0;
     }
 
@@ -278,9 +297,23 @@ static int st1633i_send(I2CSlave *i2c, uint8_t data)
 static uint8_t st1633i_recv(I2CSlave *i2c)
 {
     ST1633IState *s = ST1633I(i2c);
+    uint8_t addr = s->reg_pointer;
     uint8_t value = st1633i_read_reg(s, s->reg_pointer);
 
     s->reg_pointer++;
+    if (s->report_read_in_progress &&
+        addr == ST1633I_KEYS_REG + s->report_read_count) {
+        s->report_read_count++;
+        if (s->report_read_count == 5) {
+            s->report_read_in_progress = false;
+            s->report_read_count = 0;
+            s->report_pending = false;
+            st1633i_update_irq(s);
+        }
+    } else if (s->report_read_in_progress) {
+        s->report_read_in_progress = false;
+        s->report_read_count = 0;
+    }
     return value;
 }
 
@@ -329,11 +362,59 @@ static void st1633i_set_touch_active(Object *obj, bool active, Error **errp)
     ST1633IState *s = ST1633I(obj);
 
     s->touch_active = active && !s->reset_effective;
-    st1633i_update_sample(s);
-    st1633i_update_irq(s);
+    st1633i_latch_report(s);
     trace_st1633i_touch_update(active, MIN(s->touch_x, ST1633I_MAX_X),
                                MIN(s->touch_y, ST1633I_MAX_Y));
 }
+
+static void st1633i_handle_input(DeviceState *dev, QemuConsole *src,
+                                QemuInputEvent *evt)
+{
+    ST1633IState *s = ST1633I(dev);
+    uint32_t x = s->touch_x;
+    uint32_t y = s->touch_y;
+    bool changed = false;
+
+    switch (evt->type) {
+    case INPUT_EVENT_KIND_ABS:
+        if (evt->abs.axis == INPUT_AXIS_X) {
+            x = qemu_input_scale_axis(evt->abs.value, INPUT_EVENT_ABS_MIN,
+                                      INPUT_EVENT_ABS_MAX, 0,
+                                      ST1633I_MAX_X);
+        } else if (evt->abs.axis == INPUT_AXIS_Y) {
+            y = qemu_input_scale_axis(evt->abs.value, INPUT_EVENT_ABS_MIN,
+                                      INPUT_EVENT_ABS_MAX, 0,
+                                      ST1633I_MAX_Y);
+        }
+        break;
+    case INPUT_EVENT_KIND_BTN:
+        if (evt->btn.button == INPUT_BUTTON_LEFT) {
+            bool active = evt->btn.down && !s->reset_effective;
+
+            changed = active != s->touch_active;
+            s->touch_active = active;
+        }
+        break;
+    default:
+        break;
+    }
+
+    if (x != s->touch_x || y != s->touch_y) {
+        s->touch_x = x;
+        s->touch_y = y;
+        changed |= s->touch_active;
+    }
+    if (changed) {
+        st1633i_latch_report(s);
+        trace_st1633i_touch_update(s->touch_active, s->touch_x, s->touch_y);
+    }
+}
+
+static const QemuInputHandler st1633i_input_handler = {
+    .name = "Came XTS7 ST1633I touchscreen",
+    .mask = INPUT_EVENT_MASK_ABS | INPUT_EVENT_MASK_BTN,
+    .event = st1633i_handle_input,
+};
 
 static bool st1633i_get_touch_active(Object *obj, Error **errp)
 {
@@ -348,6 +429,8 @@ static void st1633i_realize(DeviceState *dev, Error **errp)
                                   st1633i_reset_pulse_end, s);
     qdev_init_gpio_in(dev, st1633i_reset_input, 1);
     qdev_init_gpio_out(dev, &s->irq, 1);
+    s->input_handler = qemu_input_handler_register(dev,
+                                                    &st1633i_input_handler);
     st1633i_update_irq(s);
 }
 
@@ -355,6 +438,8 @@ static void st1633i_unrealize(DeviceState *dev)
 {
     ST1633IState *s = ST1633I(dev);
 
+    qemu_input_handler_unregister(s->input_handler);
+    s->input_handler = NULL;
     timer_free(s->reset_timer);
     s->reset_timer = NULL;
 }
@@ -379,6 +464,12 @@ static int st1633i_post_load(void *opaque, int version_id)
         s->reset_effective = s->reset_asserted;
     }
 
+    if (version_id < 3) {
+        s->report_pending = s->touch_active;
+        s->report_read_in_progress = false;
+        s->report_read_count = 0;
+    }
+
     st1633i_update_sample(s);
     st1633i_update_irq(s);
     return 0;
@@ -386,7 +477,7 @@ static int st1633i_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_st1633i = {
     .name = TYPE_ST1633I,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .post_load = st1633i_post_load,
     .fields = (const VMStateField[]) {
@@ -400,6 +491,9 @@ static const VMStateDescription vmstate_st1633i = {
         VMSTATE_BOOL(reset_asserted, ST1633IState),
         VMSTATE_BOOL_V(reset_effective, ST1633IState, 2),
         VMSTATE_TIMER_PTR_V(reset_timer, ST1633IState, 2),
+        VMSTATE_BOOL_V(report_pending, ST1633IState, 3),
+        VMSTATE_BOOL_V(report_read_in_progress, ST1633IState, 3),
+        VMSTATE_UINT8_V(report_read_count, ST1633IState, 3),
         VMSTATE_END_OF_LIST()
     }
 };

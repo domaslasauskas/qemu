@@ -4762,24 +4762,29 @@ static void test_came_xts7_st1633i(void)
     qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-x", 0x2ab);
     qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-y", 0x12d);
     qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", true);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    g_assert_true(qtest_get_irq(qts, GPIO1_LOW_IRQ));
     st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
     g_assert_cmpmem(points, sizeof(points), point_sample,
                     sizeof(point_sample));
     /* Protocol A uses a four-byte stride; byte 4 is ignored by the driver. */
     g_assert_cmphex(points[4], ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
-                    GPIO_TOUCH_INT, ==, 0);
+                    GPIO_TOUCH_INT, !=, 0);
     g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS) &
                     GPIO_TOUCH_INT, ==, GPIO_TOUCH_INT);
-    g_assert_true(qtest_get_irq(qts, GPIO1_LOW_IRQ));
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+    g_assert_false(qtest_get_irq(qts, GPIO1_LOW_IRQ));
 
     qtest_qom_set_bool(qts, ST1633I_QOM_PATH, "touch-active", false);
     g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
-                    GPIO_TOUCH_INT, !=, 0);
+                    GPIO_TOUCH_INT, ==, 0);
     qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
-    g_assert_false(qtest_get_irq(qts, GPIO1_LOW_IRQ));
     st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
     g_assert_cmphex(points[1] & 0x80, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
 
     /* Host coordinates outside the captured panel dimensions are clamped. */
     qtest_qom_set_uint32(qts, ST1633I_QOM_PATH, "touch-x", UINT32_MAX);
@@ -4846,6 +4851,61 @@ static void test_came_xts7_st1633i(void)
     g_free(trace_path);
 }
 
+static void test_came_xts7_st1633i_host_input(void)
+{
+    uint8_t points[5];
+    const uint8_t no_contact[5] = { 0 };
+    QTestState *qts = qtest_init("-machine came-xts7 -display none");
+    IMXI2C i2c;
+
+    imx_i2c_init(&i2c, qts, I2C3_BASE);
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_MASK, GPIO_TOUCH_INT);
+
+    /* A QMP absolute pointer press becomes a panel-coordinate report. */
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'abs','data':{'axis':'x','value':32767}},"
+        "{'type':'abs','data':{'axis':'y','value':0}},"
+        "{'type':'btn','data':{'down':true,'button':'left'}}]}}");
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    g_assert_true(qtest_get_irq(qts, GPIO1_LOW_IRQ));
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points),
+                    ((uint8_t[]) { 0x00, 0xb0, 0xff, 0x00, 0x00 }), 5);
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+    g_assert_false(qtest_get_irq(qts, GPIO1_LOW_IRQ));
+
+    /* A move while held generates a new falling IRQ and updated coordinates. */
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'abs','data':{'axis':'x','value':16384}},"
+        "{'type':'abs','data':{'axis':'y','value':32767}}]}}");
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points),
+                    ((uint8_t[]) { 0x00, 0x92, 0xff, 0x57, 0x00 }), 5);
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+
+    /* Release is itself reported so Linux can emit BTN_TOUCH-up. */
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'btn','data':{'down':false,'button':'left'}}]}}");
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
+    st1633i_i2c_read(&i2c, ST1633I_KEYS, points, sizeof(points));
+    g_assert_cmpmem(points, sizeof(points), no_contact, sizeof(no_contact));
+    g_assert_cmphex(qtest_readl(qts, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
+    qtest_writel(qts, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+    g_assert_false(qtest_get_irq(qts, GPIO1_LOW_IRQ));
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_st1633i_migration(void)
 {
     gchar *path = NULL;
@@ -4890,13 +4950,16 @@ static void test_came_xts7_st1633i_migration(void)
 
     pcf8563_migrate(src, dst, uri);
 
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, ==, 0);
     st1633i_i2c_read(&dst_i2c, ST1633I_KEYS, points, sizeof(points));
     g_assert_cmpmem(points, sizeof(points), expected, sizeof(expected));
     g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
-                    GPIO_TOUCH_INT, ==, 0);
+                    GPIO_TOUCH_INT, !=, 0);
     g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_INTERRUPT_STATUS) &
                     GPIO_TOUCH_INT, ==, GPIO_TOUCH_INT);
-    g_assert_true(qtest_get_irq(dst, GPIO1_LOW_IRQ));
+    qtest_writel(dst, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
+    g_assert_false(qtest_get_irq(dst, GPIO1_LOW_IRQ));
 
     qtest_clock_step(dst, 1000);
     qtest_writel(dst, GPIO4_BASE + GPIO_DATA, GPIO_TOUCH_RESET);
@@ -4910,11 +4973,12 @@ static void test_came_xts7_st1633i_migration(void)
 
     qtest_qom_set_bool(dst, ST1633I_QOM_PATH, "touch-active", false);
     g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
-                    GPIO_TOUCH_INT, !=, 0);
+                    GPIO_TOUCH_INT, ==, 0);
     qtest_writel(dst, GPIO1_BASE + GPIO_INTERRUPT_STATUS, GPIO_TOUCH_INT);
-    g_assert_false(qtest_get_irq(dst, GPIO1_LOW_IRQ));
     st1633i_i2c_read(&dst_i2c, ST1633I_KEYS, points, sizeof(points));
     g_assert_cmphex(points[1] & 0x80, ==, 0);
+    g_assert_cmphex(qtest_readl(dst, GPIO1_BASE + GPIO_PAD_STATUS) &
+                    GPIO_TOUCH_INT, !=, 0);
 
     qtest_quit(dst);
     qtest_quit(src);
@@ -16157,6 +16221,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/eeprom-migration-config-mismatch",
                    test_came_xts7_eeprom_migration_config_mismatch);
     qtest_add_func("came-xts7/st1633i", test_came_xts7_st1633i);
+    qtest_add_func("came-xts7/st1633i-host-input",
+                   test_came_xts7_st1633i_host_input);
     qtest_add_func("came-xts7/st1633i-migration",
                    test_came_xts7_st1633i_migration);
     qtest_add_func("came-xts7/adv7280", test_came_xts7_adv7280);

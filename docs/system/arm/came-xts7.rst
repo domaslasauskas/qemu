@@ -261,9 +261,20 @@ The machine-specific connections are:
   effect after GPIO4_14 is held low for 1 us; a shorter pulse is ignored. The
   focused qtest covers pulse qualification and reset of the report/register
   state. Migration preserves the active contact, report coordinates and
-  asserted GPIO interrupt.
-  The captured kernel registers the SITRONIX input device. Touch sensing and
-  scan timing are not modeled.
+  pending GPIO interrupt.
+  The captured kernel registers the SITRONIX input device. QEMU absolute
+  pointer X/Y events are scaled from ``0..32767`` to the panel's
+  ``0..1023``/``0..599`` range; the left button reports contact down/up.
+  Each press, move while held, and release creates one protocol-A sample and
+  a falling active-low IRQ. Reading the full five-byte block at ``0x11``
+  acknowledges that sample and deasserts the IRQ, allowing the captured
+  falling-edge driver to receive the next move. The focused
+  ``came-xts7/st1633i-host-input`` qtest checks QMP-to-I2C/GPIO press, move and
+  release behavior and coordinate scaling. An original-kernel diagnostic boot
+  captures ``event0`` and verifies Linux multitouch tracking, two distinct
+  ABS_MT_POSITION_X/Y points, and BTN_TOUCH release. The Linux input layer
+  reports protocol-B events for the controller's protocol-A I2C sample.
+  Touch sensing cadence and scan timing are not modeled.
 * GPIO5 pins 23 and 24: red and blue LEDs using QEMU's generic ``led`` device.
 * GPIO1 pins 6 and 3: active-low floor-call and alarm key inputs, controlled
   by the ``floorcall-pressed`` and ``alarminput-pressed`` machine properties.
@@ -1132,8 +1143,11 @@ The ST1633I child exposes QOM properties ``touch-active``, ``touch-x`` and
 ``touch-y`` for one host-injected contact, matching the target's captured
 ``MAX_NUM_TOUCHES=1`` setting; coordinates are clamped to the captured 1024 by
 600 panel. The ST1633i chip supports up to five contacts, but QEMU does not add
-those slots to this Came target model. Its active report and IRQ are
-migration-tested at a completed I2C transaction boundary.
+those slots to this Came target model. QEMU pointer input also reaches the
+same report path: absolute X/Y values map to panel coordinates and the left
+button controls contact. A complete five-byte report read releases the
+active-low IRQ; each new contact sample reasserts it. Pending report state and
+IRQ level are migration-tested.
 
 The shared SoC maps its ROM window, but this machine does not provide a
 firmware image or board flash contents for a ROM boot flow. The ARM Linux
