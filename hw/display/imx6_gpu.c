@@ -55,6 +55,7 @@
 #define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
 #define GPU_FE_3D_MMU_CONFIGURATION 0x0184
 #define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
+#define GPU_FE_3D_STARTUP_STATE      0x1650
 #define GPU_MMU_MTLB_SHIFT           22
 #define GPU_MMU_STLB_SHIFT           12
 #define GPU_MMU_PAGE_MASK            0xfffff000
@@ -63,6 +64,7 @@
 #define GPU_MMU_STLB_64K_MASK        0xffffff00
 #define GPU_MMU_PAGE_64K_MASK        0xffff0000
 #define GPU_FE_3D_SYNC_FE_TO_PE      ((7U << 8) | 1U)
+#define GPU_FE_3D_STALL_FE_TO_PE_TOKEN ((7U << 8) | 5U)
 #define GPU_FE_3D_STALL_FE_TO_PE     (GPU_FE_OP_STALL << 27)
 #define GPU_FE_DRAW2D_COUNT_SHIFT    8
 #define GPU_FE_DRAW2D_COUNT_MASK     0xff
@@ -368,6 +370,11 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case GPU_FE_3D_STARTUP_STATE:
+        if (value != 1) {
+            return false;
+        }
+        break;
     default:
         if (offset < GPU_FE_EVENT_DELAY_STATE_BASE ||
             offset >= GPU_FE_EVENT_DELAY_STATE_BASE +
@@ -423,6 +430,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
         }
         consumed++;
         opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
+        trace_imx6_gpu_command_fetch(core->index, command_address, header,
+                                     opcode);
 
         if (wait_pending && opcode != GPU_FE_OP_LINK) {
             wait_pending = false;
@@ -513,7 +522,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             if (header != GPU_FE_3D_STALL_FE_TO_PE || consumed >= words ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + consumed * sizeof(uint32_t), &token) ||
-                token != GPU_FE_3D_SYNC_FE_TO_PE ||
+                token != GPU_FE_3D_STALL_FE_TO_PE_TOKEN ||
                 s->regs[core->index]
                        [GPU_FE_3D_SEMAPHORE_TOKEN / sizeof(uint32_t)] !=
                 GPU_FE_3D_SYNC_FE_TO_PE) {
@@ -1310,6 +1319,8 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
         }
         consumed++;
         opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
+        trace_imx6_gpu_command_fetch(core->index, command_address, header,
+                                     opcode);
 
         if (wait_pending && opcode != GPU_FE_OP_LINK) {
             wait_pending = false;

@@ -95,10 +95,13 @@ The machine-specific connections are:
   accepts a bounded initialization stream
   containing one-word LOAD_STATE packets for the MTLB configuration, MMU safe
   address, and FE-to-PE semaphore token, followed by the matching FE-to-PE
-  STALL and END. This qtest-defined packet subset uses encodings and state
-  indices from the NXP driver; it is not a full helper stream emitted by that
-  driver or proven compatible with the target's feature configuration. A valid
-  END advances the FE DMA pointer; unsupported packet state or opcodes do not
+  STALL and END. The captured firmware queue additionally loads state index
+  ``0x594`` with value ``1``; its semaphore state is ``0x701`` while the
+  separate STALL selector is ``0x705``. A qtest runs this captured LINK/state/
+  STALL/END sequence, verifies its completion pointer, and verifies reset. The
+  state index is accepted only with that captured value. This bounded packet
+  support does not model the 3D pipeline or prove a target draw. A valid END
+  advances the FE DMA pointer; unsupported packet state or opcodes do not
   report completion. Once a nonzero MTLB base is loaded, GC880 FE command
   fetches use the vendor's 4 KiB or 64 KiB MTLB/STLB format. MTLB bit 2 selects
   the 64 KiB layout; both modes require present entries and use their encoded

@@ -13295,7 +13295,7 @@ static size_t gpu_build_gc880_mmu_bootstrap(uint8_t *commands,
         (1U << 27) | (1U << 16) | 0x0e02,
         semaphore_token,
         9U << 27,
-        semaphore_token,
+        (7U << 8) | 5U,
         2U << 27,
         0,
     };
@@ -13305,6 +13305,41 @@ static size_t gpu_build_gc880_mmu_bootstrap(uint8_t *commands,
         stl_le_p(commands + i * sizeof(uint32_t), words[i]);
     }
     return sizeof(words);
+}
+
+static void test_came_xts7_gpu_3d_fe_captured_startup(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t commands[64] = { 0 };
+    const uint32_t command_address = RAM_BASE + 0x1000;
+    uint32_t words[] = {
+        (8U << 27) | 6U, command_address + 0x10,
+        (8U << 27) | 2U, command_address,
+        (1U << 27) | (1U << 16) | 0x594U, 1,
+        (1U << 27) | (1U << 16) | 0x0e02U, 0x701,
+        9U << 27, 0x705,
+        2U << 27, 0,
+        (8U << 27) | 2U, command_address + 0x28,
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(words); i++) {
+        stl_le_p(commands + i * sizeof(uint32_t), words[i]);
+    }
+    qtest_memwrite(qts, command_address, commands, sizeof(commands));
+    qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, command_address);
+    qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 2U);
+
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1650), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_SEMAPHORE_TOKEN), ==, 0x701);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + 0x30);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1650), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
 }
 
 static void gpu_submit_gc880_commands(QTestState *qts,
@@ -16469,6 +16504,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_fe_unsupported);
     qtest_add_func("came-xts7/gpu-3d-fe-mmu-bootstrap",
                    test_came_xts7_gpu_3d_fe_mmu_bootstrap);
+    qtest_add_func("came-xts7/gpu-3d-fe-captured-startup",
+                   test_came_xts7_gpu_3d_fe_captured_startup);
     qtest_add_func("came-xts7/gpu-3d-fe-mmu-bootstrap-reject",
                    test_came_xts7_gpu_3d_fe_mmu_bootstrap_reject);
     qtest_add_func("came-xts7/gpu-3d-fe-mmu-fetch",
