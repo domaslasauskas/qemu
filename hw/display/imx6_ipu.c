@@ -11,6 +11,7 @@
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "system/address-spaces.h"
 #include "trace.h"
 #include "ui/pixel_ops.h"
@@ -44,6 +45,10 @@
 #define IPU_CPMEM_WORD_COUNT    (IPU_CPMEM_ROW_COUNT * \
                                  IPU_CPMEM_WORDS_PER_ROW)
 #define IPU_SCANOUT_CHANNEL     23
+#define IPU_SCANOUT_FRAME_PERIOD_NS 22727273
+#define IPU_NFACK_WIDTH         1024
+#define IPU_NFACK_HEIGHT        600
+#define IPU_NFACK_STRIDE        4096
 #define IPU_SCANOUT_WIDTH_MAX   2048
 #define IPU_SCANOUT_HEIGHT_MAX  2048
 #define IPU_CONF                0x00000000
@@ -189,6 +194,8 @@ struct IMX6IPUState {
     uint32_t int_ctrl[IPU_INT_CTRL_COUNT];
     RegisterInfo int_stat_reg_info[IPU_INT_STAT_COUNT];
     uint32_t int_stat[IPU_INT_STAT_COUNT];
+    QEMUTimer *nfack_timer;
+    uint64_t nfack_remaining_ns;
     RegisterInfo csi1_cpd_reg_info[IPU_CSI1_CPD_REG_COUNT];
     uint32_t csi1_cpd[IPU_CSI1_CPD_REG_COUNT];
     RegisterInfo csi1_grc_reg_info[IPU_CSI1_CPD_GRC_COUNT];
@@ -330,35 +337,95 @@ static hwaddr imx6_ipu_scanout_base(IMX6IPUState *s)
     return triple_index ? base1 : base0;
 }
 
+static bool imx6_ipu_scanout_config(IMX6IPUState *s, uint32_t *width,
+                                    uint32_t *height, uint32_t *stride,
+                                    hwaddr *base)
+{
+    uint32_t format;
+
+    *width = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 125, 13) + 1;
+    *height = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 138, 12) + 1;
+    *stride = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 102, 14) + 1;
+    format = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 85, 4);
+    *base = imx6_ipu_scanout_base(s);
+
+    return format == 7 && *width <= IPU_SCANOUT_WIDTH_MAX &&
+           *height <= IPU_SCANOUT_HEIGHT_MAX && *stride >= *width * 4 &&
+           *base != 0 && (hwaddr)*stride * *height <= 16 * MiB;
+}
+
+static bool imx6_ipu_nfack_active(IMX6IPUState *s)
+{
+    uint32_t width, height, stride;
+    hwaddr base;
+
+    if (!(s->idmac_cha_en[0] & BIT(IPU_SCANOUT_CHANNEL)) ||
+        !imx6_ipu_scanout_config(s, &width, &height, &stride, &base)) {
+        return false;
+    }
+
+    /* The 44 Hz cadence is measured only for the captured XTS7 mode. */
+    return width == IPU_NFACK_WIDTH && height == IPU_NFACK_HEIGHT &&
+           stride == IPU_NFACK_STRIDE;
+}
+
+static void imx6_ipu_update_sync_irq(IMX6IPUState *s)
+{
+    bool pending = false;
+
+    for (unsigned int i = 0; i < IPU_INT_STAT_COUNT; i++) {
+        pending |= (s->int_stat[i] & s->int_ctrl[i]) != 0;
+    }
+    qemu_set_irq(s->sync_irq, pending);
+}
+
+static void imx6_ipu_update_nfack_timer(IMX6IPUState *s)
+{
+    if (!s->nfack_timer) {
+        return;
+    }
+
+    if (!imx6_ipu_nfack_active(s)) {
+        timer_del(s->nfack_timer);
+    } else if (!timer_pending(s->nfack_timer)) {
+        timer_mod_ns(s->nfack_timer,
+                     qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                     IPU_SCANOUT_FRAME_PERIOD_NS);
+    }
+}
+
+static void imx6_ipu_nfack_timer(void *opaque)
+{
+    IMX6IPUState *s = opaque;
+
+    if (!imx6_ipu_nfack_active(s)) {
+        return;
+    }
+
+    /* Channel 23 is the captured 44 Hz background sync framebuffer. */
+    s->int_stat[2] |= BIT(IPU_SCANOUT_CHANNEL);
+    trace_imx6_ipu_nfack_frame(IPU_SCANOUT_CHANNEL);
+    imx6_ipu_update_sync_irq(s);
+    timer_mod_ns(s->nfack_timer,
+                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                 IPU_SCANOUT_FRAME_PERIOD_NS);
+}
+
 static bool imx6_ipu_update_display(void *opaque)
 {
     IMX6IPUState *s = opaque;
     DisplaySurface *surface = qemu_console_surface(s->con);
-    uint32_t width, height, stride, format;
-    hwaddr base, length;
+    uint32_t width, height, stride;
+    hwaddr base;
     int first = 0, last = 0;
 
     if (!(s->idmac_cha_en[0] & (1U << IPU_SCANOUT_CHANNEL))) {
         return true;
     }
 
-    width = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 125, 13) + 1;
-    height = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 138, 12) + 1;
-    stride = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 102, 14) + 1;
-    format = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 85, 4);
-    base = imx6_ipu_scanout_base(s);
-
-    if (format != 7 || !width || !height ||
-        width > IPU_SCANOUT_WIDTH_MAX || height > IPU_SCANOUT_HEIGHT_MAX ||
-        stride < width * 4 || base == 0) {
+    if (!imx6_ipu_scanout_config(s, &width, &height, &stride, &base)) {
         return true;
     }
-
-    length = (hwaddr)stride * height;
-    if (length > 16 * MiB) {
-        return true;
-    }
-
     if (surface_width(surface) != width || surface_height(surface) != height) {
         qemu_console_resize(s->con, width, height);
         surface = qemu_console_surface(s->con);
@@ -402,6 +469,8 @@ static void imx6_ipu_realize(DeviceState *dev, Error **errp)
     IMX6IPUState *s = IMX6_IPU(dev);
 
     s->fb_invalidate = true;
+    s->nfack_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                  imx6_ipu_nfack_timer, s);
     s->con = qemu_graphic_console_create(dev, 0, &imx6_ipu_graphic_ops, s);
 }
 
@@ -409,6 +478,8 @@ static void imx6_ipu_unrealize(DeviceState *dev)
 {
     IMX6IPUState *s = IMX6_IPU(dev);
 
+    timer_free(s->nfack_timer);
+    s->nfack_timer = NULL;
     if (s->fbsection.mr) {
         memory_region_unref(s->fbsection.mr);
         s->fbsection.mr = NULL;
@@ -490,6 +561,7 @@ static void imx6_ipu_cpmem_write(void *opaque, hwaddr offset, uint64_t value,
     if (index / (2 * IPU_CPMEM_WORDS_PER_ROW) == IPU_SCANOUT_CHANNEL ||
         index / (2 * IPU_CPMEM_WORDS_PER_ROW) == 69) {
         imx6_ipu_invalidate_display(s);
+        imx6_ipu_update_nfack_timer(s);
     }
 }
 
@@ -695,7 +767,9 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
         (offset >= IPU_CHA_TRB_MODE_BASE &&
          offset < IPU_CHA_TRB_MODE_BASE + sizeof(s->trb_mode))) {
         imx6_ipu_invalidate_display(s);
+        imx6_ipu_update_nfack_timer(s);
     }
+    imx6_ipu_update_sync_irq(s);
 }
 
 static uint64_t imx6_ipu_current_buffer_post_read(RegisterInfo *reg,
@@ -721,8 +795,13 @@ static uint64_t imx6_ipu_triple_current_post_read(RegisterInfo *reg,
 static uint64_t imx6_ipu_int_stat_post_read(RegisterInfo *reg,
                                              uint64_t value)
 {
-    qemu_log_mask(LOG_UNIMP,
-                  "IPU interrupt status event generation is not implemented\n");
+    bool nfack23 = reg->access->addr == 2 * sizeof(uint32_t) &&
+                   (value & BIT(IPU_SCANOUT_CHANNEL));
+
+    if (!nfack23) {
+        qemu_log_mask(LOG_UNIMP,
+                      "IPU interrupt status event generation is not implemented\n");
+    }
     trace_imx6_ipu_int_stat_read(reg->access->addr + IPU_INT_STAT_BASE,
                                  value);
     return value;
@@ -1448,6 +1527,7 @@ static void imx6_ipu_reset(DeviceState *dev)
 {
     IMX6IPUState *s = IMX6_IPU(dev);
 
+    timer_del(s->nfack_timer);
     register_reset(&s->conf_reg_info);
     register_reset(&s->gpr_reg_info);
     for (unsigned int i = 0; i < ARRAY_SIZE(s->idmac_cha_en_reg_info); i++) {
@@ -1531,12 +1611,30 @@ static void imx6_ipu_reset(DeviceState *dev)
     memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->cpmem, 0, sizeof(s->cpmem));
+    s->nfack_remaining_ns = 0;
     s->fb_base = 0;
     s->fb_stride = 0;
     s->fb_width = 0;
     s->fb_height = 0;
     imx6_ipu_invalidate_display(s);
+    imx6_ipu_update_sync_irq(s);
     trace_imx6_ipu_reset();
+}
+
+static int imx6_ipu_pre_save(void *opaque)
+{
+    IMX6IPUState *s = opaque;
+
+    s->nfack_remaining_ns = 0;
+    if (timer_pending(s->nfack_timer)) {
+        int64_t deadline = timer_expire_time_ns(s->nfack_timer);
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+        if (deadline > now) {
+            s->nfack_remaining_ns = deadline - now;
+        }
+    }
+    return 0;
 }
 
 static int imx6_ipu_post_load(void *opaque, int version_id)
@@ -1565,6 +1663,10 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
     if (version_id < 30) {
         memset(s->di0_sw_gen0_3_9, 0, sizeof(s->di0_sw_gen0_3_9));
         memset(s->di0_sw_gen1_3_9, 0, sizeof(s->di0_sw_gen1_3_9));
+    }
+    if (version_id < 31) {
+        memset(s->int_stat, 0, sizeof(s->int_stat));
+        s->nfack_remaining_ns = 0;
     }
     if (version_id < 24) {
         /* Earlier streams did not carry the captured CSI1 compander setup. */
@@ -1664,6 +1766,14 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
     s->fb_width = 0;
     s->fb_height = 0;
     imx6_ipu_invalidate_display(s);
+    if (s->nfack_remaining_ns) {
+        timer_mod_ns(s->nfack_timer,
+                     qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                     s->nfack_remaining_ns);
+        s->nfack_remaining_ns = 0;
+    }
+    imx6_ipu_update_sync_irq(s);
+    imx6_ipu_update_nfack_timer(s);
     return 0;
 }
 
@@ -2123,8 +2233,9 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 30,
+    .version_id = 31,
     .minimum_version_id = 1,
+    .pre_save = imx6_ipu_pre_save,
     .post_load = imx6_ipu_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(conf, IMX6IPUState),
@@ -2147,6 +2258,9 @@ static const VMStateDescription vmstate_imx6_ipu = {
                                IPU_DMFC_REG_COUNT, 23),
         VMSTATE_UINT32_ARRAY_V(int_ctrl, IMX6IPUState,
                                IPU_INT_CTRL_COUNT, 25),
+        VMSTATE_UINT32_ARRAY_V(int_stat, IMX6IPUState,
+                               IPU_INT_STAT_COUNT, 31),
+        VMSTATE_UINT64_V(nfack_remaining_ns, IMX6IPUState, 31),
         VMSTATE_UINT32_ARRAY_V(idmac_cha_en, IMX6IPUState, 2, 26),
         VMSTATE_UINT32_ARRAY_V(idmac_sub_addr, IMX6IPUState,
                                IPU_IDMAC_SUB_ADDR_COUNT, 28),

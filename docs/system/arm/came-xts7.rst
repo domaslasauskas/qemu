@@ -671,12 +671,19 @@ them or select a framebuffer page. The physical target returned zero from
 ``IPU_CUR_BUF_0`` in eight reads while fb0 was active.
 The 15 ``IPU_INT_STAT`` words are mapped at ``0x02600200`` through
 ``0x02600238`` with manual-defined per-register W1C and reserved-bit masks,
-and zero reset.
-Reads trace and log that interrupt event generation is unsupported, so these
-words remain zero in QEMU. The live Unit111 probe observed channel-23 bit 23
-set in status registers 1, 3, 7 and 13, and ``0x00ff400c`` in register 15;
-eight later read-only samples retained bit 23 in registers 1, 3, 7 and 13.
-This confirms active hardware status, not QEMU event generation or GIC IRQs.
+and zero reset. Round242 adds the captured channel-23 NFACK source: with the
+1024x600 RGB32 CPMEM mode, 4096-byte stride and IDMAC channel 23 enabled,
+status register 3 bit 23 latches at the target's measured 44 Hz frame period.
+``IPU_INT_CTRL_3``
+gates the level-sensitive ``sync_irq`` output, wired to GIC input 6 (guest SPI
+38); W1C clears the pending cause. The timer and pending status migrate, and
+system reset cancels the timer and clears the cause. The model does not execute
+DI waveforms or general IPU timing.
+
+The live Unit111 probe observed channel-23 bit 23 set in status registers 1, 3,
+7 and 13, and ``0x00ff400c`` in register 15; eight later read-only samples
+retained bit 23 in registers 1, 3, 7 and 13. This supports the active NFACK
+source but does not identify every other cause. Other IPU interrupt events,
 DMFC FIFO behavior, DC/DI timing, flip IRQ causes, LVDS bit serialization and
 electrical outputs, and panel timing remain unsupported. The IPU provides a
 bounded host-display scanout of the active background framebuffer; it does not
@@ -704,10 +711,12 @@ retains the last valid surface; qtest verifies both disabled IDMAC and an
 unsupported PFS value. This emulator policy is not established as the physical
 IPU's blanking behavior.
 QEMU does not synthesize current-buffer progression, consume ready bits,
-generate flip interrupts, model the foreground plane, or execute DC/DI timing.
-Until a status producer is implemented, triple-buffer selection remains at its
-reset buffer index. This does not prevent the captured boot from showing its
-startup splash.
+generate flip-completion interrupts, model the foreground plane, or execute
+DC/DI timing. NFACK is generated independently from any modeled flip/page
+progression.
+Until a current-buffer/buffer-ready progression source is implemented,
+triple-buffer selection remains at its reset buffer index. This does not
+prevent the captured boot from showing its startup splash.
 
 The focused ``came-xts7/ipu-scanout`` qtest configures CPMEM and IDMAC through
 MMIO, writes a known 4x2 RGB32 frame into guest RAM, captures the QEMU console
@@ -1197,8 +1206,9 @@ Known limitations
   writable bits only; CTRL9 bits 28:26 follow the stored-enable behavior seen
   in the captured Linux driver and live target readback. The manual's separate
   write-one-to-clear wording remains unverified. The 15 manual-defined W1C
-  ``IPU_INT_STAT`` words are mapped with zero reset; their event producers and
-  IPU GIC interrupt causes remain unimplemented. IPU registers beyond
+  ``IPU_INT_STAT`` words are mapped with zero reset. Round242 adds the
+  channel-23 NFACK event producer and interrupt-enable-gated sync IRQ; other
+  event producers and IPU GIC interrupt causes remain unimplemented. IPU registers beyond
   these subsets, DMA,
   IDMAC behavior beyond channel-23 scanout, DC/DI timing, interrupt causes and
   LVDS output are not modeled. Channel-23 RGB32 scanout is described in the
@@ -1530,3 +1540,10 @@ References
   ``gc_hal_kernel_platform_imx6q14.c`` obtains per-core reset controls and its
   SRC fallback uses SCR bits 4/1 for GPU2D/GPU3D. This is software/driver
   evidence; target GPU MMIO or reset-effect readback was not captured.
+* IPU channel-23 NFACK: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+  §38.5.54 identifies ``IPU_INT_STAT_3[23]`` as IDMAC_NFACK_23; captured
+  ``mxc_ipuv3_fb.c`` assigns ``IPU_IRQ_BG_SYNC_NFACK`` to the background
+  framebuffer and enables that cause for ``MXCFB_WAIT_FOR_VSYNC``. The live
+  target mode is 1024x600 progressive at 44 Hz. Round242 models that periodic
+  cause and its interrupt-enable gating; the firmware diagnostic still
+  reports a separate channel flip-IRQ timeout.
