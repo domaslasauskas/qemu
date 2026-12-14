@@ -46,9 +46,9 @@
                                  IPU_CPMEM_WORDS_PER_ROW)
 #define IPU_SCANOUT_CHANNEL     23
 #define IPU_SCANOUT_FRAME_PERIOD_NS 22727273
-#define IPU_NFACK_WIDTH         1024
-#define IPU_NFACK_HEIGHT        600
-#define IPU_NFACK_STRIDE        4096
+#define IPU_CAPTURED_FRAME_WIDTH         1024
+#define IPU_CAPTURED_FRAME_HEIGHT        600
+#define IPU_CAPTURED_FRAME_STRIDE        4096
 #define IPU_SCANOUT_WIDTH_MAX   2048
 #define IPU_SCANOUT_HEIGHT_MAX  2048
 #define IPU_CONF                0x00000000
@@ -194,7 +194,7 @@ struct IMX6IPUState {
     uint32_t int_ctrl[IPU_INT_CTRL_COUNT];
     RegisterInfo int_stat_reg_info[IPU_INT_STAT_COUNT];
     uint32_t int_stat[IPU_INT_STAT_COUNT];
-    QEMUTimer *nfack_timer;
+    QEMUTimer *frame_timer;
     uint64_t nfack_remaining_ns;
     RegisterInfo csi1_cpd_reg_info[IPU_CSI1_CPD_REG_COUNT];
     uint32_t csi1_cpd[IPU_CSI1_CPD_REG_COUNT];
@@ -354,7 +354,7 @@ static bool imx6_ipu_scanout_config(IMX6IPUState *s, uint32_t *width,
            *base != 0 && (hwaddr)*stride * *height <= 16 * MiB;
 }
 
-static bool imx6_ipu_nfack_active(IMX6IPUState *s)
+static bool imx6_ipu_frame_active(IMX6IPUState *s)
 {
     uint32_t width, height, stride;
     hwaddr base;
@@ -364,9 +364,10 @@ static bool imx6_ipu_nfack_active(IMX6IPUState *s)
         return false;
     }
 
-    /* The 44 Hz cadence is measured only for the captured XTS7 mode. */
-    return width == IPU_NFACK_WIDTH && height == IPU_NFACK_HEIGHT &&
-           stride == IPU_NFACK_STRIDE;
+    /* The captured 44 Hz mode scopes this modeled frame cadence. */
+    return width == IPU_CAPTURED_FRAME_WIDTH &&
+           height == IPU_CAPTURED_FRAME_HEIGHT &&
+           stride == IPU_CAPTURED_FRAME_STRIDE;
 }
 
 static void imx6_ipu_update_sync_irq(IMX6IPUState *s)
@@ -379,34 +380,37 @@ static void imx6_ipu_update_sync_irq(IMX6IPUState *s)
     qemu_set_irq(s->sync_irq, pending);
 }
 
-static void imx6_ipu_update_nfack_timer(IMX6IPUState *s)
+static void imx6_ipu_update_frame_timer(IMX6IPUState *s)
 {
-    if (!s->nfack_timer) {
+    if (!s->frame_timer) {
         return;
     }
 
-    if (!imx6_ipu_nfack_active(s)) {
-        timer_del(s->nfack_timer);
-    } else if (!timer_pending(s->nfack_timer)) {
-        timer_mod_ns(s->nfack_timer,
+    if (!imx6_ipu_frame_active(s)) {
+        timer_del(s->frame_timer);
+    } else if (!timer_pending(s->frame_timer)) {
+        timer_mod_ns(s->frame_timer,
                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                      IPU_SCANOUT_FRAME_PERIOD_NS);
     }
 }
 
-static void imx6_ipu_nfack_timer(void *opaque)
+static void imx6_ipu_frame_timer(void *opaque)
 {
     IMX6IPUState *s = opaque;
 
-    if (!imx6_ipu_nfack_active(s)) {
+    if (!imx6_ipu_frame_active(s)) {
         return;
     }
 
     /* Channel 23 is the captured 44 Hz background sync framebuffer. */
+    /* Linux maps BG_SYNC_EOF to functional IRQ 23 (STAT/CTRL bank 1). */
+    s->int_stat[0] |= BIT(IPU_SCANOUT_CHANNEL);
     s->int_stat[2] |= BIT(IPU_SCANOUT_CHANNEL);
+    trace_imx6_ipu_eof_frame(IPU_SCANOUT_CHANNEL);
     trace_imx6_ipu_nfack_frame(IPU_SCANOUT_CHANNEL);
     imx6_ipu_update_sync_irq(s);
-    timer_mod_ns(s->nfack_timer,
+    timer_mod_ns(s->frame_timer,
                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                  IPU_SCANOUT_FRAME_PERIOD_NS);
 }
@@ -469,8 +473,8 @@ static void imx6_ipu_realize(DeviceState *dev, Error **errp)
     IMX6IPUState *s = IMX6_IPU(dev);
 
     s->fb_invalidate = true;
-    s->nfack_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-                                  imx6_ipu_nfack_timer, s);
+    s->frame_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                  imx6_ipu_frame_timer, s);
     s->con = qemu_graphic_console_create(dev, 0, &imx6_ipu_graphic_ops, s);
 }
 
@@ -478,8 +482,8 @@ static void imx6_ipu_unrealize(DeviceState *dev)
 {
     IMX6IPUState *s = IMX6_IPU(dev);
 
-    timer_free(s->nfack_timer);
-    s->nfack_timer = NULL;
+    timer_free(s->frame_timer);
+    s->frame_timer = NULL;
     if (s->fbsection.mr) {
         memory_region_unref(s->fbsection.mr);
         s->fbsection.mr = NULL;
@@ -561,7 +565,7 @@ static void imx6_ipu_cpmem_write(void *opaque, hwaddr offset, uint64_t value,
     if (index / (2 * IPU_CPMEM_WORDS_PER_ROW) == IPU_SCANOUT_CHANNEL ||
         index / (2 * IPU_CPMEM_WORDS_PER_ROW) == 69) {
         imx6_ipu_invalidate_display(s);
-        imx6_ipu_update_nfack_timer(s);
+        imx6_ipu_update_frame_timer(s);
     }
 }
 
@@ -767,7 +771,7 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
         (offset >= IPU_CHA_TRB_MODE_BASE &&
          offset < IPU_CHA_TRB_MODE_BASE + sizeof(s->trb_mode))) {
         imx6_ipu_invalidate_display(s);
-        imx6_ipu_update_nfack_timer(s);
+        imx6_ipu_update_frame_timer(s);
     }
     imx6_ipu_update_sync_irq(s);
 }
@@ -795,10 +799,13 @@ static uint64_t imx6_ipu_triple_current_post_read(RegisterInfo *reg,
 static uint64_t imx6_ipu_int_stat_post_read(RegisterInfo *reg,
                                              uint64_t value)
 {
-    bool nfack23 = reg->access->addr == 2 * sizeof(uint32_t) &&
-                   (value & BIT(IPU_SCANOUT_CHANNEL));
+    uint32_t implemented_sources = 0;
 
-    if (!nfack23) {
+    if (reg->access->addr == 0 ||
+        reg->access->addr == 2 * sizeof(uint32_t)) {
+        implemented_sources = BIT(IPU_SCANOUT_CHANNEL);
+    }
+    if (value & ~implemented_sources) {
         qemu_log_mask(LOG_UNIMP,
                       "IPU interrupt status event generation is not implemented\n");
     }
@@ -1527,7 +1534,7 @@ static void imx6_ipu_reset(DeviceState *dev)
 {
     IMX6IPUState *s = IMX6_IPU(dev);
 
-    timer_del(s->nfack_timer);
+    timer_del(s->frame_timer);
     register_reset(&s->conf_reg_info);
     register_reset(&s->gpr_reg_info);
     for (unsigned int i = 0; i < ARRAY_SIZE(s->idmac_cha_en_reg_info); i++) {
@@ -1626,8 +1633,8 @@ static int imx6_ipu_pre_save(void *opaque)
     IMX6IPUState *s = opaque;
 
     s->nfack_remaining_ns = 0;
-    if (timer_pending(s->nfack_timer)) {
-        int64_t deadline = timer_expire_time_ns(s->nfack_timer);
+    if (timer_pending(s->frame_timer)) {
+        int64_t deadline = timer_expire_time_ns(s->frame_timer);
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
         if (deadline > now) {
@@ -1767,13 +1774,13 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
     s->fb_height = 0;
     imx6_ipu_invalidate_display(s);
     if (s->nfack_remaining_ns) {
-        timer_mod_ns(s->nfack_timer,
+        timer_mod_ns(s->frame_timer,
                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                      s->nfack_remaining_ns);
         s->nfack_remaining_ns = 0;
     }
     imx6_ipu_update_sync_irq(s);
-    imx6_ipu_update_nfack_timer(s);
+    imx6_ipu_update_frame_timer(s);
     return 0;
 }
 

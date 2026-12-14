@@ -526,18 +526,21 @@ Linux driver's register programming and read-modify-write setup. The DMFC
 configuration words do not execute FIFO allocation, arbitration, IDMAC
 requests or transfers; the DMFC read-channel register and status/alternate
 registers remain unimplemented. VMState v23 carries these words, and streams
-from earlier versions initialize them to their documented reset values. The
-captured framebuffer still times out
-waiting for its flip interrupt. The current QEMU diagnostic also logs an
+from earlier versions initialize them to their documented reset values.
+The Round242 UI diagnostic reported a timeout waiting for a flip interrupt.
+Round243 later observed channel-23 EOF status, but INT_CTRL_1[23] was disabled
+in the UI probe; the absence of a timeout in that run does not prove the flip
+handler was enabled or serviced. The current QEMU diagnostic also logs an
 ``ipu_task_thread`` NULL-pointer Oops after DMFC normal-mode setup; a current
 read-only target ``dmesg`` probe did not contain a matching Oops or DMFC line.
 The cause and this difference remain unresolved.
 The shared IPU child also stores the 15 documented interrupt-enable words
 ``IPU_INT_CTRL_1..15`` at physical ``0x0260003c..0x02600074``. They reset
 to zero, read reserved fields as zero and preserve writable enable bits across
-migration (VMState v25). This models control-register storage only: IPU
-event producers, routing and GIC signaling remain unsupported; the separate
-``IPU_INT_STAT`` words are modeled as zero-reset W1C status storage. The
+migration (VMState v25). This models control-register storage and selected
+channel-23 frame-event enables; other IPU event producers/routing remain
+unsupported. The separate ``IPU_INT_STAT`` words are modeled as zero-reset W1C
+status storage, with channel-23 EOF and NFACK producers described below. The
 target's observed IPU error interrupt count does not identify which source
 asserted it. CTRL9 bits 28:26 are modeled as stored enable bits,
 following the captured Linux driver's initialization and the target's live
@@ -680,14 +683,25 @@ gates the level-sensitive ``sync_irq`` output, wired to GIC input 6 (guest SPI
 system reset cancels the timer and clears the cause. The model does not execute
 DI waveforms or general IPU timing.
 
+Round243 also latches ``IPU_INT_STAT_1[23]`` as the captured
+``IPU_IRQ_BG_SYNC_EOF`` cause at this modeled frame boundary. The captured
+Linux driver assigns IRQ 23 to background-sync EOF and uses it for framebuffer
+flip completion. ``IPU_INT_CTRL_1[23]`` gates the same wired sync IRQ; EOF and
+NFACK remain independent W1C causes, so clearing one leaves the other pending.
+This uses the measured NFACK frame period as the model's frame boundary; an
+independent target EOF frequency measurement is not available. The focused
+qtest covers event timing, enable gating, IRQ coexistence, W1C, reset, and
+migration. Modeling the interrupt does not establish buffer consumption,
+current-buffer progression, page flips, or rendered application UI.
+
 The live Unit111 probe observed channel-23 bit 23 set in status registers 1, 3,
 7 and 13, and ``0x00ff400c`` in register 15; eight later read-only samples
 retained bit 23 in registers 1, 3, 7 and 13. This supports the active NFACK
 source but does not identify every other cause. Other IPU interrupt events,
-DMFC FIFO behavior, DC/DI timing, flip IRQ causes, LVDS bit serialization and
-electrical outputs, and panel timing remain unsupported. The IPU provides a
-bounded host-display scanout of the active background framebuffer; it does not
-model the LVDS signal or panel timing.
+DMFC FIFO behavior, DC/DI timing, current-buffer/page progression, LVDS bit
+serialization and electrical outputs, and panel timing remain unsupported.
+The IPU provides a bounded host-display scanout of the active background
+framebuffer; it does not model the LVDS signal or panel timing.
 A fresh read-only Unit111 snapshot confirms the display path is configured:
 ``fb0`` is ``DISP3 BG`` at ``U:1024x600p-44``, 32 bits per pixel, virtual
 size 1024x1200 and stride 4096, with blank state 0. The ``mxc_sdc_fb`` driver
@@ -711,9 +725,9 @@ retains the last valid surface; qtest verifies both disabled IDMAC and an
 unsupported PFS value. This emulator policy is not established as the physical
 IPU's blanking behavior.
 QEMU does not synthesize current-buffer progression, consume ready bits,
-generate flip-completion interrupts, model the foreground plane, or execute
-DC/DI timing. NFACK is generated independently from any modeled flip/page
-progression.
+model the foreground plane, or execute DC/DI timing. The bounded EOF interrupt
+does not imply flip/page progression. NFACK is generated independently from
+the EOF cause.
 Until a current-buffer/buffer-ready progression source is implemented,
 triple-buffer selection remains at its reset buffer index. This does not
 prevent the captured boot from showing its startup splash.
@@ -1206,13 +1220,14 @@ Known limitations
   writable bits only; CTRL9 bits 28:26 follow the stored-enable behavior seen
   in the captured Linux driver and live target readback. The manual's separate
   write-one-to-clear wording remains unverified. The 15 manual-defined W1C
-  ``IPU_INT_STAT`` words are mapped with zero reset. Round242 adds the
-  channel-23 NFACK event producer and interrupt-enable-gated sync IRQ; other
-  event producers and IPU GIC interrupt causes remain unimplemented. IPU registers beyond
+  ``IPU_INT_STAT`` words are mapped with zero reset. Rounds242–243 add the
+  channel-23 NFACK and BG_SYNC_EOF event producers at the modeled frame
+  boundary, with interrupt-enable-gated sync IRQ; other event producers and
+  other IPU GIC interrupt causes remain unimplemented. IPU registers beyond
   these subsets, DMA,
-  IDMAC behavior beyond channel-23 scanout, DC/DI timing, interrupt causes and
-  LVDS output are not modeled. Channel-23 RGB32 scanout is described in the
-  IPU display section above.
+  IDMAC behavior beyond channel-23 scanout, DC/DI timing, other interrupt
+  causes, and LVDS output are not modeled. Channel-23 RGB32 scanout is described
+  in the IPU display section above.
   The current diagnostic logs an ``ipu_task_thread`` NULL-pointer Oops after
   DMFC normal-mode setup; the current Unit111 dmesg probe has no matching Oops
   line. Its cause and the difference from hardware remain unresolved.
@@ -1540,10 +1555,13 @@ References
   ``gc_hal_kernel_platform_imx6q14.c`` obtains per-core reset controls and its
   SRC fallback uses SCR bits 4/1 for GPU2D/GPU3D. This is software/driver
   evidence; target GPU MMIO or reset-effect readback was not captured.
-* IPU channel-23 NFACK: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
+* IPU channel-23 EOF/NFACK: NXP i.MX 6Solo/6DualLite Reference Manual, Rev. 3,
   §38.5.54 identifies ``IPU_INT_STAT_3[23]`` as IDMAC_NFACK_23; captured
   ``mxc_ipuv3_fb.c`` assigns ``IPU_IRQ_BG_SYNC_NFACK`` to the background
   framebuffer and enables that cause for ``MXCFB_WAIT_FOR_VSYNC``. The live
-  target mode is 1024x600 progressive at 44 Hz. Round242 models that periodic
-  cause and its interrupt-enable gating; the firmware diagnostic still
-  reports a separate channel flip-IRQ timeout.
+  target mode is 1024x600 progressive at 44 Hz. Round242 models NFACK; captured
+  ``ipu-v3.h`` assigns ``IPU_IRQ_BG_SYNC_EOF`` to IRQ 23, and Round243 models
+  its W1C status and interrupt-enable gating at the measured frame boundary.
+  The diagnostic observes EOF status, but INT_CTRL_1[23] is disabled, so its
+  lack of a flip-timeout message does not prove the driver waited for or serviced
+  EOF. It does not show rendered MegatronUI pixels or app-level touch use.

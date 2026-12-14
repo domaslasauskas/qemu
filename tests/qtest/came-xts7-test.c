@@ -208,6 +208,7 @@
 #define IPU1_INT_STAT_BASE (IPU1_BASE + 0x00200200)
 #define IPU1_INT_STAT(n) (IPU1_INT_STAT_BASE + ((n) - 1) * 4)
 #define IPU1_NFACK23 (1U << 23)
+#define IPU1_EOF23 (1U << 23)
 #define IPU1_FRAME_PERIOD_NS 22727273LL
 #define IPU1_SYNC_GIC_INPUT 6
 #define IPU1_CPMEM_BASE (IPU1_BASE + 0x00300000)
@@ -10083,6 +10084,7 @@ static void test_came_xts7_ipu_channel23_nfack_frame_irq(void)
     dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
     qtest_irq_intercept_in(dst, "/machine/soc/a9mpcore/gic");
     qtest_writel(src, IPU1_INT_CTRL(3), IPU1_NFACK23);
+    qtest_writel(src, IPU1_INT_CTRL(1), IPU1_EOF23);
     came_xts7_ipu_configure_nfack_frame(src, 1024, 600, 4096);
     qtest_writel(src, IPU1_IDMAC_CHA_EN1, IPU1_NFACK23);
     qtest_clock_step(src, IPU1_FRAME_PERIOD_NS);
@@ -10094,8 +10096,13 @@ static void test_came_xts7_ipu_channel23_nfack_frame_irq(void)
                     IPU1_NFACK23);
     g_assert_cmphex(qtest_readl(dst, IPU1_INT_CTRL(3)), ==,
                     IPU1_NFACK23);
+    g_assert_cmphex(qtest_readl(dst, IPU1_INT_CTRL(1)), ==, IPU1_EOF23);
     g_assert_cmphex(qtest_readl(dst, IPU1_INT_STAT(3)) & IPU1_NFACK23,
                     ==, IPU1_NFACK23);
+    g_assert_cmphex(qtest_readl(dst, IPU1_INT_STAT(1)) & IPU1_EOF23,
+                    ==, IPU1_EOF23);
+    g_assert_true(qtest_get_irq(dst, IPU1_SYNC_GIC_INPUT));
+    qtest_writel(dst, IPU1_INT_STAT(1), IPU1_EOF23);
     g_assert_true(qtest_get_irq(dst, IPU1_SYNC_GIC_INPUT));
     qtest_writel(dst, IPU1_INT_STAT(3), IPU1_NFACK23);
     g_assert_cmphex(qtest_readl(dst, IPU1_INT_STAT(3)) & IPU1_NFACK23,
@@ -10104,6 +10111,10 @@ static void test_came_xts7_ipu_channel23_nfack_frame_irq(void)
     qtest_clock_step(dst, 1);
     g_assert_cmphex(qtest_readl(dst, IPU1_INT_STAT(3)) & IPU1_NFACK23,
                     ==, IPU1_NFACK23);
+    g_assert_cmphex(qtest_readl(dst, IPU1_INT_STAT(1)) & IPU1_EOF23,
+                    ==, IPU1_EOF23);
+    g_assert_true(qtest_get_irq(dst, IPU1_SYNC_GIC_INPUT));
+    qtest_writel(dst, IPU1_INT_STAT(1), IPU1_EOF23);
     g_assert_true(qtest_get_irq(dst, IPU1_SYNC_GIC_INPUT));
     qtest_writel(dst, IPU1_INT_STAT(3), IPU1_NFACK23);
     g_assert_false(qtest_get_irq(dst, IPU1_SYNC_GIC_INPUT));
@@ -10115,6 +10126,46 @@ static void test_came_xts7_ipu_channel23_nfack_frame_irq(void)
     qtest_quit(dst);
     qtest_quit(src);
     unlink(path);
+}
+
+static void test_came_xts7_ipu_channel23_eof_frame_irq(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+    came_xts7_ipu_configure_nfack_frame(qts, 1024, 600, 4096);
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, IPU1_NFACK23);
+
+    /* BG_SYNC_EOF is functional interrupt 23 in INT_STAT/CTRL bank 1. */
+    g_assert_false(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+    qtest_clock_step(qts, IPU1_FRAME_PERIOD_NS - 1);
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(1)) & IPU1_EOF23,
+                    ==, 0);
+    qtest_clock_step(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(1)) & IPU1_EOF23,
+                    ==, IPU1_EOF23);
+    g_assert_false(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+
+    qtest_writel(qts, IPU1_INT_CTRL(1), IPU1_EOF23);
+    g_assert_true(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+    qtest_writel(qts, IPU1_INT_STAT(1), IPU1_EOF23);
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(1)) & IPU1_EOF23,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+
+    /* The shared frame source also retains the independent NFACK cause. */
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(3)) & IPU1_NFACK23,
+                    ==, IPU1_NFACK23);
+    qtest_clock_step(qts, IPU1_FRAME_PERIOD_NS);
+    g_assert_true(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+    qtest_writel(qts, IPU1_INT_STAT(1), IPU1_EOF23);
+    g_assert_false(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(1)), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(3)), ==, 0);
+    g_assert_false(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+    qtest_quit(qts);
 }
 
 static void test_came_xts7_ipu_cpmem_migration(void)
@@ -16489,6 +16540,8 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ipu-scanout", test_came_xts7_ipu_scanout);
     qtest_add_func("came-xts7/ipu-channel23-nfack-frame-irq",
                    test_came_xts7_ipu_channel23_nfack_frame_irq);
+    qtest_add_func("came-xts7/ipu-channel23-eof-frame-irq",
+                   test_came_xts7_ipu_channel23_eof_frame_irq);
     qtest_add_func("came-xts7/ipu-cpmem-migration",
                    test_came_xts7_ipu_cpmem_migration);
     qtest_add_func("came-xts7/ipu-conf-migration",
