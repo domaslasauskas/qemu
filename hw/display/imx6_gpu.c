@@ -1528,6 +1528,9 @@ static uint64_t imx6_gpu_idle_post_read(RegisterInfo *reg, uint64_t value)
 {
     IMX6GPUCore *core = reg->opaque;
 
+    if (!clock_get_hz(core->core_clock)) {
+        return 0;
+    }
     return core->parent->fe_wait_parked[core->index] ? 0xff : 1;
 }
 

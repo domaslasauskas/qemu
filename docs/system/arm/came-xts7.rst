@@ -758,7 +758,13 @@ launch marker but shows a black screen. The final-hash Round247 trace records
 nine FE submissions, each using the driver's WAIT/LINK ring setup, and no
 completion or DRAW_2D or BIT_BLT events. The qtest proves page progression,
 but this firmware capture does not prove that MegatronUI pans a rendered page.
-GPU rendering remains the gap to investigate.
+Round248's refreshed capture still has a black screen and the same nine
+WAIT/LINK submissions. The kernel logs three
+``GPU[1] hang, automatic recovery`` events;
+the EGLFS foreground diagnostic loads the Vivante integration plugin, then
+exits with status 134 before any draw command is observed. This points the next
+investigation at Galcore/EGLFS initialization and FE idle handling; it does
+not yet identify a supported render packet to add.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
@@ -1062,6 +1068,12 @@ GPC power requests synchronously gate new FE submissions and are documented
 above. SRC_SCR GPU2D/GPU3D software-reset requests pulse the corresponding core
 reset and self-clear, leaving the other core's state and IRQ intact. The
 qtests cover independent gating/reset and migration of a closed GC880 gate.
+When the core clock is stopped, its IDLE register reads zero; while the clock
+is enabled and the FE is parked, it reads ``0xff``. This matches a read-only
+GC880 IDLE sample of zero on the physical target while both GPU core gates
+were disabled. The sample does not establish IDLE values for other power or
+reset states. Round248 tests both clock-gated cores, the parked-to-gated-to-
+clocked GC880 transition, and migration with the GC880 clock stopped.
 Round214 and
 Round215 logs showed the GC320 opcode-7 path rejected as unsupported; Round216
 adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
