@@ -122,8 +122,9 @@ The machine-specific connections are:
   translates FE command fetches only; it does not translate drawing operands,
   execute the 3D pipeline, or
   render. Other 3D commands, automatically generated completion/error IRQ
-  causes, additional 2D operations, full 3D acceleration, and visible display
-  output remain unsupported. The supplied-DTB marker boot is a
+  causes, additional 2D operations and full 3D acceleration remain
+  unsupported. Bounded IPU channel-23 scanout provides a host-visible
+  framebuffer surface. The supplied-DTB marker boot is a
   kernel boot regression; it
   does not establish that Linux submitted this GC880 stream.
 
@@ -306,8 +307,9 @@ The shared PWM3 output is routed to a logical SD4_DAT1 enabled/value pair only
 while ALT2 is selected. The same child models the SD4_DAT1 pad-control register
 at ``0x72c`` with reset ``0x1b0b0``; the captured and live value is
 ``0x1b0b1``. This stores documented field state but does not model analog pad
-effects. SD4_DATA1 and GPIO2_IO09 endpoints, LVDS serializer/link operation,
-pixel transfer and visible backlight/display output remain unsupported.
+effects. SD4_DATA1 and GPIO2_IO09 endpoints, LVDS serializer/link operation
+and physical backlight output remain unsupported. IPU framebuffer scanout is
+described above; it does not model LVDS signaling or backlight behavior.
 For the active AUDMUX4 ``audmux-4`` pin group, it also stores the DISP0_DATA20
 through DISP0_DATA23 mux, pad-control and AUD4 input-daisy registers at offsets
 ``0xe4``–``0xf0``, ``0x3f8``–``0x404`` and ``0x798``–``0x7ac``. The captured
@@ -661,10 +663,10 @@ words remain zero in QEMU. The live Unit111 probe observed channel-23 bit 23
 set in status registers 1, 3, 7 and 13, and ``0x00ff400c`` in register 15;
 eight later read-only samples retained bit 23 in registers 1, 3, 7 and 13.
 This confirms active hardware status, not QEMU event generation or GIC IRQs.
-DMFC FIFO behavior, DC/DI execution,
-framebuffer fetch, flip IRQ causes, LVDS bit serialization and electrical
-outputs, panel timing, and rendered pixels remain unsupported, so this does not
-emulate the target's active 1024x600 display.
+DMFC FIFO behavior, DC/DI timing, flip IRQ causes, LVDS bit serialization and
+electrical outputs, and panel timing remain unsupported. The IPU provides a
+bounded host-display scanout of the active background framebuffer; it does not
+model the LVDS signal or panel timing.
 A fresh read-only Unit111 snapshot confirms the display path is configured:
 ``fb0`` is ``DISP3 BG`` at ``U:1024x600p-44``, 32 bits per pixel, virtual
 size 1024x1200 and stride 4096, with blank state 0. The ``mxc_sdc_fb`` driver
@@ -672,16 +674,38 @@ also registers ``fb1`` as ``DISP3 FG``, but that sample reports no current mode
 for it. The IPU1 DI0 and LDB DI0 divided clocks are enabled at 50,285,714 Hz;
 the LDB DI0 root is enabled at 352 MHz. The sampled GIC IRQ38 count is
 cumulative and does not identify an IPU interrupt cause. The query did not
-read framebuffer pixels or reveal the framebuffer base address; this establishes
-configured scanout state, not QEMU pixel output or an active foreground overlay.
+read framebuffer pixels. Round239 verifies QEMU output from the captured Linux
+framebuffer path; the target query does not identify pixel contents or an
+active foreground overlay.
 The 1024x1200 virtual height provides two 1024x600 framebuffer pages. The
 captured Linux channel mapping uses IDMAC channel 23 for ``MEM_BG_SYNC`` and
 the driver marks individual buffers ready before waiting for a flip completion.
-QEMU stores the IDMAC channel-enable and buffer-ready registers, but does not
-process the channel or advance the read-only current-buffer status. A CPMEM-only
-display surface would therefore select a page without evidence that it is the
-page currently scanned out. The display remains unrendered until current-page
-selection and framebuffer fetch are represented and verified together.
+Round239 adds a display surface for enabled ``MEM_BG_SYNC`` channel 23. It reads
+the CPMEM width, height, stride, PFS and EBA fields, and uses stored DB/TRB
+selectors and current-buffer status to choose a page. The implementation
+supports the captured PFS 7 interleaved RGB32 format and validates the selected
+guest RAM range before fetching it. Display refresh tracks guest RAM changes.
+When channel 23 is disabled or its configuration is invalid, the host console
+retains the last valid surface; qtest verifies both disabled IDMAC and an
+unsupported PFS value. This emulator policy is not established as the physical
+IPU's blanking behavior.
+QEMU does not synthesize current-buffer progression, consume ready bits,
+generate flip interrupts, model the foreground plane, or execute DC/DI timing.
+Until a status producer is implemented, triple-buffer selection remains at its
+reset buffer index. This does not prevent the captured boot from showing its
+startup splash.
+
+The focused ``came-xts7/ipu-scanout`` qtest configures CPMEM and IDMAC through
+MMIO, writes a known 4x2 RGB32 frame into guest RAM, captures the QEMU console
+with QMP ``screendump``, and compares every RGB pixel. Round239 also boots the
+byte-exact kernel and DTB extracted from captured p1 with the complete captured
+eMMC user area and original command line. A QEMU snapshot mounts the original
+p2 and normal init reaches the CAME XTS splash screen. The 1024x600 capture is
+``output/round239-original-fw-screen.png``. The kernel SHA-256 is
+``63239b48c2dee19190aba83b1b6ed3cf4b40ee1bb501e8418ee9f4b3b685d6d1`` and the
+DTB SHA-256 is ``57b88128ca6add148b032f22610d5e1b75aa0c171e251eb0be7eb43f01c957d5``.
+This verifies framebuffer scanout and the captured startup splash; it does not
+verify EGLFS rendering, Vivante 3D output, or touch.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable
@@ -888,8 +912,8 @@ probe issues neither galcore ioctl and submits no userspace GPU workload. The
 release callback still runs driver cleanup, so this is not an assertion that
 the GPU block is untouched. The physical node was not opened; only the
 Round206 target registration observation is read-only. This QEMU result does
-not prove target open success, ioctl or command execution, DMA/MMU, rendering,
-visible output or full 3D acceleration. To repeat the check, boot to the
+not prove target open success, ioctl or command execution, DMA/MMU, GPU
+rendering or full 3D acceleration. To repeat the check, boot to the
 interactive shell as above, disable terminal echo, then open and close a file
 descriptor with ``exec 3</dev/galcore`` and ``exec 3<&-``. This exercises the
 driver's process attach and release callbacks without issuing a galcore ioctl.
@@ -989,7 +1013,8 @@ Round214 and
 Round215 logs showed the GC320 opcode-7 path rejected as unsupported; Round216
 adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
 prove a successful Linux GPU workload or 3D rendering.
-Visible display output and full 3D acceleration remain separate open goals.
+Framebuffer scanout now presents the captured startup splash. EGLFS rendering
+and full 3D acceleration remain separate open goals.
 Round 230 adds bounded GC320 PE1.0 ``LINE`` drawing for solid X8R8G8B8 and
 A8R8G8B8 colors. Rounds 236–238 add R5G6B5, A4R4G4B4 and A1R5G5B5 output
 using foreground-color conversions already tested by the CLEAR path. The FE
@@ -1062,7 +1087,8 @@ gate interaction, front-end stall/resume, and route migration. This does not
 establish that the captured Linux driver programs the Solo map or successfully
 submits GPU work.
 Further graphics command coverage, general surface translation, GPU interrupt
-causes, full 3D acceleration, and visible display output remain open.
+causes and full 3D acceleration remain open. Bounded IPU framebuffer scanout
+is implemented as described above.
 
 The captured DTB is preserved with ``fsl,imx6dl`` and CPU0/CPU1 nodes. Captured
 and live Linux evidence report CPU1 failed/offline and only CPU0 active; the
@@ -1157,7 +1183,9 @@ Known limitations
   ``IPU_INT_STAT`` words are mapped with zero reset; their event producers and
   IPU GIC interrupt causes remain unimplemented. IPU registers beyond
   these subsets, DMA,
-  IDMAC, DC/DI execution, interrupt causes and display output are not modeled.
+  IDMAC behavior beyond channel-23 scanout, DC/DI timing, interrupt causes and
+  LVDS output are not modeled. Channel-23 RGB32 scanout is described in the
+  IPU display section above.
   The current diagnostic logs an ``ipu_task_thread`` NULL-pointer Oops after
   DMFC normal-mode setup; the current Unit111 dmesg probe has no matching Oops
   line. Its cause and the difference from hardware remain unresolved.

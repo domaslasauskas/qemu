@@ -5,10 +5,15 @@
 #include "hw/arm/fsl-imx6.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/register.h"
+#include "qemu/units.h"
+#include "ui/console.h"
+#include "hw/display/framebuffer.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "system/address-spaces.h"
 #include "trace.h"
+#include "ui/pixel_ops.h"
 
 #define IPU_CM_BASE             0x00200000
 #define IPU_IDMAC_BASE          0x00008000
@@ -38,6 +43,9 @@
 #define IPU_CPMEM_SIZE          (IPU_CPMEM_ROW_COUNT * IPU_CPMEM_ROW_STRIDE)
 #define IPU_CPMEM_WORD_COUNT    (IPU_CPMEM_ROW_COUNT * \
                                  IPU_CPMEM_WORDS_PER_ROW)
+#define IPU_SCANOUT_CHANNEL     23
+#define IPU_SCANOUT_WIDTH_MAX   2048
+#define IPU_SCANOUT_HEIGHT_MAX  2048
 #define IPU_CONF                0x00000000
 #define IPU_CONF_RW_MASK        0xfe401fef
 #define IPU_DISP_GEN            0x000000c4
@@ -149,6 +157,13 @@ struct IMX6IPUState {
     MemoryRegion container;
     MemoryRegion unimplemented;
     MemoryRegion cpmem_mr;
+    QemuConsole *con;
+    MemoryRegionSection fbsection;
+    hwaddr fb_base;
+    uint32_t fb_stride;
+    uint32_t fb_width;
+    uint32_t fb_height;
+    bool fb_invalidate;
     uint32_t cpmem[IPU_CPMEM_WORD_COUNT];
     uint32_t idmac_cha_en[2];
     uint32_t idmac_sub_addr[IPU_IDMAC_SUB_ADDR_COUNT];
@@ -246,6 +261,164 @@ struct IMX6IPUState {
     Clock *di0_clk;
 };
 
+static uint32_t imx6_ipu_cpmem_field(IMX6IPUState *s, unsigned channel,
+                                    unsigned row, unsigned first,
+                                    unsigned width)
+{
+    unsigned int base = channel * 2 * IPU_CPMEM_WORDS_PER_ROW +
+                        row * IPU_CPMEM_WORDS_PER_ROW;
+    uint32_t value = 0;
+
+    for (unsigned int bit = 0; bit < width; bit++) {
+        unsigned int pos = first + bit;
+
+        if (s->cpmem[base + pos / 32] & (1U << (pos % 32))) {
+            value |= 1U << bit;
+        }
+    }
+
+    return value;
+}
+
+static void imx6_ipu_invalidate_display(IMX6IPUState *s)
+{
+    s->fb_invalidate = true;
+    if (s->con) {
+        qemu_console_hw_invalidate(s->con);
+    }
+}
+
+static void imx6_ipu_display_invalidate(void *opaque)
+{
+    IMX6_IPU(opaque)->fb_invalidate = true;
+}
+
+static void imx6_ipu_draw_line_xrgb8888(void *opaque, uint8_t *dst,
+                                       const uint8_t *src, int width,
+                                       int dststep)
+{
+    uint32_t *dst32 = (uint32_t *)dst;
+
+    for (int x = 0; x < width; x++) {
+        uint32_t pixel = ldl_le_p(src);
+
+        *dst32++ = rgb_to_pixel32((pixel >> 16) & 0xff,
+                                  (pixel >> 8) & 0xff, pixel & 0xff);
+        src += 4;
+    }
+}
+
+static hwaddr imx6_ipu_scanout_base(IMX6IPUState *s)
+{
+    unsigned int current;
+    unsigned int channel = IPU_SCANOUT_CHANNEL;
+    unsigned int triple_index = 0;
+    hwaddr base0 = imx6_ipu_cpmem_field(s, channel, 1, 0, 29) << 3;
+    hwaddr base1 = imx6_ipu_cpmem_field(s, channel, 1, 29, 29) << 3;
+
+    if (s->trb_mode[0] & (1U << channel)) {
+        triple_index = (s->triple_current[channel / 16] >>
+                        ((channel % 16) * 2)) & 3;
+        if (triple_index == 2) {
+            return (hwaddr)imx6_ipu_cpmem_field(s, 69, 1, 0, 29) << 3;
+        }
+    } else if (s->db_mode[0] & (1U << channel)) {
+        current = (s->current_buffer[channel / 32] >> (channel % 32)) & 1;
+        triple_index = current;
+    }
+
+    return triple_index ? base1 : base0;
+}
+
+static bool imx6_ipu_update_display(void *opaque)
+{
+    IMX6IPUState *s = opaque;
+    DisplaySurface *surface = qemu_console_surface(s->con);
+    uint32_t width, height, stride, format;
+    hwaddr base, length;
+    int first = 0, last = 0;
+
+    if (!(s->idmac_cha_en[0] & (1U << IPU_SCANOUT_CHANNEL))) {
+        return true;
+    }
+
+    width = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 125, 13) + 1;
+    height = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 138, 12) + 1;
+    stride = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 102, 14) + 1;
+    format = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 85, 4);
+    base = imx6_ipu_scanout_base(s);
+
+    if (format != 7 || !width || !height ||
+        width > IPU_SCANOUT_WIDTH_MAX || height > IPU_SCANOUT_HEIGHT_MAX ||
+        stride < width * 4 || base == 0) {
+        return true;
+    }
+
+    length = (hwaddr)stride * height;
+    if (length > 16 * MiB) {
+        return true;
+    }
+
+    if (surface_width(surface) != width || surface_height(surface) != height) {
+        qemu_console_resize(s->con, width, height);
+        surface = qemu_console_surface(s->con);
+        s->fb_invalidate = true;
+    }
+
+    if (s->fb_invalidate || s->fb_base != base || s->fb_stride != stride ||
+        s->fb_width != width || s->fb_height != height) {
+        if (s->fbsection.mr) {
+            memory_region_unref(s->fbsection.mr);
+            memset(&s->fbsection, 0, sizeof(s->fbsection));
+        }
+        framebuffer_update_memory_section(&s->fbsection, get_system_memory(),
+                                          base, height, stride);
+        if (!s->fbsection.mr) {
+            return true;
+        }
+        s->fb_base = base;
+        s->fb_stride = stride;
+        s->fb_width = width;
+        s->fb_height = height;
+    }
+
+    framebuffer_update_display(surface, &s->fbsection, width, height, stride,
+                               surface_stride(surface), 0, s->fb_invalidate,
+                               imx6_ipu_draw_line_xrgb8888, s, &first, &last);
+    if (first >= 0) {
+        qemu_console_update(s->con, 0, first, width, last - first + 1);
+    }
+    s->fb_invalidate = false;
+    return true;
+}
+
+static const GraphicHwOps imx6_ipu_graphic_ops = {
+    .invalidate = imx6_ipu_display_invalidate,
+    .gfx_update = imx6_ipu_update_display,
+};
+
+static void imx6_ipu_realize(DeviceState *dev, Error **errp)
+{
+    IMX6IPUState *s = IMX6_IPU(dev);
+
+    s->fb_invalidate = true;
+    s->con = qemu_graphic_console_create(dev, 0, &imx6_ipu_graphic_ops, s);
+}
+
+static void imx6_ipu_unrealize(DeviceState *dev)
+{
+    IMX6IPUState *s = IMX6_IPU(dev);
+
+    if (s->fbsection.mr) {
+        memory_region_unref(s->fbsection.mr);
+        s->fbsection.mr = NULL;
+    }
+    if (s->con) {
+        qemu_graphic_console_close(s->con);
+        s->con = NULL;
+    }
+}
+
 static const MemoryRegionOps imx6_ipu_register_ops = {
     .read = register_read_memory,
     .write = register_write_memory,
@@ -314,6 +487,10 @@ static void imx6_ipu_cpmem_write(void *opaque, hwaddr offset, uint64_t value,
 
     s->cpmem[index] = value;
     trace_imx6_ipu_cpmem_write(offset, value);
+    if (index / (2 * IPU_CPMEM_WORDS_PER_ROW) == IPU_SCANOUT_CHANNEL ||
+        index / (2 * IPU_CPMEM_WORDS_PER_ROW) == 69) {
+        imx6_ipu_invalidate_display(s);
+    }
 }
 
 static const MemoryRegionOps imx6_ipu_cpmem_ops = {
@@ -509,6 +686,15 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
     if (reg->data && offset == IPU_DISP_GEN) {
         /* Model the documented self-clear, not an IPU display-pipe effect. */
         *(uint32_t *)reg->data &= ~IPU_DISP_GEN_PIPE_CLR;
+    }
+
+    if ((offset >= IPU_IDMAC_CHA_EN_BASE &&
+         offset < IPU_IDMAC_CHA_EN_BASE + sizeof(s->idmac_cha_en)) ||
+        (offset >= IPU_CHA_DB_MODE_BASE &&
+         offset < IPU_CHA_DB_MODE_BASE + sizeof(s->db_mode)) ||
+        (offset >= IPU_CHA_TRB_MODE_BASE &&
+         offset < IPU_CHA_TRB_MODE_BASE + sizeof(s->trb_mode))) {
+        imx6_ipu_invalidate_display(s);
     }
 }
 
@@ -1345,6 +1531,11 @@ static void imx6_ipu_reset(DeviceState *dev)
     memset(s->unimp_reads, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->unimp_writes, 0, IPU_UNIMP_WORDS * sizeof(uint64_t));
     memset(s->cpmem, 0, sizeof(s->cpmem));
+    s->fb_base = 0;
+    s->fb_stride = 0;
+    s->fb_width = 0;
+    s->fb_height = 0;
+    imx6_ipu_invalidate_display(s);
     trace_imx6_ipu_reset();
 }
 
@@ -1468,6 +1659,11 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
         /* Older streams treated this data-wave word as unimplemented. */
         s->di0_dw_set3_0 = 0;
     }
+    s->fb_base = 0;
+    s->fb_stride = 0;
+    s->fb_width = 0;
+    s->fb_height = 0;
+    imx6_ipu_invalidate_display(s);
     return 0;
 }
 
@@ -1996,6 +2192,8 @@ static void imx6_ipu_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
+    dc->realize = imx6_ipu_realize;
+    dc->unrealize = imx6_ipu_unrealize;
     device_class_set_legacy_reset(dc, imx6_ipu_reset);
     dc->vmsd = &vmstate_imx6_ipu;
     dc->desc = "i.MX6 IPUv3H (partial)";

@@ -9799,6 +9799,132 @@ static void test_came_xts7_ipu_cpmem(void)
     g_free(trace_path);
 }
 
+static void came_xts7_test_cpmem_field(uint32_t *words, unsigned int row,
+                                       unsigned int first,
+                                       unsigned int width, uint32_t value)
+{
+    unsigned int base = row * 5;
+
+    for (unsigned int bit = 0; bit < width; bit++) {
+        unsigned int pos = first + bit;
+
+        words[base + pos / 32] |= ((value >> bit) & 1) << (pos % 32);
+    }
+}
+
+static void test_came_xts7_ipu_scanout(void)
+{
+    static const uint32_t pixels[] = {
+        0xff112233, 0xff445566, 0xff778899, 0xffaabbcc,
+        0xffddee11, 0xff224466, 0xff88aacc, 0xff13579b,
+    };
+    static const uint8_t expected_rgb[] = {
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+        0xcc, 0xdd, 0xee, 0x11, 0x22, 0x44, 0x66, 0x88, 0xaa, 0xcc, 0x13,
+        0x57, 0x9b,
+    };
+    const uint64_t fb = RAM_BASE + 0x1000;
+    const uint64_t cpmem = IPU1_CPMEM_BASE + 23 * 0x40;
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint32_t words[10] = { 0 };
+    g_autofree char *path = NULL;
+    g_autofree char *ppm = NULL;
+    gsize ppm_len;
+    unsigned int width, height, maxval;
+    int header_len = 0;
+    int fd;
+    QDict *response;
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(pixels); i++) {
+        uint8_t le_pixel[sizeof(uint32_t)];
+
+        stl_le_p(le_pixel, pixels[i]);
+        qtest_memwrite(qts, fb + i * sizeof(uint32_t), le_pixel,
+                       sizeof(le_pixel));
+    }
+
+    /* Channel 23: 4x2 RGB32, 16-byte stride, EBA0 at fb. */
+    came_xts7_test_cpmem_field(words, 0, 125, 13, 3);
+    came_xts7_test_cpmem_field(words, 0, 138, 12, 1);
+    came_xts7_test_cpmem_field(words, 1, 0, 29, fb >> 3);
+    came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
+    came_xts7_test_cpmem_field(words, 1, 102, 14, 15);
+    for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
+        hwaddr addr = cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
+                      (i % 5) * sizeof(uint32_t);
+
+        qtest_writel(qts, addr, words[i]);
+    }
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, 1U << 23);
+
+    fd = g_file_open_tmp("came-xts7-ipu-scanout-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    response = qtest_qmp(qts,
+        "{ 'execute': 'screendump', 'arguments': "
+        "{ 'filename': %s, 'format': 'ppm' } }", path);
+    g_assert_nonnull(response);
+    g_assert_null(qdict_get(response, "error"));
+    qobject_unref(response);
+
+    g_assert_true(g_file_get_contents(path, &ppm, &ppm_len, NULL));
+    g_assert_cmpint(sscanf(ppm, "P6\n%u %u\n%u\n%n", &width, &height,
+                           &maxval, &header_len), ==, 3);
+    g_assert_cmpuint(width, ==, 4);
+    g_assert_cmpuint(height, ==, 2);
+    g_assert_cmpuint(maxval, ==, 255);
+    g_assert_cmpuint(ppm_len, >=, (gsize)header_len + sizeof(expected_rgb));
+    g_assert_cmpmem(ppm + header_len, sizeof(expected_rgb), expected_rgb,
+                    sizeof(expected_rgb));
+
+    /* Disabling scanout retains the last valid host surface. */
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, 0);
+    g_clear_pointer(&ppm, g_free);
+    response = qtest_qmp(qts,
+        "{ 'execute': 'screendump', 'arguments': "
+        "{ 'filename': %s, 'format': 'ppm' } }", path);
+    g_assert_nonnull(response);
+    g_assert_null(qdict_get(response, "error"));
+    qobject_unref(response);
+    g_assert_true(g_file_get_contents(path, &ppm, &ppm_len, NULL));
+    header_len = 0;
+    g_assert_cmpint(sscanf(ppm, "P6\n%u %u\n%u\n%n", &width, &height,
+                           &maxval, &header_len), ==, 3);
+    g_assert_cmpuint(width, ==, 4);
+    g_assert_cmpuint(height, ==, 2);
+    g_assert_cmpuint(maxval, ==, 255);
+    g_assert_cmpuint(ppm_len, >=, (gsize)header_len + sizeof(expected_rgb));
+    g_assert_cmpmem(ppm + header_len, sizeof(expected_rgb), expected_rgb,
+                    sizeof(expected_rgb));
+
+    /* An unsupported PFS value also retains the last valid host surface. */
+    words[7] = (words[7] & ~(0xfU << 21)) | (6U << 21);
+    qtest_writel(qts, cpmem + IPU1_CPMEM_ROW_STRIDE + 2 * sizeof(uint32_t),
+                 words[7]);
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, 1U << 23);
+    g_clear_pointer(&ppm, g_free);
+    response = qtest_qmp(qts,
+        "{ 'execute': 'screendump', 'arguments': "
+        "{ 'filename': %s, 'format': 'ppm' } }", path);
+    g_assert_nonnull(response);
+    g_assert_null(qdict_get(response, "error"));
+    qobject_unref(response);
+    g_assert_true(g_file_get_contents(path, &ppm, &ppm_len, NULL));
+    header_len = 0;
+    g_assert_cmpint(sscanf(ppm, "P6\n%u %u\n%u\n%n", &width, &height,
+                           &maxval, &header_len), ==, 3);
+    g_assert_cmpuint(width, ==, 4);
+    g_assert_cmpuint(height, ==, 2);
+    g_assert_cmpuint(maxval, ==, 255);
+    g_assert_cmpuint(ppm_len, >=, (gsize)header_len + sizeof(expected_rgb));
+    g_assert_cmpmem(ppm + header_len, sizeof(expected_rgb), expected_rgb,
+                    sizeof(expected_rgb));
+
+    qtest_quit(qts);
+    unlink(path);
+}
+
 static void test_came_xts7_ipu_cpmem_migration(void)
 {
     gchar *path = NULL;
@@ -16131,6 +16257,7 @@ int main(int argc, char **argv)
     qtest_add_func("came-xts7/ipu-csi0-setup-migration",
                    test_came_xts7_ipu_csi0_setup_migration);
     qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
+    qtest_add_func("came-xts7/ipu-scanout", test_came_xts7_ipu_scanout);
     qtest_add_func("came-xts7/ipu-cpmem-migration",
                    test_came_xts7_ipu_cpmem_migration);
     qtest_add_func("came-xts7/ipu-conf-migration",
