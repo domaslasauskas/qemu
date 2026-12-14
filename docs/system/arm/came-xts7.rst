@@ -691,8 +691,9 @@ NFACK remain independent W1C causes, so clearing one leaves the other pending.
 This uses the measured NFACK frame period as the model's frame boundary; an
 independent target EOF frequency measurement is not available. The focused
 qtest covers event timing, enable gating, IRQ coexistence, W1C, reset, and
-migration. Modeling the interrupt does not establish buffer consumption,
-current-buffer progression, page flips, or rendered application UI.
+migration. A separate page-flip test now exercises the guest buffer-ready path
+and verifies current-buffer progression, ready-bit consumption, EOF completion,
+and the resulting QMP screenshot.
 
 The live Unit111 probe observed channel-23 bit 23 set in status registers 1, 3,
 7 and 13, and ``0x00ff400c`` in register 15; eight later read-only samples
@@ -712,9 +713,11 @@ cumulative and does not identify an IPU interrupt cause. The query did not
 read framebuffer pixels. Round239 verifies QEMU output from the captured Linux
 framebuffer path; the target query does not identify pixel contents or an
 active foreground overlay.
-The 1024x1200 virtual height provides two 1024x600 framebuffer pages. The
-captured Linux channel mapping uses IDMAC channel 23 for ``MEM_BG_SYNC`` and
-the driver marks individual buffers ready before waiting for a flip completion.
+The 1024x1200 virtual height provides two visible 1024x600 framebuffer pages,
+while the captured driver cycles three IPU buffers for channel 23
+(``MEM_BG_SYNC``). A read-only live register sample observed DB mode off and
+TRB mode bit 23 on, with the triple-current selector at buffer 0. The driver
+marks individual buffers ready before waiting for flip completion.
 Round239 adds a display surface for enabled ``MEM_BG_SYNC`` channel 23. It reads
 the CPMEM width, height, stride, PFS and EBA fields, and uses stored DB/TRB
 selectors and current-buffer status to choose a page. The implementation
@@ -724,17 +727,24 @@ When channel 23 is disabled or its configuration is invalid, the host console
 retains the last valid surface; qtest verifies both disabled IDMAC and an
 unsupported PFS value. This emulator policy is not established as the physical
 IPU's blanking behavior.
-QEMU does not synthesize current-buffer progression, consume ready bits,
-model the foreground plane, or execute DC/DI timing. The bounded EOF interrupt
-does not imply flip/page progression. NFACK is generated independently from
-the EOF cause.
-Until a current-buffer/buffer-ready progression source is implemented,
-triple-buffer selection remains at its reset buffer index. This does not
-prevent the captured boot from showing its startup splash.
+At the captured 44 Hz channel-23 frame boundary, QEMU consumes a ready buffer
+different from the current one when double- or triple-buffer mode is enabled,
+updates the read-only current-buffer selector, and invalidates the host scanout
+before raising EOF/NFACK so the next display refresh fetches the selected page.
+The behavior is limited to channel 23. Other channels, foreground composition,
+and DC/DI timing remain unsupported. The physical target's exact EOF cadence is
+not yet confirmed. The third scanout buffer uses the CPMEM channel-69 address.
 
 The focused ``came-xts7/ipu-scanout`` qtest configures CPMEM and IDMAC through
 MMIO, writes a known 4x2 RGB32 frame into guest RAM, captures the QEMU console
-with QMP ``screendump``, and compares every RGB pixel. Round239 also boots the
+with QMP ``screendump``, and compares every RGB pixel. The
+``came-xts7/ipu-fb-page-flip`` test configures the captured 1024x600 triple
+buffer, marks buffers 1 and 2 ready in turn, and checks that each frame selects
+the requested page, clears its ready bit, and changes the screenshot's top-left
+pixel. It also checks that the first flip raises the enabled EOF interrupt.
+The migration test verifies both triple- and double-buffer selectors survive
+migration after a flip, then return to reset values after reset.
+Round239 also boots the
 byte-exact kernel and DTB extracted from captured p1 with the complete captured
 eMMC user area and original command line. A QEMU snapshot mounts the original
 p2 and normal init reaches the CAME XTS splash screen. The 1024x600 capture is
@@ -742,7 +752,13 @@ p2 and normal init reaches the CAME XTS splash screen. The 1024x600 capture is
 ``63239b48c2dee19190aba83b1b6ed3cf4b40ee1bb501e8418ee9f4b3b685d6d1`` and the
 DTB SHA-256 is ``57b88128ca6add148b032f22610d5e1b75aa0c171e251eb0be7eb43f01c957d5``.
 This verifies framebuffer scanout and the captured startup splash; it does not
-verify EGLFS rendering, Vivante 3D output, or touch.
+verify EGLFS rendering, Vivante 3D output, or touch. With channel-23 buffer
+consumption enabled, a later original-firmware capture reaches the MegatronUI
+launch marker but shows a black screen. The final-hash Round247 trace records
+nine FE submissions, each using the driver's WAIT/LINK ring setup, and no
+completion or DRAW_2D or BIT_BLT events. The qtest proves page progression,
+but this firmware capture does not prove that MegatronUI pans a rendered page.
+GPU rendering remains the gap to investigate.
 The shared SoC also maps the SDMA window at ``0x020ec000`` and
 connects GIC SPI 2. Its partial ``TYPE_IMX6_SDMA`` child retains the captured
 host initialization words, 32 channel priority registers and 48 event-enable

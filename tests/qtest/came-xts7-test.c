@@ -9993,6 +9993,117 @@ static void test_came_xts7_ipu_scanout(void)
     unlink(path);
 }
 
+static void test_came_xts7_ipu_fb_page_flip(void)
+{
+    const uint64_t fb0 = RAM_BASE + 0x1000;
+    const uint64_t fb1 = fb0 + 1024 * 600 * 4;
+    const uint64_t fb2 = fb1 + 1024 * 600 * 4;
+    const uint64_t cpmem = IPU1_CPMEM_BASE + 23 * 0x40;
+    const uint64_t cpmem_buf2 = IPU1_CPMEM_BASE + 69 * 0x40;
+    uint32_t words[10] = { 0 };
+    uint32_t buf2_words[10] = { 0 };
+    uint8_t pixel[4];
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    g_autofree char *path = NULL;
+    g_autofree char *ppm = NULL;
+    gsize ppm_len;
+    unsigned int width, height, maxval;
+    int header_len = 0;
+    int fd;
+    QDict *response;
+
+    stl_le_p(pixel, 0xff112233);
+    qtest_memwrite(qts, fb0, pixel, sizeof(pixel));
+    stl_le_p(pixel, 0xffaabbcc);
+    qtest_memwrite(qts, fb1, pixel, sizeof(pixel));
+    stl_le_p(pixel, 0xff778899);
+    qtest_memwrite(qts, fb2, pixel, sizeof(pixel));
+    came_xts7_test_cpmem_field(words, 0, 125, 13, 1023);
+    came_xts7_test_cpmem_field(words, 0, 138, 12, 599);
+    came_xts7_test_cpmem_field(words, 1, 0, 29, fb0 >> 3);
+    came_xts7_test_cpmem_field(words, 1, 29, 29, fb1 >> 3);
+    came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
+    came_xts7_test_cpmem_field(words, 1, 102, 14, 4095);
+    came_xts7_test_cpmem_field(buf2_words, 1, 0, 29, fb2 >> 3);
+    for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
+        qtest_writel(qts, cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
+                     (i % 5) * sizeof(uint32_t), words[i]);
+        qtest_writel(qts, cpmem_buf2 + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
+                     (i % 5) * sizeof(uint32_t), buf2_words[i]);
+    }
+    qtest_writel(qts, IPU1_CH_TRB_MODE0, BIT(23));
+    qtest_writel(qts, IPU1_IDMAC_CHA_EN1, BIT(23));
+
+    fd = g_file_open_tmp("came-xts7-ipu-page-flip-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    response = qtest_qmp(qts,
+        "{ 'execute': 'screendump', 'arguments': "
+        "{ 'filename': %s, 'format': 'ppm' } }", path);
+    g_assert_nonnull(response);
+    g_assert_null(qdict_get(response, "error"));
+    qobject_unref(response);
+    g_assert_true(g_file_get_contents(path, &ppm, &ppm_len, NULL));
+    g_assert_cmpint(sscanf(ppm, "P6\n%u %u\n%u\n%n", &width, &height,
+                           &maxval, &header_len), ==, 3);
+    g_assert_cmpuint(width, ==, 1024);
+    g_assert_cmpuint(height, ==, 600);
+    g_assert_cmpmem(ppm + header_len, 3, "\x11\x22\x33", 3);
+
+    qtest_irq_intercept_in(qts, "/machine/soc/a9mpcore/gic");
+    qtest_writel(qts, IPU1_INT_CTRL(1), BIT(23));
+    qtest_writel(qts, IPU1_CHA_BUF1_RDY0, BIT(23));
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0) & BIT(23), !=, 0);
+    qtest_clock_step(qts, IPU1_FRAME_PERIOD_NS);
+    g_assert_cmphex(qtest_readl(qts, IPU1_TRIPLE_CUR_BUF1) & (3 << 14), ==,
+                    1 << 14);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0) & BIT(23), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_INT_STAT(1)) & BIT(23), ==,
+                    BIT(23));
+    g_assert_true(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+
+    g_clear_pointer(&ppm, g_free);
+    response = qtest_qmp(qts,
+        "{ 'execute': 'screendump', 'arguments': "
+        "{ 'filename': %s, 'format': 'ppm' } }", path);
+    g_assert_nonnull(response);
+    g_assert_null(qdict_get(response, "error"));
+    qobject_unref(response);
+    g_assert_true(g_file_get_contents(path, &ppm, &ppm_len, NULL));
+    header_len = 0;
+    g_assert_cmpint(sscanf(ppm, "P6\n%u %u\n%u\n%n", &width, &height,
+                           &maxval, &header_len), ==, 3);
+    g_assert_cmpmem(ppm + header_len, 3, "\xaa\xbb\xcc", 3);
+
+    qtest_writel(qts, IPU1_CHA_BUF2_RDY0, BIT(23));
+    qtest_clock_step(qts, IPU1_FRAME_PERIOD_NS);
+    g_assert_cmphex(qtest_readl(qts, IPU1_TRIPLE_CUR_BUF1) & (3 << 14), ==,
+                    2 << 14);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0) & BIT(23), ==, 0);
+    g_clear_pointer(&ppm, g_free);
+    response = qtest_qmp(qts,
+        "{ 'execute': 'screendump', 'arguments': "
+        "{ 'filename': %s, 'format': 'ppm' } }", path);
+    g_assert_nonnull(response);
+    g_assert_null(qdict_get(response, "error"));
+    qobject_unref(response);
+    g_assert_true(g_file_get_contents(path, &ppm, &ppm_len, NULL));
+    header_len = 0;
+    g_assert_cmpint(sscanf(ppm, "P6\n%u %u\n%u\n%n", &width, &height,
+                           &maxval, &header_len), ==, 3);
+    g_assert_cmpmem(ppm + header_len, 3, "\x77\x88\x99", 3);
+
+    qtest_writel(qts, IPU1_INT_STAT(1), BIT(23));
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IPU1_TRIPLE_CUR_BUF1), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF1_RDY0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IPU1_CHA_BUF2_RDY0), ==, 0);
+    g_assert_false(qtest_get_irq(qts, IPU1_SYNC_GIC_INPUT));
+    qtest_quit(qts);
+    unlink(path);
+}
+
 static void came_xts7_ipu_configure_nfack_frame(QTestState *qts,
                                                 uint32_t width,
                                                 uint32_t height,
@@ -10013,6 +10124,89 @@ static void came_xts7_ipu_configure_nfack_frame(QTestState *qts,
 
         qtest_writel(qts, addr, words[i]);
     }
+}
+
+static void test_came_xts7_ipu_page_flip_migration(void)
+{
+    const uint64_t cpmem = IPU1_CPMEM_BASE + 23 * 0x40;
+    const uint64_t fb0 = RAM_BASE + 0x1000;
+    const uint64_t fb1 = fb0 + 1024 * 600 * 4;
+    uint32_t words[10] = { 0 };
+    g_autofree char *path = NULL;
+    g_autofree char *uri = NULL;
+    int fd = g_file_open_tmp("came-xts7-ipu-page-flip-migrate-XXXXXX",
+                             &path, NULL);
+    QTestState *src;
+    QTestState *dst;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+
+    came_xts7_test_cpmem_field(words, 0, 125, 13, 1023);
+    came_xts7_test_cpmem_field(words, 0, 138, 12, 599);
+    came_xts7_test_cpmem_field(words, 1, 0, 29, fb0 >> 3);
+    came_xts7_test_cpmem_field(words, 1, 29, 29, fb1 >> 3);
+    came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
+    came_xts7_test_cpmem_field(words, 1, 102, 14, 4095);
+    for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
+        qtest_writel(src, cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
+                     (i % 5) * sizeof(uint32_t), words[i]);
+    }
+    qtest_writel(src, IPU1_CH_TRB_MODE0, BIT(23));
+    qtest_writel(src, IPU1_IDMAC_CHA_EN1, BIT(23));
+    qtest_writel(src, IPU1_CHA_BUF1_RDY0, BIT(23));
+    g_assert_cmphex(qtest_readl(src, IPU1_CHA_BUF1_RDY0) & BIT(23), !=, 0);
+    qtest_clock_step(src, IPU1_FRAME_PERIOD_NS);
+    g_assert_cmphex(qtest_readl(src, IPU1_INT_STAT(1)) & BIT(23), ==,
+                    BIT(23));
+    g_assert_cmphex(qtest_readl(src, IPU1_TRIPLE_CUR_BUF1) & (3 << 14), ==,
+                    1 << 14);
+    g_assert_cmphex(qtest_readl(src, IPU1_CHA_BUF1_RDY0) & BIT(23), ==, 0);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_TRB_MODE0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_TRIPLE_CUR_BUF1) & (3 << 14), ==,
+                    1 << 14);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF1_RDY0) & BIT(23), ==, 0);
+
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, IPU1_TRIPLE_CUR_BUF1), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_TRB_MODE0), ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
+        qtest_writel(src, cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
+                     (i % 5) * sizeof(uint32_t), words[i]);
+    }
+    qtest_writel(src, IPU1_CH_DB_MODE0, BIT(23));
+    qtest_writel(src, IPU1_IDMAC_CHA_EN1, BIT(23));
+    qtest_writel(src, IPU1_CHA_BUF1_RDY0, BIT(23));
+    qtest_clock_step(src, IPU1_FRAME_PERIOD_NS);
+    g_assert_cmphex(qtest_readl(src, IPU1_CUR_BUF_0) & BIT(23), ==,
+                    BIT(23));
+    g_assert_cmphex(qtest_readl(src, IPU1_CHA_BUF1_RDY0) & BIT(23), ==, 0);
+
+    pcf8563_migrate(src, dst, uri);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_DB_MODE0), ==, BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CUR_BUF_0) & BIT(23), ==,
+                    BIT(23));
+    g_assert_cmphex(qtest_readl(dst, IPU1_CHA_BUF1_RDY0) & BIT(23), ==, 0);
+    qtest_system_reset(dst);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CUR_BUF_0), ==, 0);
+    g_assert_cmphex(qtest_readl(dst, IPU1_CH_DB_MODE0), ==, 0);
+
+    qtest_quit(dst);
+    qtest_quit(src);
+    unlink(path);
 }
 
 static void test_came_xts7_ipu_channel23_nfack_frame_irq(void)
@@ -16538,6 +16732,10 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_csi0_setup_migration);
     qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
     qtest_add_func("came-xts7/ipu-scanout", test_came_xts7_ipu_scanout);
+    qtest_add_func("came-xts7/ipu-fb-page-flip",
+                   test_came_xts7_ipu_fb_page_flip);
+    qtest_add_func("came-xts7/ipu-page-flip-migration",
+                   test_came_xts7_ipu_page_flip_migration);
     qtest_add_func("came-xts7/ipu-channel23-nfack-frame-irq",
                    test_came_xts7_ipu_channel23_nfack_frame_irq);
     qtest_add_func("came-xts7/ipu-channel23-eof-frame-irq",

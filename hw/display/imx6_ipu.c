@@ -395,6 +395,44 @@ static void imx6_ipu_update_frame_timer(IMX6IPUState *s)
     }
 }
 
+static void imx6_ipu_channel23_latch_buffer(IMX6IPUState *s)
+{
+    const uint32_t mask = BIT(IPU_SCANOUT_CHANNEL);
+    unsigned current, next;
+    uint32_t *ready;
+
+    if (s->trb_mode[0] & mask) {
+        uint32_t shift = (IPU_SCANOUT_CHANNEL % 16) * 2;
+
+        current = (s->triple_current[IPU_SCANOUT_CHANNEL / 16] >> shift) & 3;
+        for (next = 0; next < 3; next++) {
+            ready = next == 2 ? s->channel_ready2 :
+                    &s->channel_ready[next ? 2 : 0];
+            if (next != current && (*ready & mask)) {
+                *ready &= ~mask;
+                s->triple_current[IPU_SCANOUT_CHANNEL / 16] =
+                    (s->triple_current[IPU_SCANOUT_CHANNEL / 16] &
+                     ~(3U << shift)) | (next << shift);
+                imx6_ipu_invalidate_display(s);
+                return;
+            }
+        }
+    } else if (s->db_mode[0] & mask) {
+        current = (s->current_buffer[0] >> IPU_SCANOUT_CHANNEL) & 1;
+        for (next = 0; next < 2; next++) {
+            if (next != current &&
+                (s->channel_ready[next ? 2 : 0] & mask)) {
+                s->channel_ready[next ? 2 : 0] &= ~mask;
+                s->current_buffer[0] =
+                    (s->current_buffer[0] & ~mask) | (next <<
+                                                       IPU_SCANOUT_CHANNEL);
+                imx6_ipu_invalidate_display(s);
+                return;
+            }
+        }
+    }
+}
+
 static void imx6_ipu_frame_timer(void *opaque)
 {
     IMX6IPUState *s = opaque;
@@ -402,6 +440,8 @@ static void imx6_ipu_frame_timer(void *opaque)
     if (!imx6_ipu_frame_active(s)) {
         return;
     }
+
+    imx6_ipu_channel23_latch_buffer(s);
 
     /* Channel 23 is the captured 44 Hz background sync framebuffer. */
     /* Linux maps BG_SYNC_EOF to functional IRQ 23 (STAT/CTRL bank 1). */
@@ -779,8 +819,6 @@ static void imx6_ipu_register_write_post(RegisterInfo *reg, uint64_t value)
 static uint64_t imx6_ipu_current_buffer_post_read(RegisterInfo *reg,
                                                    uint64_t value)
 {
-    qemu_log_mask(LOG_UNIMP,
-                  "IPU current-buffer progression is not implemented\n");
     trace_imx6_ipu_current_buffer_read(reg->access->addr + IPU_CUR_BUF_0,
                                        value);
     return value;
@@ -789,8 +827,6 @@ static uint64_t imx6_ipu_current_buffer_post_read(RegisterInfo *reg,
 static uint64_t imx6_ipu_triple_current_post_read(RegisterInfo *reg,
                                                    uint64_t value)
 {
-    qemu_log_mask(LOG_UNIMP,
-                  "IPU triple-current-buffer progression is not implemented\n");
     trace_imx6_ipu_current_buffer_read(
         reg->access->addr + IPU_TRIPLE_CUR_BUF_BASE, value);
     return value;
@@ -1675,6 +1711,9 @@ static int imx6_ipu_post_load(void *opaque, int version_id)
         memset(s->int_stat, 0, sizeof(s->int_stat));
         s->nfack_remaining_ns = 0;
     }
+    if (version_id < 32) {
+        memset(s->current_buffer, 0, sizeof(s->current_buffer));
+    }
     if (version_id < 24) {
         /* Earlier streams did not carry the captured CSI1 compander setup. */
         memset(s->csi1_cpd, 0, sizeof(s->csi1_cpd));
@@ -2240,7 +2279,7 @@ static void imx6_ipu_finalize(Object *obj)
 
 static const VMStateDescription vmstate_imx6_ipu = {
     .name = TYPE_IMX6_IPU,
-    .version_id = 31,
+    .version_id = 32,
     .minimum_version_id = 1,
     .pre_save = imx6_ipu_pre_save,
     .post_load = imx6_ipu_post_load,
@@ -2278,6 +2317,7 @@ static const VMStateDescription vmstate_imx6_ipu = {
         VMSTATE_UINT32_ARRAY_V(trb_mode, IMX6IPUState, 2, 27),
         VMSTATE_UINT32_ARRAY_V(triple_current, IMX6IPUState,
                                IPU_TRIPLE_CUR_BUF_COUNT, 27),
+        VMSTATE_UINT32_ARRAY_V(current_buffer, IMX6IPUState, 2, 32),
         VMSTATE_UINT32_ARRAY_V(csi1_cpd, IMX6IPUState,
                                IPU_CSI1_CPD_REG_COUNT, 24),
         VMSTATE_UINT32_ARRAY_V(csi1_grc, IMX6IPUState,
