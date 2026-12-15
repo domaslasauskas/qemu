@@ -8,6 +8,7 @@
 #include "hw/core/qdev-clock.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "trace.h"
 #include "migration/vmstate.h"
 #include "system/address-spaces.h"
@@ -32,6 +33,7 @@
 #define GPU_FE_CONTROL_ENABLE      (1U << 16)
 #define GPU_FE_CONTROL_PREFETCH_MASK 0xffff
 #define GPU_FE_MAX_PREFETCH         4096
+#define GPU_FE_POLL_INTERVAL_NS     1000000
 #define GPU_FE_OP_SHIFT             27
 #define GPU_FE_OP_MASK              0x1f
 #define GPU_FE_OP_LOAD_STATE        1
@@ -187,6 +189,7 @@ struct IMX6GPUState {
     IMX6GPUCore core[2];
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
     uint8_t fe_wait_parked[2];
+    QEMUTimer *fe_poll_timer[2];
     bool domain_powered;
     RegisterInfo probe_regs[2][GPU_PROBE_REG_COUNT];
     RegisterAccessInfo probe_access[2][GPU_PROBE_REG_COUNT];
@@ -196,6 +199,18 @@ struct IMX6GPUState {
 static int imx6_gpu_probe_reg_index(hwaddr offset);
 static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control);
 static void imx6_gpu_update_irq(IMX6GPUCore *core);
+static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value);
+static bool imx6_gpu_gc880_fetch_word(IMX6GPUCore *core, hwaddr address,
+                                      uint32_t *value);
+
+static void imx6_gpu_fe_poll(void *opaque);
+
+static void imx6_gpu_schedule_fe_poll(IMX6GPUCore *core)
+{
+    timer_mod(core->parent->fe_poll_timer[core->index],
+              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+              GPU_FE_POLL_INTERVAL_NS);
+}
 
 static void imx6_gpu_update_irq(IMX6GPUCore *core)
 {
@@ -229,10 +244,18 @@ static void imx6_gpu_irq_enable_post_write(RegisterInfo *reg, uint64_t value)
 static void imx6_gpu_power_in(void *opaque, int n, int level)
 {
     IMX6GPUState *s = opaque;
+    unsigned int i;
 
     (void)n;
     s->domain_powered = level;
     trace_imx6_gpu_power_state(level);
+    if (level) {
+        for (i = 0; i < ARRAY_SIZE(s->core); i++) {
+            if (s->fe_wait_parked[i]) {
+                imx6_gpu_schedule_fe_poll(&s->core[i]);
+            }
+        }
+    }
 }
 
 static bool imx6_gpu_event(IMX6GPUCore *core, uint32_t value)
@@ -262,6 +285,8 @@ static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
 {
     IMX6GPUCore *core = reg->opaque;
 
+    timer_del(core->parent->fe_poll_timer[core->index]);
+
     if (!core->parent->domain_powered) {
         trace_imx6_gpu_power_block(core->index);
         core->parent->regs[core->index]
@@ -280,6 +305,52 @@ static void imx6_gpu_fe_control_post_write(RegisterInfo *reg, uint64_t value)
     imx6_gpu_run_fe(core, value);
     core->parent->regs[core->index][GPU_REG_FE_COMMAND_CONTROL / 4] &=
         ~GPU_FE_CONTROL_ENABLE;
+    if (core->parent->fe_wait_parked[core->index]) {
+        imx6_gpu_schedule_fe_poll(core);
+    }
+}
+
+/*
+ * The Vivante driver appends work to its queue by replacing the WAIT at the
+ * parked WAIT/LINK loop with a LINK.  That update is a guest RAM write, not an
+ * MMIO doorbell, so re-fetch the parked link as a running FE would.
+ */
+static void imx6_gpu_fe_poll(void *opaque)
+{
+    IMX6GPUCore *core = opaque;
+    IMX6GPUState *s = core->parent;
+    unsigned int i = core->index;
+    uint32_t header, opcode;
+    hwaddr address = s->regs[i][GPU_REG_FE_DMA_ADDRESS / 4];
+
+    if (!s->fe_wait_parked[i]) {
+        return;
+    }
+    if (!s->domain_powered || !clock_get_hz(core->core_clock)) {
+        imx6_gpu_schedule_fe_poll(core);
+        return;
+    }
+
+    if (!(i == 0 ? imx6_gpu_gc880_fetch_word(core, address, &header) :
+          imx6_gpu_fetch_word(address, &header))) {
+        imx6_gpu_schedule_fe_poll(core);
+        return;
+    }
+    opcode = (header >> GPU_FE_OP_SHIFT) & GPU_FE_OP_MASK;
+    if (opcode == GPU_FE_OP_WAIT) {
+        imx6_gpu_schedule_fe_poll(core);
+        return;
+    }
+
+    s->fe_wait_parked[i] = false;
+    s->regs[i][GPU_REG_FE_COMMAND_ADDRESS / 4] = address;
+    imx6_gpu_run_fe(core,
+                    GPU_FE_CONTROL_ENABLE |
+                    (s->regs[i][GPU_REG_FE_COMMAND_CONTROL / 4] &
+                     GPU_FE_CONTROL_PREFETCH_MASK));
+    if (s->fe_wait_parked[i]) {
+        imx6_gpu_schedule_fe_poll(core);
+    }
 }
 
 static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value)
@@ -1620,6 +1691,7 @@ static void imx6_gpu_reset_core(IMX6GPUCore *core)
     unsigned int i;
 
     memset(s->regs[core->index], 0, sizeof(s->regs[core->index]));
+    timer_del(s->fe_poll_timer[core->index]);
     s->fe_wait_parked[core->index] = false;
     qemu_set_irq(s->irq[core->index], false);
     for (i = 0; i < GPU_PROBE_REG_COUNT; i++) {
@@ -1654,6 +1726,9 @@ static int imx6_gpu_post_load(void *opaque, int version_id)
 
     for (i = 0; i < ARRAY_SIZE(s->core); i++) {
         imx6_gpu_update_irq(&s->core[i]);
+        if (s->fe_wait_parked[i]) {
+            imx6_gpu_schedule_fe_poll(&s->core[i]);
+        }
     }
     return 0;
 }
@@ -1669,6 +1744,8 @@ static void imx6_gpu_init(Object *obj)
     for (i = 0; i < ARRAY_SIZE(s->core); i++) {
         s->core[i].parent = s;
         s->core[i].index = i;
+        s->fe_poll_timer[i] = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                           imx6_gpu_fe_poll, &s->core[i]);
         s->core[i].core_clock = qdev_init_clock_in(DEVICE(obj),
                                                     i ? "gc320-core" :
                                                     "gc880-core",
@@ -1747,6 +1824,17 @@ static void imx6_gpu_init(Object *obj)
                             "domain-power", 1);
 }
 
+static void imx6_gpu_unrealize(DeviceState *dev)
+{
+    IMX6GPUState *s = IMX6_GPU(dev);
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(s->fe_poll_timer); i++) {
+        timer_free(s->fe_poll_timer[i]);
+        s->fe_poll_timer[i] = NULL;
+    }
+}
+
 static const VMStateDescription vmstate_imx6_gpu = {
     .name = TYPE_IMX6_GPU,
     .version_id = 2,
@@ -1764,6 +1852,7 @@ static void imx6_gpu_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     device_class_set_legacy_reset(dc, imx6_gpu_reset);
+    dc->unrealize = imx6_gpu_unrealize;
     dc->vmsd = &vmstate_imx6_gpu;
     dc->desc = "i.MX6 Vivante GC880/GC320 GPU";
 }

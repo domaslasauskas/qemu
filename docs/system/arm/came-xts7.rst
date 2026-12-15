@@ -1078,6 +1078,16 @@ Round214 and
 Round215 logs showed the GC320 opcode-7 path rejected as unsupported; Round216
 adds only bounded GC320 WAIT/LINK support. A supplied-DTB boot marker does not
 prove a successful Linux GPU workload or 3D rendering.
+The Vivante FE driver appends commands by replacing its parked WAIT packet in
+guest RAM; it does not ring another MMIO doorbell. While a GC880 or GC320 FE is
+parked, the model checks that packet every virtual millisecond and resumes the
+queue when it becomes a LINK. The GC320 qtest verifies that the linked command
+clears guest pixels, and the GC880 qtest verifies command completion and the
+captured event IRQ, in each case without a second FE MMIO write. Reset cancels
+the poll; migration restores it for a parked queue. This is bounded front-end
+queue progress, not GC880 rendering. The original Qt diagnostic still captures
+a black screen, ten completed startup commands, and no draw command, so the
+homescreen remains unsupported and unverified.
 Framebuffer scanout now presents the captured startup splash. EGLFS rendering
 and full 3D acceleration remain separate open goals.
 Round 230 adds bounded GC320 PE1.0 ``LINE`` drawing for solid X8R8G8B8 and

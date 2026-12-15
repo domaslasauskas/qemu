@@ -14692,6 +14692,56 @@ static void test_came_xts7_gpu_2d_fe_waitlink(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_2d_fe_waitlink_dma_resume(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t waitlink[16] = { 0 };
+    uint8_t clear[GPU2D_DRAW2D_COMMAND_SIZE];
+    uint32_t initial[8 * 4];
+    const uint64_t wait_address = RAM_BASE + 0x1000;
+    const uint64_t clear_address = RAM_BASE + 0x2000;
+    const uint64_t dest = RAM_BASE + 0x4000;
+    const uint32_t color = 0xff123456;
+    size_t clear_size;
+    unsigned int i;
+
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), !=, 0);
+    memset(initial, 0xa5, sizeof(initial));
+    qtest_memwrite(qts, dest, initial, sizeof(initial));
+
+    stl_le_p(waitlink, (7U << 27) | 200);
+    stl_le_p(waitlink + 8, (8U << 27) | 2);
+    stl_le_p(waitlink + 12, wait_address);
+    qtest_memwrite(qts, wait_address, waitlink, sizeof(waitlink));
+    qtest_writel(qts, GPU2D_FE_COMMAND_ADDRESS, wait_address);
+    qtest_writel(qts, GPU2D_FE_CONTROL, (1U << 16) | 2);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, wait_address);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, wait_address);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IDLE), ==, 0xff);
+
+    clear_size = gpu_build_draw2d_clear(
+        clear, dest, 32, 5, 0, (4U << 16) | 8, 0xff, color, color,
+        0, (3U << 16) | 7);
+    qtest_memwrite(qts, clear_address, clear, clear_size);
+    /* The guest replaces WAIT with LINK; it does not ring another doorbell. */
+    stl_le_p(waitlink, (8U << 27) | (clear_size / 8));
+    stl_le_p(waitlink + 4, clear_address);
+    qtest_memwrite(qts, wait_address, waitlink, 8);
+    qtest_clock_step(qts, 1000000);
+
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    clear_address + clear_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IDLE), ==, 1);
+    for (i = 0; i < ARRAY_SIZE(initial); i++) {
+        uint32_t expected = ((i / 8) < 3 && (i % 8) < 7) ? color :
+                            0xa5a5a5a5;
+        g_assert_cmphex(qtest_readl(qts, dest + i * sizeof(uint32_t)), ==,
+                        expected);
+    }
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_draw2d_bitblt(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -15911,6 +15961,48 @@ static void test_came_xts7_gpu_3d_fe_waitlink(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_3d_fe_waitlink_dma_resume(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    uint8_t waitlink[16] = { 0 };
+    uint8_t link[8];
+    uint8_t event_commands[40] = { 0 };
+    const uint32_t wait_address = RAM_BASE + 0x1000;
+    const uint32_t event_address = RAM_BASE + 0x2000;
+    const uint32_t event_bit = 1U << 29;
+    size_t event_size;
+
+    g_assert_cmpuint(qtest_clock_period(qts, GPU3D_CCM_CLOCK_QOM_PATH), !=, 0);
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, event_bit);
+    stl_le_p(waitlink, (7U << 27) | 200);
+    stl_le_p(waitlink + 8, (8U << 27) | 2);
+    stl_le_p(waitlink + 12, wait_address);
+    qtest_memwrite(qts, wait_address, waitlink, sizeof(waitlink));
+    qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, wait_address);
+    qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 2);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, wait_address);
+    g_assert_false(qtest_get_irq(qts, 9));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, wait_address);
+    g_assert_false(qtest_get_irq(qts, 9));
+
+    event_size = gpu_build_pixel_event(event_commands, 29, 0);
+    qtest_memwrite(qts, event_address, event_commands, event_size);
+    /* Replacing the parked WAIT is sufficient to resume the GC880 FE. */
+    stl_le_p(link, (8U << 27) | (event_size / 8));
+    stl_le_p(link + 4, event_address);
+    qtest_memwrite(qts, wait_address, link, sizeof(link));
+    qtest_clock_step(qts, 1000000);
+
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    event_address + event_size);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_bit);
+    g_assert_false(qtest_get_irq(qts, 9));
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_3d_fe_link_mmu(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -16546,20 +16638,30 @@ static void test_came_xts7_gpu_migration(void)
                     sizeof(gc880_continuation));
     g_assert_cmphex(qtest_readl(dst, GPU3D_IDLE), ==, 1);
 
-    /* Migrated GC320 WAIT state can restart on its linked END segment. */
+    /* Migrated GC320 WAIT state resumes from its guest-RAM LINK update. */
     stl_le_p(gc320_waitlink, (8U << 27) | 1);
     stl_le_p(gc320_waitlink + 4, gc320_continuation);
     stl_le_p(gc320_end, 2U << 27);
     qtest_memwrite(dst, gc320_wait_address, gc320_waitlink,
                    sizeof(gc320_waitlink));
     qtest_memwrite(dst, gc320_continuation, gc320_end, sizeof(gc320_end));
-    qtest_writel(dst, GPU2D_FE_COMMAND_ADDRESS, gc320_wait_address);
-    qtest_writel(dst, GPU2D_FE_CONTROL, (1U << 16) | 2);
+    qtest_clock_step(dst, 1000000);
     g_assert_cmphex(qtest_readl(dst, GPU2D_FE_DMA_ADDRESS), ==,
                     gc320_continuation + sizeof(gc320_end));
     g_assert_cmphex(qtest_readl(dst, GPU2D_IDLE), ==, 1);
 
-    /* Replace the migrated WAIT with LINK and resume the destination FE. */
+    /* Re-park at the migrated queue head before changing it through RAM. */
+    stl_le_p(gc880_waitlink, (7U << 27) | 200);
+    stl_le_p(gc880_waitlink + 8, (8U << 27) | 2);
+    stl_le_p(gc880_waitlink + 12, gc880_virtual_address);
+    qtest_memwrite(dst, gc880_page0, gc880_waitlink,
+                   sizeof(gc880_waitlink));
+    qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS, gc880_virtual_address);
+    qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 2);
+    g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
+                    gc880_virtual_address);
+
+    /* Replace the parked WAIT with LINK and resume without an MMIO doorbell. */
     stl_le_p(gc880_link, (8U << 27) | 2);
     stl_le_p(gc880_link + 4, gc880_virtual_address + 0x2000);
     stl_le_p(gc880_continuation,
@@ -16570,8 +16672,7 @@ static void test_came_xts7_gpu_migration(void)
     qtest_memwrite(dst, gc880_page0, gc880_link, sizeof(gc880_link));
     qtest_memwrite(dst, gc880_page2, gc880_continuation,
                    sizeof(gc880_continuation));
-    qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS, gc880_virtual_address);
-    qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 1);
+    qtest_clock_step(dst, 1000000);
     g_assert_cmphex(qtest_readl(dst, GPU3D_MMU_SAFE_ADDRESS), ==,
                     gc880_mtlb + 0x3000);
     g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
@@ -16858,6 +16959,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_draw2d_a8r8g8b8_clear);
     qtest_add_func("came-xts7/gpu-2d-fe-waitlink",
                    test_came_xts7_gpu_2d_fe_waitlink);
+    qtest_add_func("came-xts7/gpu-2d-fe-waitlink-dma-resume",
+                   test_came_xts7_gpu_2d_fe_waitlink_dma_resume);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt",
                    test_came_xts7_gpu_draw2d_bitblt);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt-color-key",
@@ -16900,6 +17003,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_fe_link);
     qtest_add_func("came-xts7/gpu-3d-fe-waitlink",
                    test_came_xts7_gpu_3d_fe_waitlink);
+    qtest_add_func("came-xts7/gpu-3d-fe-waitlink-dma-resume",
+                   test_came_xts7_gpu_3d_fe_waitlink_dma_resume);
     qtest_add_func("came-xts7/gpu-3d-fe-link-mmu",
                    test_came_xts7_gpu_3d_fe_link_mmu);
     qtest_add_func("came-xts7/gpu-3d-fe-link-reject",
