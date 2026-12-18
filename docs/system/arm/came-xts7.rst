@@ -1268,6 +1268,16 @@ completion/IRQ, readback, reset, migration, generic zero write, and rejection
 of a wrong nonzero value, count and offset. The original firmware advances to
 an unmodeled state at ``0x644``; the UI remains black and no shader or pixel
 output is claimed.
+Round 269 accepts the captured GC880 two-word context packet at byte offset
+``0x644``. The target HAL initializes the words at ``0x644`` and ``0x648`` to
+zero and assigns no register semantics. QEMU stores the two-word packet as
+opaque context state and allows the FE to continue to its following
+command/event. Focused qtest checks the captured zero pair and a separate
+nonzero storage pattern, completion, IRQ, readback, reset, the existing
+one-word zero and four-word zero-restore paths, and rejection of a nonzero
+one-word write or adjacent start offset. The original firmware replay and QMP
+screenshot remain the acceptance check; no shader execution or pixel output is
+claimed.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
