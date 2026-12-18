@@ -1259,6 +1259,15 @@ completion/IRQ, readback, reset, migration and rejection of other packet
 shapes/offsets. The address fields remain opaque and no vertex output buffer
 is consumed; the original Qt screen remains black and shader execution is not
 implemented.
+Round 268 adds nonzero GC880 context handling at byte offset ``0x6a0`` only
+for the captured two-word packet with values ``0x10`` and ``0x4``. The HAL
+includes this in an eight-word zero-default context block but gives the fields
+no named semantics; QEMU stores the values opaquely. The existing generic
+zero-valued context writes remain accepted. Focused qtest covers the captured
+completion/IRQ, readback, reset, migration, generic zero write, and rejection
+of a wrong nonzero value, count and offset. The original firmware advances to
+an unmodeled state at ``0x644``; the UI remains black and no shader or pixel
+output is claimed.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
