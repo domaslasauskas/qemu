@@ -1210,6 +1210,12 @@ this exact zero write at the terminal address and consumes it without mapping
 it to a modeled functional register. The qtest verifies that EVENT/END and its
 IRQ follow; nonzero writes remain unsupported. This does not imply support for
 the rest of the unmodeled high state range.
+The subsequent captured stream writes ``0x0000a000`` to GC880
+``COLOR_AUTO_DISABLE_COUNT`` at ``0x1674``. The captured HAL initializes the
+same state to zero. QEMU stores zero and this exact captured value in the
+existing GPU register bank, rejects other FE values, and migrates the state
+with that bank. This models state readback and FE progress only; color
+compression and auto-disable counter effects remain unsupported.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

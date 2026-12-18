@@ -115,6 +115,7 @@
 #define GPU_FE_3D_TEXTURE_LOD_LAST     0x2ec0
 #define GPU_FE_3D_CAPTURED_CONTEXT_BASE 0x1678
 #define GPU_FE_3D_CAPTURED_CONTEXT_LAST 0x169c
+#define GPU_FE_3D_COLOR_AUTO_DISABLE_COUNT 0x1674
 #define GPU_FE_3D_THREAD_WALKER_BASE   0x0900
 #define GPU_FE_3D_THREAD_WALKER_LAST   0x091c
 #define GPU_FE_3D_THREAD_WALKER_EXTRA  0x0924
@@ -882,6 +883,11 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case GPU_FE_3D_COLOR_AUTO_DISABLE_COUNT:
+        if (value != 0 && value != 0x0000a000) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_PIXEL_ENGINE_BASE_3:
     case GPU_FE_3D_PIXEL_ENGINE_BASE_3 + 4:
         if (value != 0) {
@@ -922,7 +928,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1668:
     case 0x166c:
     case 0x1670:
-    case 0x1674:
     case 0x16a4:
     case 0x16a8:
     case 0x16ac:
