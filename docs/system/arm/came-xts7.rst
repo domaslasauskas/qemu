@@ -136,7 +136,13 @@ The machine-specific connections are:
   establish that MegatronUI rendered. The normal-firmware diagnostic still
   has zero GC880 draws and an unchanged black QMP screenshot; more context and
   draw behavior remains to be modeled. This is evidence of a guest GPU path
-  blocker rather than a CPU throughput problem. This
+  blocker rather than a CPU throughput problem. Round 270 adds the exact
+  captured global state write ``0x381c=4`` to the bounded FE state path. The
+  captured HAL initializes this word to zero but gives it no symbolic meaning;
+  the model treats the value as opaque. A qtest checks FE advancement, state
+  readback, EVENT IRQ and reset, and confirms other values and the neighboring
+  word remain unsupported. This does not implement shader execution or claim
+  rendered output.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
   at state index ``0xE01`` for command-destination events. Both cores also
   accept the pixel-destination EVENT used by the captured driver to signal

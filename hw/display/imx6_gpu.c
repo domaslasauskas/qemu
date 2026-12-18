@@ -69,6 +69,7 @@
 #define GPU_FE_3D_PIPE_SELECT         0x3800
 #define GPU_FE_3D_FLUSH_CACHE         0x380c
 #define GPU_FE_3D_VERTEX_ELEMENT_CONFIG 0x3814
+#define GPU_FE_3D_CAPTURED_GLOBAL_STATE_381C 0x381c
 #define GPU_FE_3D_VARYING_COMPONENT_USE 0x3828
 #define GPU_FE_3D_UNKNOWN_STATE_3834    0x3834
 #define GPU_FE_3D_UNKNOWN_STATE_3854    0x3854
@@ -903,9 +904,13 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 4:
-    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 8:
     case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 12:
         if (value) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_CAPTURED_GLOBAL_STATE_381C:
+        if (value != 0 && value != 4) {
             return false;
         }
         break;
