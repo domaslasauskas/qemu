@@ -143,6 +143,9 @@
 #define GPU_FE_3D_RESOLVE_COUNT_2      2
 #define GPU_FE_3D_RESOLVE_BASE_3       0x1640
 #define GPU_FE_3D_RESOLVE_COUNT_3      4
+#define GPU_FE_3D_RESOLVE_EXTRA_CONFIG 0x16a0
+#define GPU_FE_3D_RESOLVE_EXTRA_AA_MASK 0x00000003
+#define GPU_FE_3D_RESOLVE_EXTRA_ENDIAN_MASK 0x00000300
 #define GPU_FE_3D_TILE_STATUS_BASE     0x1658
 #define GPU_FE_3D_TILE_STATUS_COUNT    8
 #define GPU_FE_3D_PA_W_CLIP_LIMIT      0x0a2c
@@ -672,6 +675,7 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     uint32_t dest = regs[(GPU_FE_3D_RESOLVE_BASE + 12) / 4];
     uint32_t dest_stride = regs[(GPU_FE_3D_RESOLVE_BASE + 16) / 4];
     uint32_t clear_control = regs[0x163c / 4];
+    uint32_t extra_config = regs[GPU_FE_3D_RESOLVE_EXTRA_CONFIG / 4];
     uint32_t clear_mode = (clear_control >> 16) & 3;
     uint32_t clear_mask = clear_control & 0xffff;
     uint32_t fill = regs[GPU_FE_3D_RESOLVE_BASE_3 / 4];
@@ -686,6 +690,9 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     /* Bounded linear A8R8G8B8 copy and captured single-value clear modes. */
     if (config != 0x606 || !width || !height ||
         (uint64_t)width * height > (1U << 20) ||
+        (extra_config != 0 && extra_config != 0x00100000) ||
+        (extra_config & (GPU_FE_3D_RESOLVE_EXTRA_AA_MASK |
+                         GPU_FE_3D_RESOLVE_EXTRA_ENDIAN_MASK)) ||
         row_bytes > UINT32_MAX || dest_stride < row_bytes || (dest & 3) ||
         (clear_mode == 0 && clear_control != 0) ||
         (clear_mode == 0 &&
@@ -899,7 +906,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1500:
     case 0x1520:
     case 0x1540:
-    case 0x16a0:
     case 0x16b4:
     case 0x1658:
     case 0x165c:
@@ -937,6 +943,13 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1778:
     case 0x177c:
         if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RESOLVE_EXTRA_CONFIG:
+        /* Captured RS_EXTRA_CONFIG keeps AA/endian disabled. */
+        /* Bit 20 is retained as opaque captured state. */
+        if (value != 0 && value != 0x00100000) {
             return false;
         }
         break;

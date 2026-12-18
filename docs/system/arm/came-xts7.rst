@@ -1168,8 +1168,12 @@ FE programs semaphore and stall-token state ``0x705`` (RA to PE); this is a
 separate GPU-engine synchronization state, not an FE STALL packet. The FE next
 selects A8R8G8B8 source/destination formats in resolve configuration
 ``0x1604 = 0x606`` and sets both resolve dither words at ``0x1630`` and
-``0x1634`` to ``UINT32_MAX``. The qtest checks these state updates and event
-completion/IRQ. The GC880 resolve engine now copies linear A8R8G8B8 rows when
+``0x1634`` to ``UINT32_MAX``. The original command trace next writes
+``RS_EXTRA_CONFIG`` at ``0x16a0`` with value ``0x00100000``. QEMU retains this
+captured value; its AA and endian fields remain zero for the supported
+little-endian path. Bit 20 is preserved without assigning it a meaning. The
+qtest checks this state together with resolve output and event completion/IRQ.
+The GC880 resolve engine now copies linear A8R8G8B8 rows when
 the guest sets source/destination addresses and strides, a nonzero window size,
 and writes ``1`` to the resolve kicker at ``0x1600``. The implementation bounds
 the copy to 1,048,576 pixels, translates source and destination rows through
@@ -1184,7 +1188,7 @@ preserved stride padding, completion, IRQ and reset. Other formats, format
 conversion, downsampling, tiled surfaces, alternate clear modes and tile-status
 processing remain unsupported. The accepted fields are the documented
 Vivante ``RS_CONFIG``, source/destination address and stride, ``WINDOW_SIZE``,
-``CLEAR_CONTROL`` and ``FILL_VALUE`` states.
+``CLEAR_CONTROL``, ``FILL_VALUE`` and the captured ``RS_EXTRA_CONFIG`` state.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
