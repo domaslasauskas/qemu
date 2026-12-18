@@ -13796,6 +13796,50 @@ static size_t gpu_append_gc880_load_state(uint8_t *commands, size_t offset,
     return offset;
 }
 
+static void test_came_xts7_gpu_3d_fe_terminal_state(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint32_t event_mask = 1U << 29;
+    const uint32_t event = (1U << 5) | 29;
+    uint32_t state = 0;
+    uint8_t commands[32] = { 0 };
+    size_t command_size = 0;
+
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, event_mask);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0xffff, 1, false, &state);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0xe01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_mask);
+    g_assert_false(qtest_get_irq(qts, 9));
+
+    /* Only the captured zero write is accepted at the terminal state offset. */
+    qtest_system_reset(qts);
+    state = 1;
+    memset(commands, 0, sizeof(commands));
+    command_size = 0;
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0xffff, 1, false, &state);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0xe01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 9));
+    qtest_quit(qts);
+}
+
 static void gpu_submit_event(QTestState *qts, uint64_t core_base,
                              uint64_t command_address, uint32_t value)
 {
@@ -17870,6 +17914,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_fe_mmu_bootstrap);
     qtest_add_func("came-xts7/gpu-3d-fe-captured-startup",
                    test_came_xts7_gpu_3d_fe_captured_startup);
+    qtest_add_func("came-xts7/gpu-3d-fe-terminal-state",
+                   test_came_xts7_gpu_3d_fe_terminal_state);
     qtest_add_func("came-xts7/gpu-3d-resolve-copy",
                    test_came_xts7_gpu_3d_resolve_copy);
     qtest_add_func("came-xts7/gpu-3d-resolve-clear",

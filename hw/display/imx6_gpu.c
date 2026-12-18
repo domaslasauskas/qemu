@@ -123,6 +123,7 @@
 #define GPU_FE_3D_SHADER_CONTEXT_BASE  0xc000
 #define GPU_FE_3D_SHADER_CONTEXT_COUNT 1024
 #define GPU_FE_3D_SHADER_CONTEXT_BLOCKS 2
+#define GPU_FE_3D_STATE_SPACE_LAST      0x3fffc
 #define GPU_FE_3D_PIXEL_ENGINE_BASE    0x1400
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT   4
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_2  0x1414
@@ -753,6 +754,15 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       uint32_t value)
 {
     IMX6GPUState *s = core->parent;
+
+    /* The captured stream clears the final word in the 256 KiB state space. */
+    if (offset == GPU_FE_3D_STATE_SPACE_LAST) {
+        if (value) {
+            return false;
+        }
+        trace_imx6_gpu_register_write(core->index, offset, value);
+        return true;
+    }
 
     if (offset >= IMX6_GPU_CORE_SIZE) {
         bool shader_context =

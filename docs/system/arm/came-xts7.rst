@@ -1203,6 +1203,13 @@ Vivante ``RS_CONFIG``, source/destination address and stride, ``WINDOW_SIZE``,
 ``CLEAR_CONTROL``, ``FILL_VALUE``, captured ``RS_EXTRA_CONFIG``, and zero
 resolve-pipe offset state. A bit-0-clear kicker is consumed without starting a
 resolve, so the FE can continue to END without changing destination memory.
+The captured FE stream also writes zero to byte offset ``0x3fffc``, the final
+aligned word address expressible by its 16-bit LOAD_STATE word index. Vivante
+reverse-engineering notes describe a 256 KiB state space; QEMU accepts only
+this exact zero write at the terminal address and consumes it without mapping
+it to a modeled functional register. The qtest verifies that EVENT/END and its
+IRQ follow; nonzero writes remain unsupported. This does not imply support for
+the rest of the unmodeled high state range.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
