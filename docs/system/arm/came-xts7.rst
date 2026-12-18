@@ -1181,7 +1181,8 @@ copy qtest places this state before the resolve kicker and checks guest pixels
 and completion/IRQ.
 The GC880 resolve engine now copies linear A8R8G8B8 rows when
 the guest sets source/destination addresses and strides, a nonzero window size,
-and writes ``1`` to the resolve kicker at ``0x1600``. The implementation bounds
+and writes a value with bit 0 set to the resolve kicker at ``0x1600``. The
+captured firmware value is ``0xbadabeeb``. The implementation bounds
 the copy to 1,048,576 pixels, translates source and destination rows through
 the GPU MMU, snapshots the bounded source image before writing, and leaves
 stride padding untouched. This preserves source pixels when source and
@@ -1189,13 +1190,19 @@ destination ranges overlap or alias through the GPU MMU. The qtest checks
 copied guest pixels, overlapping rows, stride padding, the FE completion
 pointer, and command IRQ. The engine
 also performs the captured single-value A8R8G8B8 clear mode when clear control
-is ``0x0001ffff`` and all four fill words match; a qtest verifies fill pixels,
-preserved stride padding, completion, IRQ and reset. Other formats, format
+is ``0x0001ffff`` and the active pixel pipe's fill word matches. QEMU
+currently reports GC880 ``CHIP_SPECS0=0x90108868`` (zero in the pixelPipes
+field), so the captured HAL falls back to one. Physical target debugfs reports
+GC880/revision but does not expose CHIP_SPECS0. The original firmware clear
+stream writes only ``FILL_VALUE[0]`` at ``0x1640``. A qtest
+uses that single write and verifies fill pixels, preserved stride padding,
+completion, IRQ and reset. Other formats, format
 conversion, downsampling, tiled surfaces, alternate clear modes and tile-status
 processing remain unsupported. The accepted fields are the documented
 Vivante ``RS_CONFIG``, source/destination address and stride, ``WINDOW_SIZE``,
 ``CLEAR_CONTROL``, ``FILL_VALUE``, captured ``RS_EXTRA_CONFIG``, and zero
-resolve-pipe offset state.
+resolve-pipe offset state. A bit-0-clear kicker is consumed without starting a
+resolve, so the FE can continue to END without changing destination memory.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

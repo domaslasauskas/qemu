@@ -678,6 +678,7 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     uint32_t extra_config = regs[GPU_FE_3D_RESOLVE_EXTRA_CONFIG / 4];
     uint32_t clear_mode = (clear_control >> 16) & 3;
     uint32_t clear_mask = clear_control & 0xffff;
+    /* CHIP_SPECS0 encodes zero pixelPipes; the HAL falls back to one. */
     uint32_t fill = regs[GPU_FE_3D_RESOLVE_BASE_3 / 4];
     uint32_t size = regs[0x1620 / 4];
     uint32_t width = size & 0xffff;
@@ -698,10 +699,7 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
         (clear_mode == 0 &&
          (source_stride < row_bytes || (source & 3))) ||
         (clear_mode != 0 &&
-         (clear_mode != 1 || clear_mask != 0xffff ||
-          regs[(GPU_FE_3D_RESOLVE_BASE_3 + 4) / 4] != fill ||
-          regs[(GPU_FE_3D_RESOLVE_BASE_3 + 8) / 4] != fill ||
-          regs[(GPU_FE_3D_RESOLVE_BASE_3 + 12) / 4] != fill))) {
+         (clear_mode != 1 || clear_mask != 0xffff))) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported GC880 resolve setup\n");
         return false;
@@ -802,7 +800,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
 
     switch (offset) {
     case GPU_FE_3D_RESOLVE_KICKER:
-        if (value != 1 || !imx6_gpu_gc880_resolve(core)) {
+        if ((value & 1) && !imx6_gpu_gc880_resolve(core)) {
             return false;
         }
         break;

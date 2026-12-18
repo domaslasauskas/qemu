@@ -13826,7 +13826,7 @@ static void test_came_xts7_gpu_3d_resolve_copy(void)
     const uint32_t dest_stride = 16;
     const uint32_t window_size = (2U << 16) | 2U;
     const uint32_t extra_config = 0x00100000;
-    const uint32_t kicker = 1;
+    const uint32_t kicker = 0xbadabeeb;
     const uint32_t event = (1U << 5) | 29;
     size_t command_size = 0;
 
@@ -13901,6 +13901,8 @@ static void test_came_xts7_gpu_3d_resolve_copy(void)
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x16a0), ==,
                     extra_config);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1700), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1600), ==,
+                    kicker);
     qtest_memread(qts, dest_address, dest, sizeof(dest));
     g_assert_cmphex(dest[0], ==, 0x10);
     g_assert_cmphex(dest[1], ==, 0x21);
@@ -13925,6 +13927,55 @@ static void test_came_xts7_gpu_3d_resolve_copy(void)
     g_assert_true(qtest_get_irq(qts, 9));
     g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_irq);
     g_assert_false(qtest_get_irq(qts, 9));
+
+    /* Bit 0 clear is consumed without executing the configured resolve. */
+    {
+        const uint32_t no_kick = kicker & ~1U;
+        uint8_t expected[sizeof(dest)];
+
+        memset(dest, 0xaa, sizeof(dest));
+        memcpy(expected, dest, sizeof(dest));
+        qtest_memwrite(qts, dest_address, dest, sizeof(dest));
+        command_size = 0;
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1604 / 4, 1, false,
+                                                    &config);
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1608 / 4, 1, false,
+                                                    &source_addr);
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x160c / 4, 1, false,
+                                                    &source_stride);
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1610 / 4, 1, false,
+                                                    &dest_addr);
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1614 / 4, 1, false,
+                                                    &dest_stride);
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1620 / 4, 1, false,
+                                                    &window_size);
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x16a0 / 4, 1, false,
+                                                    &extra_config);
+        {
+            const uint32_t pipe_offset = 0;
+
+            command_size = gpu_append_gc880_load_state(
+                commands, command_size, 0x1700 / 4, 1, false, &pipe_offset);
+        }
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1600 / 4, 1, false,
+                                                    &no_kick);
+        stl_le_p(commands + command_size, 2U << 27);
+        command_size += 8;
+        gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+        qtest_memread(qts, dest_address, dest, sizeof(dest));
+        g_assert_cmpmem(dest, sizeof(dest), expected, sizeof(expected));
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        command_address + command_size);
+        g_assert_false(qtest_get_irq(qts, 9));
+    }
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1600), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1604), ==, 0);
@@ -13945,10 +13996,8 @@ static void test_came_xts7_gpu_3d_resolve_clear(void)
     const uint32_t window_size = (2U << 16) | 2U;
     const uint32_t clear_control = 0x0001ffff;
     const uint32_t extra_config = 0x00100000;
-    const uint32_t fill[4] = {
-        0x55555555, 0x55555555, 0x55555555, 0x55555555,
-    };
-    const uint32_t kicker = 1;
+    const uint32_t fill = 0x55555555;
+    const uint32_t kicker = 0xbadabeeb;
     const uint32_t event = (1U << 5) | 29;
     uint8_t commands[160] = { 0 };
     uint8_t dest[32];
@@ -13971,8 +14020,9 @@ static void test_came_xts7_gpu_3d_resolve_clear(void)
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0x163c / 4, 1, false,
                                                 &clear_control);
+    /* The captured single-pipe command writes only FILL_VALUE[0]. */
     command_size = gpu_append_gc880_load_state(commands, command_size,
-                                                0x1640 / 4, 4, false, fill);
+                                                0x1640 / 4, 1, false, &fill);
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0x16a0 / 4, 1, false,
                                                 &extra_config);
