@@ -25,7 +25,15 @@
 #define GPU_REG_CHIP_MODEL    0x0020
 #define GPU_REG_CHIP_REV      0x0024
 #define GPU_REG_CHIP_MINOR0   0x0034
-#define GPU_CHIP_MINOR_2DPE20 (1U << 7)
+#define GPU_REG_CHIP_SPECS0   0x0048
+#define GPU_REG_CHIP_SPECS1   0x0080
+#define GPU_REG_CHIP_MINOR1   0x0074
+#define GPU_REG_CHIP_MINOR2   0x0084
+#define GPU_REG_CHIP_SPECS2   0x008c
+#define GPU_REG_CHIP_MINOR3   0x0088
+#define GPU_REG_CHIP_SPECS3   0x009c
+#define GPU_REG_CHIP_MINOR4   0x0094
+#define GPU_REG_CHIP_MINOR5   0x00a0
 #define GPU_REG_PRODUCT_ID    0x00a8
 #define GPU_REG_FE_COMMAND_CONTROL 0x0658
 #define GPU_REG_FE_COMMAND_ADDRESS 0x0654
@@ -56,6 +64,89 @@
 #define GPU_FE_EVENT_DELAY_STATE_COUNT 5
 #define GPU_FE_3D_MMU_SAFE_ADDRESS   0x0180
 #define GPU_FE_3D_MMU_CONFIGURATION 0x0184
+#define GPU_FE_3D_MMU_FLUSH          0x3810
+#define GPU_FE_3D_PIPE_SELECT         0x3800
+#define GPU_FE_3D_FLUSH_CACHE         0x380c
+#define GPU_FE_3D_VERTEX_ELEMENT_CONFIG 0x3814
+#define GPU_FE_3D_VARYING_COMPONENT_USE 0x3828
+#define GPU_FE_3D_UNKNOWN_STATE_3834    0x3834
+#define GPU_FE_3D_UNKNOWN_STATE_3854    0x3854
+#define GPU_FE_3D_API_MODE              0x384c
+/* The captured GL context packet addresses are word indices * 4. */
+#define GPU_FE_3D_CONTEXT_STATE_180     0x0600
+#define GPU_FE_3D_CONTEXT_STATE_191     0x0644
+#define GPU_FE_3D_CONTEXT_STATE_1A0     0x0680
+#define GPU_FE_3D_AUTO_FLUSH            0x0670
+#define GPU_FE_3D_CONTEXT_STATE_19D     0x0674
+#define GPU_FE_3D_CONTEXT_STATE_19E     0x0678
+#define GPU_FE_3D_GENERIC_ATTRIB_BASE   0x06c0
+#define GPU_FE_3D_GENERIC_ATTRIB_LAST   0x07bc
+#define GPU_FE_3D_GENERIC_ATTRIB_SCALE  0x0780
+#define GPU_FE_3D_DECODE_SELECT         0x0860
+#define GPU_FE_3D_VERTEX_SHADER_SETUP   0x0804
+#define GPU_FE_3D_PA_FIXED_SETUP        0x0a00
+#define GPU_FE_3D_PA_ZERO_SETUP_1       0x0a08
+#define GPU_FE_3D_PA_FIXED_SETUP_2      0x0a0c
+#define GPU_FE_3D_PA_ZERO_SETUP_2       0x0a14
+#define GPU_FE_3D_PA_ZERO_SETUP_3       0x0a28
+#define GPU_FE_3D_PA_ZERO_SETUP_4       0x0a34
+#define GPU_FE_3D_PA_ZERO_SETUP_5       0x0a40
+#define GPU_FE_3D_PA_ZERO_SETUP_6       0x0a80
+#define GPU_FE_3D_PA_FIXED_SETUP_3      0x0a84
+#define GPU_FE_3D_PA_ZERO_SETUP_7       0x0a88
+#define GPU_FE_3D_SETUP_FIXED_BASE      0x0c00
+#define GPU_FE_3D_SETUP_FLOAT_BASE      0x0c10
+#define GPU_FE_3D_SETUP_FIXED_BASE_2    0x0c20
+#define GPU_FE_3D_RASTER_STATE         0x0e00
+#define GPU_FE_3D_RASTER_ZERO_BASE     0x0e10
+#define GPU_FE_3D_RASTER_ZERO_BASE_2   0x0e40
+#define GPU_FE_3D_RASTER_ZERO_STATE_20 0x0e20
+#define GPU_FE_3D_RASTER_ZERO_STATE_24 0x0e24
+#define GPU_FE_3D_PS_STATE_BASE        0x1004
+#define GPU_FE_3D_PS_STATE_LAST        0x1010
+#define GPU_FE_3D_PS_STATE_EXTRA       0x1030
+#define GPU_FE_3D_TEXTURE_STATE_BASE   0x2000
+#define GPU_FE_3D_TEXTURE_STATE_LAST   0x2240
+#define GPU_FE_3D_TEXTURE_HINT_BASE   0x2400
+#define GPU_FE_3D_TEXTURE_HINT_LAST   0x2740
+#define GPU_FE_3D_TEXTURE_STRIDE       0x40
+#define GPU_FE_3D_TEXTURE_STATE_COUNT  12
+#define GPU_FE_3D_TEXTURE_LOD_BASE     0x2c00
+#define GPU_FE_3D_TEXTURE_LOD_LAST     0x2ec0
+#define GPU_FE_3D_CAPTURED_CONTEXT_BASE 0x1678
+#define GPU_FE_3D_CAPTURED_CONTEXT_LAST 0x169c
+#define GPU_FE_3D_THREAD_WALKER_BASE   0x0900
+#define GPU_FE_3D_THREAD_WALKER_LAST   0x091c
+#define GPU_FE_3D_THREAD_WALKER_EXTRA  0x0924
+#define GPU_FE_3D_SHADER_PC_STATE      0x085c
+#define GPU_FE_3D_SHADER_INSN_PC_STATE 0x101c
+#define GPU_FE_3D_SHADER_CONTEXT_BASE  0xc000
+#define GPU_FE_3D_SHADER_CONTEXT_COUNT 1024
+#define GPU_FE_3D_SHADER_CONTEXT_BLOCKS 2
+#define GPU_FE_3D_PIXEL_ENGINE_BASE    0x1400
+#define GPU_FE_3D_PIXEL_ENGINE_COUNT   4
+#define GPU_FE_3D_PIXEL_ENGINE_BASE_2  0x1414
+#define GPU_FE_3D_PIXEL_ENGINE_COUNT_2 7
+#define GPU_FE_3D_PIXEL_ENGINE_EXTRA   0x1434
+#define GPU_FE_3D_PIXEL_ENGINE_BASE_3  0x1454
+#define GPU_FE_3D_PIXEL_ENGINE_COUNT_3 3
+#define GPU_FE_3D_PIXEL_ENGINE_BASE_4  0x1580
+#define GPU_FE_3D_PIXEL_ENGINE_COUNT_4 3
+#define GPU_FE_3D_PIXEL_ENGINE_BASE_5  0x14a8
+#define GPU_FE_3D_PIXEL_ENGINE_COUNT_5 4
+#define GPU_FE_3D_PIXEL_ENGINE_BASE_6  0x1460
+#define GPU_FE_3D_PIXEL_ENGINE_COUNT_6 8
+#define GPU_FE_3D_RESOLVE_KICKER        0x1600
+#define GPU_FE_3D_RESOLVE_BASE         0x1604
+#define GPU_FE_3D_RESOLVE_COUNT        5
+#define GPU_FE_3D_RESOLVE_BASE_2       0x1630
+#define GPU_FE_3D_RESOLVE_COUNT_2      2
+#define GPU_FE_3D_RESOLVE_BASE_3       0x1640
+#define GPU_FE_3D_RESOLVE_COUNT_3      4
+#define GPU_FE_3D_TILE_STATUS_BASE     0x1658
+#define GPU_FE_3D_TILE_STATUS_COUNT    8
+#define GPU_FE_3D_PA_W_CLIP_LIMIT      0x0a2c
+#define GPU_FE_3D_MMU_V0_FE_PAGE_TABLE 0x0400
 #define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
 #define GPU_FE_3D_STARTUP_STATE      0x1650
 #define GPU_MMU_MTLB_SHIFT           22
@@ -66,7 +157,8 @@
 #define GPU_MMU_STLB_64K_MASK        0xffffff00
 #define GPU_MMU_PAGE_64K_MASK        0xffff0000
 #define GPU_FE_3D_SYNC_FE_TO_PE      ((7U << 8) | 1U)
-#define GPU_FE_3D_STALL_FE_TO_PE_TOKEN ((7U << 8) | 5U)
+#define GPU_FE_3D_STALL_FE_TO_PE_TOKEN ((7U << 8) | 1U)
+#define GPU_FE_3D_STALL_FE_TO_PE_TOKEN_ALT ((7U << 8) | 5U)
 #define GPU_FE_3D_STALL_FE_TO_PE     (GPU_FE_OP_STALL << 27)
 #define GPU_FE_DRAW2D_COUNT_SHIFT    8
 #define GPU_FE_DRAW2D_COUNT_MASK     0xff
@@ -119,7 +211,7 @@
 #define GPU_2D_MAX_RECTS             255
 #define GPU_2D_MAX_PIXELS            65536
 #define GPU_2D_WRITE_BUFFER_SIZE     4096
-#define GPU_PROBE_REG_COUNT   13
+#define GPU_PROBE_REG_COUNT   22
 
 typedef struct IMX6GPURect {
     uint32_t left;
@@ -142,6 +234,15 @@ static const char *const imx6_gpu_probe_names[] = {
     [10] = "FE_DMA_ADDRESS",
     [11] = "IRQ_ACKNOWLEDGE",
     [12] = "IRQ_ENABLE",
+    [13] = "CHIP_MINOR_FEATURES1",
+    [14] = "CHIP_MINOR_FEATURES2",
+    [15] = "CHIP_MINOR_FEATURES3",
+    [16] = "CHIP_MINOR_FEATURES4",
+    [17] = "CHIP_MINOR_FEATURES5",
+    [18] = "CHIP_SPECS0",
+    [19] = "CHIP_SPECS1",
+    [20] = "CHIP_SPECS2",
+    [21] = "CHIP_SPECS3",
 };
 
 enum {
@@ -158,6 +259,15 @@ enum {
     GPU_PROBE_FE_DMA_ADDRESS,
     GPU_PROBE_IRQ_ACKNOWLEDGE,
     GPU_PROBE_IRQ_ENABLE,
+    GPU_PROBE_CHIP_MINOR1,
+    GPU_PROBE_CHIP_MINOR2,
+    GPU_PROBE_CHIP_MINOR3,
+    GPU_PROBE_CHIP_MINOR4,
+    GPU_PROBE_CHIP_MINOR5,
+    GPU_PROBE_CHIP_SPECS0,
+    GPU_PROBE_CHIP_SPECS1,
+    GPU_PROBE_CHIP_SPECS2,
+    GPU_PROBE_CHIP_SPECS3,
 };
 
 static const hwaddr imx6_gpu_probe_offsets[GPU_PROBE_REG_COUNT] = {
@@ -174,6 +284,15 @@ static const hwaddr imx6_gpu_probe_offsets[GPU_PROBE_REG_COUNT] = {
     [GPU_PROBE_FE_DMA_ADDRESS] = GPU_REG_FE_DMA_ADDRESS,
     [GPU_PROBE_IRQ_ACKNOWLEDGE] = GPU_REG_IRQ_ACKNOWLEDGE,
     [GPU_PROBE_IRQ_ENABLE] = GPU_REG_IRQ_ENABLE,
+    [GPU_PROBE_CHIP_MINOR1] = GPU_REG_CHIP_MINOR1,
+    [GPU_PROBE_CHIP_MINOR2] = GPU_REG_CHIP_MINOR2,
+    [GPU_PROBE_CHIP_MINOR3] = GPU_REG_CHIP_MINOR3,
+    [GPU_PROBE_CHIP_MINOR4] = GPU_REG_CHIP_MINOR4,
+    [GPU_PROBE_CHIP_MINOR5] = GPU_REG_CHIP_MINOR5,
+    [GPU_PROBE_CHIP_SPECS0] = GPU_REG_CHIP_SPECS0,
+    [GPU_PROBE_CHIP_SPECS1] = GPU_REG_CHIP_SPECS1,
+    [GPU_PROBE_CHIP_SPECS2] = GPU_REG_CHIP_SPECS2,
+    [GPU_PROBE_CHIP_SPECS3] = GPU_REG_CHIP_SPECS3,
 };
 
 typedef struct IMX6GPUCore {
@@ -188,6 +307,7 @@ struct IMX6GPUState {
 
     IMX6GPUCore core[2];
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
+    uint32_t gc880_context_state[IMX6_GPU_GC880_CONTEXT_SIZE / 4];
     uint8_t fe_wait_parked[2];
     QEMUTimer *fe_poll_timer[2];
     bool domain_powered;
@@ -197,6 +317,7 @@ struct IMX6GPUState {
 };
 
 static int imx6_gpu_probe_reg_index(hwaddr offset);
+static void imx6_gpu_set_fe_dma_address(IMX6GPUCore *core, uint32_t address);
 static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control);
 static void imx6_gpu_update_irq(IMX6GPUCore *core);
 static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value);
@@ -223,6 +344,13 @@ static void imx6_gpu_update_irq(IMX6GPUCore *core)
 
     trace_imx6_gpu_irq(core->index, status, enable, level);
     qemu_set_irq(s->irq[core->index], level);
+}
+
+static void imx6_gpu_set_fe_dma_address(IMX6GPUCore *core, uint32_t address)
+{
+    IMX6GPUState *s = core->parent;
+
+    s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / sizeof(uint32_t)] = address;
 }
 
 static uint64_t imx6_gpu_irq_acknowledge_post_read(RegisterInfo *reg,
@@ -377,6 +505,23 @@ static bool imx6_gpu_gc880_translate(IMX6GPUCore *core, uint32_t address,
     hwaddr stlb;
 
     if (!mtlb) {
+        uint32_t page_table =
+            regs[GPU_FE_3D_MMU_V0_FE_PAGE_TABLE / sizeof(uint32_t)];
+
+        /* MMU v0 keeps physical addresses below 2 GiB untranslated. */
+        if (page_table && (address & 0x80000000)) {
+            uint32_t pte;
+            uint32_t page_index = (address & 0x7ffff000) >> 12;
+            hwaddr pte_address = (hwaddr)page_table +
+                                 (hwaddr)page_index * sizeof(uint32_t);
+
+            if ((page_table & 0xfff) ||
+                !imx6_gpu_fetch_word(pte_address, &pte) || (pte & 0xfff)) {
+                return false;
+            }
+            *physical = (pte & GPU_MMU_PAGE_MASK) | (address & 0xfff);
+            return true;
+        }
         *physical = address;
         return true;
     }
@@ -418,12 +563,242 @@ static bool imx6_gpu_gc880_fetch_word(IMX6GPUCore *core, hwaddr address,
     return imx6_gpu_fetch_word(physical, value);
 }
 
+static bool imx6_gpu_gc880_texture_state(hwaddr offset, uint32_t value)
+{
+    hwaddr base;
+
+    if (offset >= GPU_FE_3D_CAPTURED_CONTEXT_BASE &&
+        offset <= GPU_FE_3D_CAPTURED_CONTEXT_LAST &&
+        (offset & 3) == 0) {
+        return value == 0;
+    }
+    if (offset >= GPU_FE_3D_THREAD_WALKER_BASE &&
+        offset <= GPU_FE_3D_THREAD_WALKER_LAST && (offset & 3) == 0) {
+        return value == 0;
+    }
+    if (offset == GPU_FE_3D_THREAD_WALKER_EXTRA) {
+        return value == 0;
+    }
+
+    if (offset >= GPU_FE_3D_TEXTURE_LOD_BASE &&
+        offset <= GPU_FE_3D_TEXTURE_LOD_LAST &&
+        (offset - GPU_FE_3D_TEXTURE_LOD_BASE) %
+            GPU_FE_3D_TEXTURE_STRIDE == 0) {
+        return value == 0;
+    }
+
+    if (offset >= GPU_FE_3D_TEXTURE_STATE_BASE &&
+        offset < GPU_FE_3D_TEXTURE_STATE_LAST +
+                 GPU_FE_3D_TEXTURE_STATE_COUNT * sizeof(uint32_t)) {
+        base = GPU_FE_3D_TEXTURE_STATE_BASE +
+               ((offset - GPU_FE_3D_TEXTURE_STATE_BASE) /
+                GPU_FE_3D_TEXTURE_STRIDE) * GPU_FE_3D_TEXTURE_STRIDE;
+    } else if (offset >= GPU_FE_3D_TEXTURE_HINT_BASE &&
+               offset < GPU_FE_3D_TEXTURE_HINT_LAST +
+                        GPU_FE_3D_TEXTURE_STATE_COUNT * sizeof(uint32_t)) {
+        base = GPU_FE_3D_TEXTURE_HINT_BASE +
+               ((offset - GPU_FE_3D_TEXTURE_HINT_BASE) /
+                GPU_FE_3D_TEXTURE_STRIDE) * GPU_FE_3D_TEXTURE_STRIDE;
+    } else {
+        return false;
+    }
+
+    if (offset < base ||
+        offset >= base + GPU_FE_3D_TEXTURE_STATE_COUNT * sizeof(uint32_t)) {
+        return false;
+    }
+
+    return value == (base == 0x21c0 ? 0x00321000 : 0);
+}
+
+static bool imx6_gpu_gc880_texture_state_block(hwaddr offset,
+                                               uint32_t count)
+{
+    bool texture_state =
+        offset >= GPU_FE_3D_TEXTURE_STATE_BASE &&
+        offset <= GPU_FE_3D_TEXTURE_STATE_LAST &&
+        (offset - GPU_FE_3D_TEXTURE_STATE_BASE) %
+            GPU_FE_3D_TEXTURE_STRIDE == 0;
+    bool texture_hint =
+        offset >= GPU_FE_3D_TEXTURE_HINT_BASE &&
+        offset <= GPU_FE_3D_TEXTURE_HINT_LAST &&
+        (offset - GPU_FE_3D_TEXTURE_HINT_BASE) %
+            GPU_FE_3D_TEXTURE_STRIDE == 0;
+    bool texture_lod =
+        offset >= GPU_FE_3D_TEXTURE_LOD_BASE &&
+        offset <= GPU_FE_3D_TEXTURE_LOD_LAST &&
+        (offset - GPU_FE_3D_TEXTURE_LOD_BASE) %
+            GPU_FE_3D_TEXTURE_STRIDE == 0;
+
+    return (count == GPU_FE_3D_TEXTURE_STATE_COUNT &&
+            (texture_state || texture_hint)) ||
+           (count == 1 && texture_lod);
+}
+
+static bool imx6_gpu_gc880_resolve_dma(IMX6GPUCore *core, uint32_t address,
+                                       uint8_t *buffer, size_t length,
+                                       bool write)
+{
+    while (length) {
+        hwaddr physical;
+        size_t chunk = MIN(length, 0x1000 - (address & 0xfff));
+        MemTxResult result;
+
+        if (!imx6_gpu_gc880_translate(core, address, &physical)) {
+            return false;
+        }
+        result = write ?
+            address_space_write(&address_space_memory, physical,
+                                MEMTXATTRS_UNSPECIFIED, buffer, chunk) :
+            address_space_read(&address_space_memory, physical,
+                               MEMTXATTRS_UNSPECIFIED, buffer, chunk);
+        if (result != MEMTX_OK) {
+            return false;
+        }
+        address += chunk;
+        buffer += chunk;
+        length -= chunk;
+    }
+    return true;
+}
+
+static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t *regs = s->regs[core->index];
+    uint32_t config = regs[GPU_FE_3D_RESOLVE_BASE / 4];
+    uint32_t source = regs[(GPU_FE_3D_RESOLVE_BASE + 4) / 4];
+    uint32_t source_stride = regs[(GPU_FE_3D_RESOLVE_BASE + 8) / 4];
+    uint32_t dest = regs[(GPU_FE_3D_RESOLVE_BASE + 12) / 4];
+    uint32_t dest_stride = regs[(GPU_FE_3D_RESOLVE_BASE + 16) / 4];
+    uint32_t clear_control = regs[0x163c / 4];
+    uint32_t clear_mode = (clear_control >> 16) & 3;
+    uint32_t clear_mask = clear_control & 0xffff;
+    uint32_t fill = regs[GPU_FE_3D_RESOLVE_BASE_3 / 4];
+    uint32_t size = regs[0x1620 / 4];
+    uint32_t width = size & 0xffff;
+    uint32_t height = size >> 16;
+    uint64_t row_bytes = (uint64_t)width * 4;
+    uint64_t last_source, last_dest;
+    g_autofree uint8_t *row = NULL;
+    g_autofree uint8_t *source_image = NULL;
+
+    /* Bounded linear A8R8G8B8 copy and captured single-value clear modes. */
+    if (config != 0x606 || !width || !height ||
+        (uint64_t)width * height > (1U << 20) ||
+        row_bytes > UINT32_MAX || dest_stride < row_bytes || (dest & 3) ||
+        (clear_mode == 0 && clear_control != 0) ||
+        (clear_mode == 0 &&
+         (source_stride < row_bytes || (source & 3))) ||
+        (clear_mode != 0 &&
+         (clear_mode != 1 || clear_mask != 0xffff ||
+          regs[(GPU_FE_3D_RESOLVE_BASE_3 + 4) / 4] != fill ||
+          regs[(GPU_FE_3D_RESOLVE_BASE_3 + 8) / 4] != fill ||
+          regs[(GPU_FE_3D_RESOLVE_BASE_3 + 12) / 4] != fill))) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: unsupported GC880 resolve setup\n");
+        return false;
+    }
+    last_source = (uint64_t)source + (uint64_t)(height - 1) *
+                  source_stride + row_bytes;
+    last_dest = (uint64_t)dest + (uint64_t)(height - 1) *
+                dest_stride + row_bytes;
+    if ((clear_mode == 0 && last_source > (uint64_t)UINT32_MAX + 1) ||
+        last_dest > (uint64_t)UINT32_MAX + 1) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC880 resolve range wraps 32-bit address space\n");
+        return false;
+    }
+    if (clear_mode == 0) {
+        /* Snapshot before writes so virtual or physical aliases are safe. */
+        source_image = g_malloc(row_bytes * height);
+        for (uint32_t y = 0; y < height; y++) {
+            uint32_t source_row = source + y * source_stride;
+
+            if (!imx6_gpu_gc880_resolve_dma(core, source_row,
+                                             source_image + y * row_bytes,
+                                             row_bytes, false)) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC880 resolve source DMA failed\n");
+                return false;
+            }
+        }
+    } else {
+        row = g_malloc(row_bytes);
+        for (uint32_t x = 0; x < width; x++) {
+            stl_le_p(row + x * 4, fill);
+        }
+    }
+    for (uint32_t y = 0; y < height; y++) {
+        uint32_t dest_row = dest + y * dest_stride;
+        uint8_t *pixels = clear_mode == 0 ?
+                          source_image + y * row_bytes : row;
+
+        if (!imx6_gpu_gc880_resolve_dma(core, dest_row, pixels, row_bytes,
+                                        true)) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC880 resolve DMA failed\n");
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       uint32_t value)
 {
     IMX6GPUState *s = core->parent;
 
+    if (offset >= IMX6_GPU_CORE_SIZE) {
+        bool shader_context =
+            offset >= GPU_FE_3D_SHADER_CONTEXT_BASE &&
+            offset < GPU_FE_3D_SHADER_CONTEXT_BASE +
+                     GPU_FE_3D_SHADER_CONTEXT_BLOCKS *
+                     GPU_FE_3D_SHADER_CONTEXT_COUNT * sizeof(uint32_t);
+        bool uniform_context =
+            (offset >= 0x5000 && offset < 0x6000) ||
+            (offset >= 0x7000 && offset < 0x8000);
+
+        if ((!shader_context && !uniform_context) || value != 0) {
+            return false;
+        }
+        s->gc880_context_state[offset / sizeof(uint32_t)] = value;
+        trace_imx6_gpu_register_write(core->index, offset, value);
+        return true;
+    }
+
+    if (imx6_gpu_gc880_texture_state(offset, value)) {
+        goto store;
+    }
+    if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE &&
+        offset < GPU_FE_3D_PIXEL_ENGINE_BASE +
+                 GPU_FE_3D_PIXEL_ENGINE_COUNT * sizeof(uint32_t)) {
+        if (value) {
+            return false;
+        }
+        goto store;
+    }
+    if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE_2 &&
+        offset < GPU_FE_3D_PIXEL_ENGINE_BASE_2 +
+                 GPU_FE_3D_PIXEL_ENGINE_COUNT_2 * sizeof(uint32_t)) {
+        if (value) {
+            return false;
+        }
+        goto store;
+    }
+    if (offset == GPU_FE_3D_PIXEL_ENGINE_EXTRA) {
+        if (value) {
+            return false;
+        }
+        goto store;
+    }
+
     switch (offset) {
+    case GPU_FE_3D_RESOLVE_KICKER:
+        if (value != 1 || !imx6_gpu_gc880_resolve(core)) {
+            return false;
+        }
+        break;
     case GPU_FE_EVENT_STATE_OFFSET:
         return imx6_gpu_event(core, value);
     case GPU_FE_3D_MMU_SAFE_ADDRESS:
@@ -436,8 +811,301 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case GPU_FE_3D_MMU_FLUSH:
+        /* Every access is page-walked, so this model has no TLB to flush. */
+        if (value & ~0x1f) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PIPE_SELECT:
+        if (value > 1) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_FLUSH_CACHE:
+        /* Supported GC880 flush targets, with no cache state to invalidate. */
+        if (value & ~0x7f) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG:
+        if (value != 1) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 4:
+    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 8:
+    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 12:
+        if (value) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_VARYING_COMPONENT_USE:
+    case GPU_FE_3D_VARYING_COMPONENT_USE + 4:
+    case GPU_FE_3D_UNKNOWN_STATE_3834:
+    case GPU_FE_3D_UNKNOWN_STATE_3834 + 4:
+    case GPU_FE_3D_UNKNOWN_STATE_3854:
+        if (value) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_API_MODE:
+        /* The captured stream selects OpenGL (mode 0). */
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_CONTEXT_STATE_19D:
+    case GPU_FE_3D_DECODE_SELECT:
+    case GPU_FE_3D_SHADER_PC_STATE:
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_SHADER_INSN_PC_STATE:
+        if (value != 0x100) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_3:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_3 + 4:
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_3 + 8:
+        if (value != 0x10) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_W_CLIP_LIMIT:
+        if (value != 0 && value != 0x34000001) {
+            return false;
+        }
+        break;
+    case 0x0a28:
+        if (value != 0 && value != 0x11) {
+            return false;
+        }
+        break;
+    case 0x14a0:
+    case 0x14b0:
+    case 0x14b4:
+    case 0x14b8:
+    case 0x3008:
+    case 0x1430:
+    case 0x1410:
+    case 0x1480:
+    case 0x1500:
+    case 0x1520:
+    case 0x1540:
+    case 0x16a0:
+    case 0x16b4:
+    case 0x1658:
+    case 0x165c:
+    case 0x1660:
+    case 0x1664:
+    case 0x1668:
+    case 0x166c:
+    case 0x1670:
+    case 0x1674:
+    case 0x16a4:
+    case 0x16a8:
+    case 0x16ac:
+    case 0x1720:
+    case 0x1724:
+    case 0x1728:
+    case 0x172c:
+    case 0x1730:
+    case 0x1734:
+    case 0x1738:
+    case 0x173c:
+    case 0x1740:
+    case 0x1744:
+    case 0x1748:
+    case 0x174c:
+    case 0x1750:
+    case 0x1754:
+    case 0x1758:
+    case 0x175c:
+    case 0x1760:
+    case 0x1764:
+    case 0x1768:
+    case 0x176c:
+    case 0x1770:
+    case 0x1774:
+    case 0x1778:
+    case 0x177c:
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case 0x163c:
+        if (value != 0 && value != 0x0001ffff) {
+            return false;
+        }
+        break;
+    case 0x14a8:
+    case 0x14ac:
+        if (value != UINT32_MAX) {
+            return false;
+        }
+        break;
+    case 0x14a4:
+        if (value != 0x000e400c && value != 0x000e406c &&
+            value != 0xfffffbff) {
+            return false;
+        }
+        {
+            uint32_t state = s->regs[core->index][offset / sizeof(uint32_t)];
+
+            if (!(value & (1U << 4))) {
+                state = (state & ~0x0000000f) | (value & 0x0000000f);
+            }
+            if (!(value & (1U << 7))) {
+                state = (state & ~0x00000300) | (value & 0x00000300);
+            }
+            if (!(value & (1U << 10))) {
+                state = (state & ~0x00000800) | (value & 0x00000800);
+            }
+            if (!(value & (1U << 23))) {
+                state = (state & ~0x00300000) | (value & 0x00300000);
+            }
+            if (!(value & (1U << 27))) {
+                state = (state & ~0x07000000) | (value & 0x07000000);
+            }
+            if (!(value & (1U << 30))) {
+                state = (state & ~0x80000000) | (value & 0x80000000);
+            }
+            value = state;
+        }
+        break;
+    case 0x0a88:
+        if (value != 0 && value != 0x01000000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_4:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_4 + 4:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_4 + 8:
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 4:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 8:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 12:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 16:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 20:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 24:
+    case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 28:
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RESOLVE_BASE:
+        if (value != 0 && value != 0x606) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RESOLVE_BASE_2:
+    case GPU_FE_3D_RESOLVE_BASE_2 + 4:
+        if (value != 0 && value != UINT32_MAX) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RESOLVE_BASE + 4:
+    case GPU_FE_3D_RESOLVE_BASE + 8:
+    case GPU_FE_3D_RESOLVE_BASE + 12:
+        if (value != 0 && (value & 3)) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RESOLVE_BASE + 16:
+        /* Zero-initialized setup is retained; kick validates active stride. */
+        break;
+    case 0x1620:
+        if (value && (!(value & 0xffff) || !(value >> 16) ||
+                      (uint64_t)(value & 0xffff) * (value >> 16) >
+                      (1U << 20))) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RESOLVE_BASE_3:
+    case GPU_FE_3D_RESOLVE_BASE_3 + 4:
+    case GPU_FE_3D_RESOLVE_BASE_3 + 8:
+    case GPU_FE_3D_RESOLVE_BASE_3 + 12:
+        if (value != 0 && value != 0x55555555) {
+            return false;
+        }
+        break;
+    case 0x1654:
+        if (value != 0x00200000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_AUTO_FLUSH:
+    case GPU_FE_3D_CONTEXT_STATE_19E:
+        if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_CONTEXT_STATE_19E + 4:
+        if (value != UINT32_MAX) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 4:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 8:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 12:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 16:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 20:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 24:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 28:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 32:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 36:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 40:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 44:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 48:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 52:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 56:
+    case GPU_FE_3D_GENERIC_ATTRIB_SCALE + 60:
+        /* The captured block clears this before setting IEEE-754 1.0. */
+        if (value != 0 && value != 0x3f800000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_SETUP_FIXED_BASE + 8:
+    case GPU_FE_3D_SETUP_FIXED_BASE + 12:
+        if (value != 0x45000000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_SETUP_FLOAT_BASE + 12:
+        if (value != 0x42000000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RASTER_STATE:
+        if (value != 1) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RASTER_STATE + 8:
+        if (value != 0x31) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_SEMAPHORE_TOKEN:
-        if (value != GPU_FE_3D_SYNC_FE_TO_PE) {
+        if (value != GPU_FE_3D_SYNC_FE_TO_PE &&
+            value != GPU_FE_3D_STALL_FE_TO_PE_TOKEN_ALT) {
+            return false;
+        }
+        break;
+    case 0x3c00:
+        if (value != GPU_FE_3D_STALL_FE_TO_PE_TOKEN_ALT) {
             return false;
         }
         break;
@@ -447,6 +1115,55 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     default:
+        if (((offset >= GPU_FE_3D_CONTEXT_STATE_180 &&
+              offset <= GPU_FE_3D_CONTEXT_STATE_180 + 60) ||
+             (offset >= GPU_FE_3D_CONTEXT_STATE_191 &&
+              offset <= GPU_FE_3D_CONTEXT_STATE_191 + 12) ||
+             (offset >= GPU_FE_3D_CONTEXT_STATE_1A0 &&
+              offset <= GPU_FE_3D_CONTEXT_STATE_1A0 + 60) ||
+             (offset >= GPU_FE_3D_GENERIC_ATTRIB_BASE &&
+              offset <= GPU_FE_3D_GENERIC_ATTRIB_LAST) ||
+             (offset >= GPU_FE_3D_VERTEX_SHADER_SETUP &&
+              offset <= GPU_FE_3D_VERTEX_SHADER_SETUP + 44) ||
+             (offset >= GPU_FE_3D_PA_FIXED_SETUP &&
+              offset <= GPU_FE_3D_PA_FIXED_SETUP + 4) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_1 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_1 + 4) ||
+             (offset >= GPU_FE_3D_PA_FIXED_SETUP_2 &&
+              offset <= GPU_FE_3D_PA_FIXED_SETUP_2 + 4) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_2 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_2 + 8) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_3 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_3 + 8) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_4 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_4 + 8) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_5 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_5 + 40) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_6 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_6 + 4) ||
+             (offset >= GPU_FE_3D_PA_FIXED_SETUP_3 &&
+              offset <= GPU_FE_3D_PA_FIXED_SETUP_3 + 0) ||
+             (offset >= GPU_FE_3D_PA_ZERO_SETUP_7 &&
+              offset <= GPU_FE_3D_PA_ZERO_SETUP_7 + 4) ||
+             (offset >= GPU_FE_3D_SETUP_FIXED_BASE &&
+              offset <= GPU_FE_3D_SETUP_FIXED_BASE + 4) ||
+             (offset >= GPU_FE_3D_SETUP_FLOAT_BASE &&
+              offset <= GPU_FE_3D_SETUP_FLOAT_BASE + 8) ||
+             (offset >= GPU_FE_3D_SETUP_FIXED_BASE_2 &&
+              offset <= GPU_FE_3D_SETUP_FIXED_BASE_2 + 4) ||
+             offset == GPU_FE_3D_RASTER_STATE + 4 ||
+             offset == GPU_FE_3D_RASTER_ZERO_STATE_20 ||
+             offset == GPU_FE_3D_RASTER_ZERO_STATE_24 ||
+             (offset >= GPU_FE_3D_RASTER_ZERO_BASE &&
+              offset <= GPU_FE_3D_RASTER_ZERO_BASE + 12) ||
+             offset == GPU_FE_3D_RASTER_ZERO_BASE_2 ||
+             (offset >= GPU_FE_3D_RASTER_ZERO_BASE_2 &&
+              offset <= GPU_FE_3D_RASTER_ZERO_BASE_2 + 60) ||
+             (offset >= GPU_FE_3D_PS_STATE_BASE &&
+              offset <= GPU_FE_3D_PS_STATE_LAST) ||
+             offset == GPU_FE_3D_PS_STATE_EXTRA) && !value) {
+            break;
+        }
         if (offset < GPU_FE_EVENT_DELAY_STATE_BASE ||
             offset >= GPU_FE_EVENT_DELAY_STATE_BASE +
                      GPU_FE_EVENT_DELAY_STATE_COUNT * sizeof(uint32_t) ||
@@ -456,6 +1173,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     }
 
+store:
     s->regs[core->index][offset / sizeof(uint32_t)] = value;
     trace_imx6_gpu_register_write(core->index, offset, value);
     return true;
@@ -525,8 +1243,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                               "32-bit address space\n");
                 return;
             }
-            s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] =
-                completion;
+            imx6_gpu_set_fe_dma_address(core, completion);
             trace_imx6_gpu_command_complete(
                 core->index,
                 s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4]);
@@ -550,23 +1267,147 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                              GPU_FE_LOAD_STATE_COUNT_MASK;
             hwaddr state_offset =
                 (header & GPU_FE_LOAD_STATE_OFFSET_MASK) * sizeof(uint32_t);
+            if (!count) {
+                count = GPU_FE_LOAD_STATE_COUNT_MASK + 1;
+            }
             bool delay_states =
                 state_offset >= GPU_FE_EVENT_DELAY_STATE_BASE &&
                 state_offset < GPU_FE_EVENT_DELAY_STATE_BASE +
                               GPU_FE_EVENT_DELAY_STATE_COUNT *
                               sizeof(uint32_t);
+            bool vertex_setup =
+                state_offset == GPU_FE_3D_VERTEX_ELEMENT_CONFIG && count == 4;
+            bool varying_setup =
+                state_offset == GPU_FE_3D_VARYING_COMPONENT_USE && count == 2;
+            bool reserved_setup =
+                state_offset == GPU_FE_3D_UNKNOWN_STATE_3834 && count == 2;
+            bool context_180_setup =
+                state_offset == GPU_FE_3D_CONTEXT_STATE_180 && count == 16;
+            bool context_191_setup =
+                state_offset == GPU_FE_3D_CONTEXT_STATE_191 && count == 4;
+            bool context_1a0_setup =
+                state_offset == GPU_FE_3D_CONTEXT_STATE_1A0 && count == 16;
+            bool context_19e_setup =
+                state_offset == GPU_FE_3D_CONTEXT_STATE_19E && count == 2;
+            bool context_generic_setup =
+                state_offset == GPU_FE_3D_GENERIC_ATTRIB_BASE && count == 64;
+            bool vertex_shader_setup =
+                state_offset == GPU_FE_3D_VERTEX_SHADER_SETUP && count == 12;
+            bool pa_fixed_setup =
+                state_offset == GPU_FE_3D_PA_FIXED_SETUP && count == 2 &&
+                (header & (1U << 26));
+            bool pa_fixed_setup_2 =
+                state_offset == GPU_FE_3D_PA_FIXED_SETUP_2 && count == 2 &&
+                (header & (1U << 26));
+            bool pa_fixed_setup_3 =
+                state_offset == GPU_FE_3D_PA_FIXED_SETUP_3 && count == 1 &&
+                (header & (1U << 26));
+            bool setup_fixed =
+                state_offset == GPU_FE_3D_SETUP_FIXED_BASE && count == 4 &&
+                (header & (1U << 26));
+            bool setup_fixed_2 =
+                state_offset == GPU_FE_3D_SETUP_FIXED_BASE_2 && count == 2 &&
+                (header & (1U << 26));
+            bool pa_zero_setup_2 =
+                state_offset == GPU_FE_3D_PA_ZERO_SETUP_2 && count == 3;
+            bool pa_zero_setup_3 =
+                state_offset == GPU_FE_3D_PA_ZERO_SETUP_3 && count == 3;
+            bool pa_zero_setup_4 =
+                state_offset == GPU_FE_3D_PA_ZERO_SETUP_4 && count == 3;
+            bool pa_zero_setup_5 =
+                state_offset == GPU_FE_3D_PA_ZERO_SETUP_5 && count == 11;
+            bool setup_float =
+                state_offset == GPU_FE_3D_SETUP_FLOAT_BASE && count == 4;
+            bool raster_zero_setup =
+                state_offset == GPU_FE_3D_RASTER_ZERO_BASE && count == 4;
+            bool raster_zero_setup_2 =
+                state_offset == GPU_FE_3D_RASTER_ZERO_BASE_2 && count == 16;
+            bool pixel_shader_setup =
+                state_offset == GPU_FE_3D_PS_STATE_BASE && count == 4;
+            bool texture_setup =
+                imx6_gpu_gc880_texture_state_block(state_offset, count);
+            bool captured_context_setup =
+                state_offset == GPU_FE_3D_CAPTURED_CONTEXT_BASE &&
+                count == 10;
+            bool thread_walker_setup =
+                state_offset == GPU_FE_3D_THREAD_WALKER_BASE && count == 8;
+            bool context_1024_setup =
+                (state_offset == 0x5000 || state_offset == 0x7000 ||
+                 state_offset == GPU_FE_3D_SHADER_CONTEXT_BASE ||
+                 state_offset == GPU_FE_3D_SHADER_CONTEXT_BASE +
+                    GPU_FE_3D_SHADER_CONTEXT_COUNT * sizeof(uint32_t)) &&
+                count == GPU_FE_3D_SHADER_CONTEXT_COUNT;
+            bool pixel_engine_setup =
+                state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE &&
+                count == GPU_FE_3D_PIXEL_ENGINE_COUNT;
+            bool pixel_engine_setup_2 =
+                state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE_2 &&
+                count == GPU_FE_3D_PIXEL_ENGINE_COUNT_2;
+            bool pixel_engine_setup_3 =
+                state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE_3 &&
+                count == GPU_FE_3D_PIXEL_ENGINE_COUNT_3;
+            bool pixel_engine_setup_4 =
+                state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE_4 &&
+                count == GPU_FE_3D_PIXEL_ENGINE_COUNT_4;
+            bool pixel_engine_setup_5 =
+                state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE_5 &&
+                count == GPU_FE_3D_PIXEL_ENGINE_COUNT_5;
+            bool pixel_engine_setup_6 =
+                state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE_6 &&
+                count == GPU_FE_3D_PIXEL_ENGINE_COUNT_6;
+            bool resolve_setup =
+                state_offset == GPU_FE_3D_RESOLVE_BASE &&
+                count == GPU_FE_3D_RESOLVE_COUNT;
+            bool resolve_setup_2 =
+                state_offset == GPU_FE_3D_RESOLVE_BASE_2 &&
+                count == GPU_FE_3D_RESOLVE_COUNT_2;
+            bool resolve_setup_3 =
+                state_offset == GPU_FE_3D_RESOLVE_BASE_3 &&
+                count == GPU_FE_3D_RESOLVE_COUNT_3;
+            bool tile_state_setup =
+                state_offset == 0x1720 && count == 24;
+            bool tile_status_setup =
+                state_offset == GPU_FE_3D_TILE_STATUS_BASE &&
+                count == GPU_FE_3D_TILE_STATUS_COUNT;
             uint32_t value;
 
             if ((delay_states ?
                  (state_offset != GPU_FE_EVENT_DELAY_STATE_BASE ||
                   count != GPU_FE_EVENT_DELAY_STATE_COUNT) :
-                 count != 1) ||
-                (header & (1U << 26)) ||
+                 (!vertex_setup && !varying_setup && !reserved_setup &&
+                  !context_180_setup && !context_191_setup &&
+                  !context_1a0_setup && !context_19e_setup &&
+                  !context_generic_setup && !vertex_shader_setup &&
+                  !pa_fixed_setup &&
+                  !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
+                  !setup_fixed_2 && !pa_zero_setup_2 && !pa_zero_setup_3 &&
+                  !pa_zero_setup_4 && !pa_zero_setup_5 && !setup_float &&
+                  !raster_zero_setup && !raster_zero_setup_2 &&
+                  !pixel_shader_setup && !texture_setup &&
+                  !captured_context_setup &&
+                  !thread_walker_setup &&
+                  !context_1024_setup &&
+                  !pixel_engine_setup &&
+                  !pixel_engine_setup_2 &&
+                  !pixel_engine_setup_3 &&
+                  !pixel_engine_setup_4 &&
+                  !pixel_engine_setup_5 &&
+                  !pixel_engine_setup_6 &&
+                  !resolve_setup && !resolve_setup_2 && !resolve_setup_3 &&
+                  !tile_state_setup &&
+                  !tile_status_setup &&
+                  count != 1)) ||
+                ((header & (1U << 26)) && !pa_fixed_setup &&
+                 !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
+                 !setup_fixed_2) ||
                 count > words - consumed ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + consumed * sizeof(uint32_t), &value)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
-                              "imx6-gpu: invalid GC880 LOAD_STATE\n");
+                              "imx6-gpu: invalid GC880 LOAD_STATE at "
+                              "0x%" HWADDR_PRIx " (count %u, consumed %u/"
+                              "%u, header 0x%08x)\n",
+                              state_offset, count, consumed, words, header);
                 return;
             }
             for (uint32_t i = 0; i < count; i++) {
@@ -593,7 +1434,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             if (header != GPU_FE_3D_STALL_FE_TO_PE || consumed >= words ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + consumed * sizeof(uint32_t), &token) ||
-                token != GPU_FE_3D_STALL_FE_TO_PE_TOKEN ||
+                (token != GPU_FE_3D_STALL_FE_TO_PE_TOKEN &&
+                 token != GPU_FE_3D_STALL_FE_TO_PE_TOKEN_ALT) ||
                 s->regs[core->index]
                        [GPU_FE_3D_SEMAPHORE_TOKEN / sizeof(uint32_t)] !=
                 GPU_FE_3D_SYNC_FE_TO_PE) {
@@ -604,17 +1446,21 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             consumed++;
         } else if (opcode == GPU_FE_OP_LINK) {
             uint32_t next_prefetch = header & GPU_FE_CONTROL_PREFETCH_MASK;
-            uint32_t target;
+            uint32_t target = 0;
             uint64_t next_stream_end;
+            bool target_fetched = consumed < words &&
+                imx6_gpu_gc880_fetch_word(
+                    core, address + consumed * sizeof(uint32_t), &target);
 
             if ((header & 0x07ff0000) || !next_prefetch ||
                 next_prefetch > GPU_FE_MAX_PREFETCH - total_prefetch ||
-                consumed >= words ||
-                !imx6_gpu_gc880_fetch_word(
-                    core, address + consumed * sizeof(uint32_t), &target) ||
-                (target & 7)) {
+                !target_fetched || (target & 7)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
-                              "imx6-gpu: invalid GC880 LINK command\n");
+                              "imx6-gpu: invalid GC880 LINK command "
+                              "(header 0x%08x prefetch %u total %u "
+                              "consumed %u/%u target 0x%08x fetched %u)\n",
+                              header, next_prefetch, total_prefetch,
+                              consumed, words, target, target_fetched);
                 return;
             }
 
@@ -633,7 +1479,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
              * queue enabled for the guest to replace WAIT and resubmit.
              */
             if (wait_pending && next_prefetch == 2 && target == wait_address) {
-                s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] = target;
+                imx6_gpu_set_fe_dma_address(core, target);
                 s->fe_wait_parked[core->index] = true;
                 return;
             }
@@ -1296,6 +2142,19 @@ static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
         return imx6_gpu_event(core, value);
     }
 
+    /* GC320 has no modeled tile-status cache to flush. */
+    if (core->index == 1 && offset == GPU_FE_3D_STARTUP_STATE) {
+        return value == 1;
+    }
+    if (core->index == 1 && offset == GPU_FE_3D_SEMAPHORE_TOKEN) {
+        if (value != GPU_FE_3D_SYNC_FE_TO_PE) {
+            return false;
+        }
+        s->regs[core->index][offset / sizeof(uint32_t)] = value;
+        trace_imx6_gpu_register_write(core->index, offset, value);
+        return true;
+    }
+
     if (offset >= GPU_FE_EVENT_DELAY_STATE_BASE &&
         offset < GPU_FE_EVENT_DELAY_STATE_BASE +
                  GPU_FE_EVENT_DELAY_STATE_COUNT * sizeof(uint32_t)) {
@@ -1334,6 +2193,12 @@ static bool imx6_gpu_gc320_state_valid(uint32_t header, hwaddr offset,
     }
     if (offset == GPU_FE_EVENT_DELAY_STATE_BASE) {
         return count == GPU_FE_EVENT_DELAY_STATE_COUNT;
+    }
+    if (offset == GPU_FE_3D_STARTUP_STATE) {
+        return count == 1;
+    }
+    if (offset == GPU_FE_3D_SEMAPHORE_TOKEN) {
+        return count == 1;
     }
     return offset >= GPU_FE_STATE_BASE &&
            offset + count * sizeof(uint32_t) <= GPU_FE_STATE_END;
@@ -1399,8 +2264,8 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
 
         if (opcode == GPU_FE_OP_END) {
             consumed = (consumed + 1) & ~1U;
-            s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] =
-                address + consumed * sizeof(uint32_t);
+            imx6_gpu_set_fe_dma_address(
+                core, address + consumed * sizeof(uint32_t));
             trace_imx6_gpu_command_complete(
                 core->index,
                 s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4]);
@@ -1415,6 +2280,21 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
             }
             wait_address = command_address;
             wait_pending = true;
+        } else if (opcode == GPU_FE_OP_STALL) {
+            uint32_t token;
+
+            if (header != GPU_FE_3D_STALL_FE_TO_PE || consumed >= words ||
+                !imx6_gpu_fetch_word(address + consumed * sizeof(uint32_t),
+                                     &token) ||
+                token != GPU_FE_3D_STALL_FE_TO_PE_TOKEN_ALT ||
+                s->regs[core->index]
+                       [GPU_FE_3D_SEMAPHORE_TOKEN / sizeof(uint32_t)] !=
+                GPU_FE_3D_SYNC_FE_TO_PE) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC320 FE-to-PE STALL\n");
+                return;
+            }
+            consumed++;
         } else if (opcode == GPU_FE_OP_LINK) {
             uint32_t next_prefetch = header & GPU_FE_CONTROL_PREFETCH_MASK;
             uint32_t target;
@@ -1442,7 +2322,7 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
             /* Match the driver's WAIT(200)/two-word LINK-to-self queue. */
             if (wait_pending && next_prefetch == 2 &&
                 target == wait_address) {
-                s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4] = target;
+                imx6_gpu_set_fe_dma_address(core, target);
                 s->fe_wait_parked[core->index] = true;
                 return;
             }
@@ -1691,6 +2571,9 @@ static void imx6_gpu_reset_core(IMX6GPUCore *core)
     unsigned int i;
 
     memset(s->regs[core->index], 0, sizeof(s->regs[core->index]));
+    if (core->index == 0) {
+        memset(s->gc880_context_state, 0, sizeof(s->gc880_context_state));
+    }
     timer_del(s->fe_poll_timer[core->index]);
     s->fe_wait_parked[core->index] = false;
     qemu_set_irq(s->irq[core->index], false);
@@ -1758,6 +2641,9 @@ static void imx6_gpu_init(Object *obj)
             access->addr = imx6_gpu_probe_offsets[j];
             access->ro = UINT32_MAX;
             switch (j) {
+            case GPU_PROBE_CHIP_FEATURES:
+                access->reset = i == 0 ? 0xe02864ad : 0xe02c7eca;
+                break;
             case GPU_PROBE_CHIP_MODEL:
                 access->reset = imx6_gpu_core_model(&s->core[i]);
                 break;
@@ -1765,7 +2651,30 @@ static void imx6_gpu_init(Object *obj)
                 access->reset = imx6_gpu_core_revision(&s->core[i]);
                 break;
             case GPU_PROBE_CHIP_MINOR0:
-                access->reset = i == 1 ? GPU_CHIP_MINOR_2DPE20 : 0;
+                access->reset = i == 0 ? 0xc1f99eff : 0xc1399eff;
+                break;
+            case GPU_PROBE_CHIP_MINOR1:
+                access->reset = i == 0 ? 0xeefbf2d9 : 0x020fb2db;
+                break;
+            case GPU_PROBE_CHIP_MINOR2:
+                access->reset = i == 0 ? 0x02100284 : 0;
+                break;
+            case GPU_PROBE_CHIP_MINOR3:
+            case GPU_PROBE_CHIP_MINOR4:
+            case GPU_PROBE_CHIP_MINOR5:
+                access->reset = 0;
+                break;
+            case GPU_PROBE_CHIP_SPECS0:
+                access->reset = i == 0 ? 0x90108868 : 0xa0410a61;
+                break;
+            case GPU_PROBE_CHIP_SPECS1:
+                access->reset = i == 0 ? 0x0100ff00 : 0x01000008;
+                break;
+            case GPU_PROBE_CHIP_SPECS2:
+                access->reset = i == 0 ? 0x000000c0 : 0x00000080;
+                break;
+            case GPU_PROBE_CHIP_SPECS3:
+                access->reset = i == 0 ? 0x00008000 : 0x00001000;
                 break;
             case GPU_PROBE_CONTROL:
                 access->ro = 0x00030000;
@@ -1837,11 +2746,13 @@ static void imx6_gpu_unrealize(DeviceState *dev)
 
 static const VMStateDescription vmstate_imx6_gpu = {
     .name = TYPE_IMX6_GPU,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_2DARRAY(regs, IMX6GPUState, 2, IMX6_GPU_REG_COUNT),
         VMSTATE_UINT8_ARRAY_V(fe_wait_parked, IMX6GPUState, 2, 2),
+        VMSTATE_UINT32_ARRAY_V(gc880_context_state, IMX6GPUState,
+                               IMX6_GPU_GC880_CONTEXT_SIZE / 4, 3),
         VMSTATE_END_OF_LIST()
     },
     .post_load = imx6_gpu_post_load,

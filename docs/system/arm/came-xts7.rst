@@ -108,6 +108,35 @@ The machine-specific connections are:
   page offsets. Unmapped entries fail the fetch without advancing completion.
   The MMU qtest maps the remaining helper words and END packets through both
   table formats in guest RAM; target Linux submission is not established. This
+  GC880 also accepts the captured driver startup LOAD_STATE subset for MMU and
+  cache flushes, pipe selection, vertex/varying setup, and ``GL_API_MODE``
+  (OpenGL value zero). It accepts the captured all-zero context batches at
+  word indices ``0x180`` (16 words), ``0x191`` (4 words) and ``0x1a0``
+  (16 words), plus the captured ``AUTO_FLUSH``/primitive-restart fields at
+  ``0x19c``/``0x19d``, the adjacent ``0x19e`` zero/``0xffffffff`` pair, and
+  64 zero generic-attribute words at ``0x1b0``, followed by sixteen captured
+  generic-attribute scale values of ``0x3f800000`` (1.0). These state
+  loads are followed by the captured VS decode-select value at ``0x218``. The
+  FE then accepts the vendor driver's 12-word zero initialization batch for
+  the first vertex-shader state range at ``0x201``. These captured state writes
+  do not implement vertex shader execution. It also accepts the captured
+  fixed-point LOAD_STATE of two zero primitive-assembly words at ``0x280``;
+  subsequent zero primitive-assembly batches and the captured setup/raster
+  values through ``0xe24``, followed by the captured zero pixel-shader setup
+  at ``0x1004`` and ``0x1030``. These writes do not execute a pixel shader.
+  Other fixed-point LOAD_STATE packets remain
+  unsupported. The state
+  addresses and meanings follow the vendor driver and Etnaviv's GC state map;
+  accepted values are
+  restricted to those in the captured stream. The model also handles the FE's
+  64-bit packet padding. The FE qtest verifies
+  the startup block advances through the context batches to an event, completes
+  the command buffer, and raises the expected IRQ. These state writes enable
+  command-stream progress only; they do not implement shader execution or
+  establish that MegatronUI rendered. The normal-firmware diagnostic still
+  has zero GC880 draws and an unchanged black QMP screenshot; more context and
+  draw behavior remains to be modeled. This is evidence of a guest GPU path
+  blocker rather than a CPU throughput problem. This
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
   at state index ``0xE01`` for command-destination events. Both cores also
   accept the pixel-destination EVENT used by the captured driver to signal
@@ -986,15 +1015,20 @@ captured banner does not prove that GPU initialization completed. The supplied
 DTB boot log reports that the optional VG clock is unavailable; the target
 DTB does not provide the clock name requested by that driver. The available
 i.MX6 reference manual describes the GPU blocks but does not specify their
-internal Vivante register reset values or identify the target feature register
-contents. The matching vendor driver and a separate open-source Linux driver
-identify register offsets and a software reset sequence, but neither
-establishes this board's silicon readbacks or reset effects. Round 205 gives
-the driver-compatible GC880/GC320 model and revision words, conservative zero
-feature fields, and ready/idle status. Round 206's device-node check confirms
-the driver registration path under QEMU. A read-only target debugfs sample
-reports GC880 model/revision ``880/0x5106`` and GC320 ``320/0x5007``; it shows
-an idle GPU and does not capture a command buffer. Round 208 adds a
+internal Vivante register reset values. The matching vendor driver queries the
+chip-feature, minor-feature, and chip-spec registers while identifying each
+core. Round 206's device-node check confirms the driver registration path under
+QEMU. A read-only target debugfs sample reports GC880 model/revision
+``880/0x5106`` and GC320 ``320/0x5007``; it shows an idle GPU and does not
+capture a command buffer. Round 260 supplies the read-only feature and
+specification words from the Etnaviv i.MX6 DualLite GC880/GC320 profiles, whose
+model/revision pairs match that target sample. In particular, the GC880 profile
+advertises its 3D pipeline while GC320 does not. The test checks both cores'
+feature and spec words, write protection, and persistence across reset. The
+target registers were not read directly; the evidence is the matching
+model/revision profile and driver query path. This corrects QEMU's previous
+all-zero feature response, but does not implement the GC880 3D drawing engine
+or prove EGL context creation. Round 208 adds a
 bounded GC320 front-end command subset: guest RAM command buffers may load the
 GC320 2D-engine state with ``LOAD_STATE``, skip ``NOP``, and stop on ``END``.
 The current DMA address advances to the 64-bit-aligned end of the stream, and
@@ -1085,9 +1119,81 @@ queue when it becomes a LINK. The GC320 qtest verifies that the linked command
 clears guest pixels, and the GC880 qtest verifies command completion and the
 captured event IRQ, in each case without a second FE MMIO write. Reset cancels
 the poll; migration restores it for a parked queue. This is bounded front-end
-queue progress, not GC880 rendering. The original Qt diagnostic still captures
-a black screen, ten completed startup commands, and no draw command, so the
-homescreen remains unsupported and unverified.
+queue progress, not GC880 rendering.
+Round 262 extends the captured GC880 startup context through the driver's
+texture reset blocks: 12-word blocks at ``0x2000``–``0x2240`` and
+``0x2400``–``0x2740``, plus the 12 single-word LOD0 reset states at
+``0x2c00``–``0x2ec0``. Values are constrained to the vendor context image
+(zero, except the ``0x21c0`` block's ``0x00321000``). The FE qtest checks those
+state writes, queue completion and the captured IRQ. An additional captured
+10-word zero block at state ``0x1678`` is accepted based on the active FE
+command buffer dump. The captured 1024-word zero blocks at ``0xc000`` and
+``0xd000``, followed by the driver-defined 1024-word vertex and fragment
+uniform blocks at ``0x5000`` and ``0x7000``, are retained in GC880 context
+storage, outside the 16 KiB MMIO register aperture; the storage is reset and
+migrated with the device. Zero in the LOAD_STATE count field is decoded as
+1024 words. The captured four-word zero initialization at pixel-engine state
+``0x1400``, seven-word zero block at ``0x1414``, and single zero state at
+``0x1434`` are also accepted, along with the ``0x1454`` three-word block
+``0, 0, 0x10`` and ``0x14a8`` four-word block ``UINT32_MAX, UINT32_MAX, 0, 0``.
+The captured pixel-engine state writes at ``0x14a0``–``0x14b8`` and zero block
+at ``0x1580`` plus composition state ``0x3008`` are constrained to the vendor
+values. The original UI's first post-initialization state packet updates
+``0x14a4`` from ``0x000e400c`` to captured ``0xfffffbff``; QEMU applies the
+documented mask bits for the ``LOGIC_OP`` fields, preserving the copy operation
+and setting the captured bit 11. A later ``0x000e406c`` update is accepted, but
+its additional bits remain uninterpreted. The qtest checks the masked field
+result and queue completion. The single-pixel-pipe branch also submits a zero
+block at ``0x1460``
+and zero states at ``0x1430``, ``0x1410``, ``0x1480``, ``0x1500``, ``0x1520``
+and ``0x1540``; qtest covers these. The qtest
+also checks the five-word zero resolve block at ``0x1604`` and the zero states
+at ``0x1620`` and ``0x1630``, then checks both zero initialization and the
+captured ``0x55555555`` fill-value block at ``0x1640``. This value is inactive
+for the tested copy configuration. It also checks zero states at ``0x163c``,
+``0x16a0``, and ``0x16b4``. It submits the
+startup sequence through these states. It also checks the tile-status value
+``0x00200000`` at ``0x1654``, the eight-word zero block at ``0x1658``, and
+the merged 24-word zero block at ``0x1720``.
+After that context restore, the original Qt process submits PA state
+``0x0a2c`` with captured value ``0x34000001``. Etnaviv names this
+``W_CLIP_LIMIT`` but does not document its fields; QEMU stores only this exact
+captured value. The qtest checks that write and subsequent FE completion. No
+meaning is inferred for the individual bits. The next observed PA state is
+``FLAGS`` at ``0x0a88`` with value ``0x01000000``; QEMU retains this exact
+captured value. Etnaviv marks bit 24 as undocumented for this core family. The
+next captured PA update sets ``SYSTEM_MODE`` at ``0x0a28`` to ``0x11``, the
+documented OpenGL mode; QEMU accepts this alongside startup zero. The captured
+FE programs semaphore and stall-token state ``0x705`` (RA to PE); this is a
+separate GPU-engine synchronization state, not an FE STALL packet. The FE next
+selects A8R8G8B8 source/destination formats in resolve configuration
+``0x1604 = 0x606`` and sets both resolve dither words at ``0x1630`` and
+``0x1634`` to ``UINT32_MAX``. The qtest checks these state updates and event
+completion/IRQ. The GC880 resolve engine now copies linear A8R8G8B8 rows when
+the guest sets source/destination addresses and strides, a nonzero window size,
+and writes ``1`` to the resolve kicker at ``0x1600``. The implementation bounds
+the copy to 1,048,576 pixels, translates source and destination rows through
+the GPU MMU, snapshots the bounded source image before writing, and leaves
+stride padding untouched. This preserves source pixels when source and
+destination ranges overlap or alias through the GPU MMU. The qtest checks
+copied guest pixels, overlapping rows, stride padding, the FE completion
+pointer, and command IRQ. The engine
+also performs the captured single-value A8R8G8B8 clear mode when clear control
+is ``0x0001ffff`` and all four fill words match; a qtest verifies fill pixels,
+preserved stride padding, completion, IRQ and reset. Other formats, format
+conversion, downsampling, tiled surfaces, alternate clear modes and tile-status
+processing remain unsupported. The accepted fields are the documented
+Vivante ``RS_CONFIG``, source/destination address and stride, ``WINDOW_SIZE``,
+``CLEAR_CONTROL`` and ``FILL_VALUE`` states.
+The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
+as a no-op because this model has no tile-status cache. The original firmware
+also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
+FE-to-PE STALL token ``0x705``. QEMU retains the semaphore state and accepts
+only this captured STALL header/token pair when the matching ``0x701`` state
+is present. The qtest verifies that this setup reaches the following event IRQ
+and that a mismatched STALL token does not complete the queue.
+The model still does not execute shaders; original Qt rendering and the
+homescreen remain unverified.
 Framebuffer scanout now presents the captured startup splash. EGLFS rendering
 and full 3D acceleration remain separate open goals.
 Round 230 adds bounded GC320 PE1.0 ``LINE`` drawing for solid X8R8G8B8 and
