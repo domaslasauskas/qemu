@@ -86,6 +86,8 @@
 #define GPU_FE_3D_GENERIC_ATTRIB_SCALE  0x0780
 #define GPU_FE_3D_DECODE_SELECT         0x0860
 #define GPU_FE_3D_VERTEX_SHADER_SETUP   0x0804
+#define GPU_FE_3D_VERTEX_INPUT_0        0x0820
+#define GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE 0x00020001
 #define GPU_FE_3D_PA_FIXED_SETUP        0x0a00
 #define GPU_FE_3D_PA_ZERO_SETUP_1       0x0a08
 #define GPU_FE_3D_PA_FIXED_SETUP_2      0x0a0c
@@ -911,6 +913,11 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case GPU_FE_3D_COLOR_AUTO_DISABLE_COUNT:
         if (value != 0 && value != 0x0000a000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_VERTEX_INPUT_0:
+        if (value != 0 && value != GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE) {
             return false;
         }
         break;

@@ -1245,6 +1245,11 @@ byte offset ``0x600`` and retains it in the existing GPU register state. Qtest
 checks FE completion, event IRQ, malformed packet rejection, MMIO readback and
 migration. The implementation does not fetch vertex streams or execute a
 shader; no pixels are produced and the Qt homescreen remains unverified.
+Round 266 accepts the captured one-word ``VS_INPUT[0]`` value at byte offset
+``0x820`` (``0x00020001``). Qtest checks completion/IRQ, MMIO readback, reset,
+migration and rejection of unsupported values and offsets. This stores the
+captured input-routing word but does not fetch vertex attributes or execute a
+shader; no pixels are produced and the Qt homescreen remains unverified.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
