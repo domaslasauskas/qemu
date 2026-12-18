@@ -17,6 +17,7 @@ imx6_gpu_command_submit(uint32_t core, uint64_t address, uint32_t prefetch) "GPU
 imx6_gpu_command_fetch(uint32_t core, uint64_t address, uint32_t header, uint32_t opcode) "GPU core %u command fetch address 0x%" PRIx64 " header 0x%08x opcode %u"
 imx6_gpu_command_complete(uint32_t core, uint64_t address) "GPU core %u command complete address 0x%" PRIx64
 imx6_gpu_draw_instanced(uint32_t core, uint32_t instances, uint32_t vertices, uint32_t start_index) "GPU core %u DRAW_INSTANCED instances %u vertices %u start %u"
+imx6_gpu_vertex_uniforms(uint32_t core, uint32_t count, uint32_t offset) "GPU core %u loaded %u vertex shader uniform words at 0x%04x"
 imx6_gpu_draw_2d(uint32_t core, uint32_t address, uint32_t rectangles, uint64_t pixels, uint32_t color) "GPU core %u DRAW_2D destination 0x%08x rectangles %u pixels %" PRIu64 " color 0x%08x"
 imx6_gpu_bitblt(uint32_t core, uint32_t source, uint32_t destination, uint32_t rectangles, uint64_t pixels) "GPU core %u BIT_BLT source 0x%08x destination 0x%08x rectangles %u pixels %" PRIu64
 imx6_gpu_event(uint32_t core, uint32_t event, uint32_t destination) "GPU core %u EVENT %u destination 0x%x"

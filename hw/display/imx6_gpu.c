@@ -125,6 +125,9 @@
 #define GPU_FE_3D_SHADER_CONTEXT_BASE  0xc000
 #define GPU_FE_3D_SHADER_CONTEXT_COUNT 1024
 #define GPU_FE_3D_SHADER_CONTEXT_BLOCKS 2
+#define GPU_FE_3D_VERTEX_UNIFORMS_BASE 0x5000
+#define GPU_FE_3D_VERTEX_UNIFORMS_COUNT 4
+#define GPU_FE_3D_VERTEX_UNIFORMS_SIZE 0x1000
 #define GPU_FE_3D_STATE_SPACE_LAST      0x3fffc
 #define GPU_FE_3D_PIXEL_ENGINE_BASE    0x1400
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT   4
@@ -757,7 +760,9 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
 }
 
 static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
-                                      uint32_t value)
+                                      uint32_t value,
+                                      bool vertex_uniform_vector,
+                                      bool vertex_uniform_scalar)
 {
     IMX6GPUState *s = core->parent;
 
@@ -779,8 +784,15 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         bool uniform_context =
             (offset >= 0x5000 && offset < 0x6000) ||
             (offset >= 0x7000 && offset < 0x8000);
+        bool vertex_uniform = vertex_uniform_vector &&
+            offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
+            offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
+                     GPU_FE_3D_VERTEX_UNIFORMS_SIZE;
+        bool captured_uniform_scalar = vertex_uniform_scalar &&
+            offset == 0x5040 && value == 0;
 
-        if ((!shader_context && !uniform_context) || value != 0) {
+        if ((!shader_context && !uniform_context) ||
+            (!vertex_uniform && value != 0 && !captured_uniform_scalar)) {
             return false;
         }
         s->gc880_context_state[offset / sizeof(uint32_t)] = value;
@@ -1381,6 +1393,20 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                  state_offset == GPU_FE_3D_SHADER_CONTEXT_BASE +
                     GPU_FE_3D_SHADER_CONTEXT_COUNT * sizeof(uint32_t)) &&
                 count == GPU_FE_3D_SHADER_CONTEXT_COUNT;
+            bool vertex_uniform_setup =
+                state_offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
+                state_offset <= GPU_FE_3D_VERTEX_UNIFORMS_BASE +
+                                GPU_FE_3D_VERTEX_UNIFORMS_SIZE -
+                                GPU_FE_3D_VERTEX_UNIFORMS_COUNT *
+                                sizeof(uint32_t) &&
+                !((state_offset - GPU_FE_3D_VERTEX_UNIFORMS_BASE) & 0xf) &&
+                count == GPU_FE_3D_VERTEX_UNIFORMS_COUNT;
+            bool vertex_uniform_singleton =
+                state_offset == 0x5040 && count == 1;
+            bool vertex_uniform_bank =
+                state_offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
+                state_offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
+                               GPU_FE_3D_VERTEX_UNIFORMS_SIZE;
             bool pixel_engine_setup =
                 state_offset == GPU_FE_3D_PIXEL_ENGINE_BASE &&
                 count == GPU_FE_3D_PIXEL_ENGINE_COUNT;
@@ -1435,6 +1461,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   !captured_context_setup &&
                   !thread_walker_setup &&
                   !context_1024_setup &&
+                  !vertex_uniform_setup &&
                   !pixel_engine_setup &&
                   !pixel_engine_setup_2 &&
                   !pixel_engine_setup_3 &&
@@ -1449,6 +1476,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 ((header & (1U << 26)) && !pa_fixed_setup &&
                  !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
                  !setup_fixed_2) ||
+                (vertex_uniform_bank && count == 1 &&
+                 !vertex_uniform_singleton) ||
                 count > words - consumed ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + consumed * sizeof(uint32_t), &value)) {
@@ -1469,13 +1498,18 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 }
                 consumed++;
                 if (!imx6_gpu_gc880_load_state(
-                        core, state_offset + i * sizeof(uint32_t), value)) {
+                        core, state_offset + i * sizeof(uint32_t), value,
+                        vertex_uniform_setup, vertex_uniform_singleton)) {
                     qemu_log_mask(LOG_GUEST_ERROR,
                                   "imx6-gpu: unsupported GC880 state "
                                   "(0x%" HWADDR_PRIx ", 0x%08x)\n",
                                   state_offset + i * sizeof(uint32_t), value);
                     return;
                 }
+            }
+            if (vertex_uniform_setup) {
+                trace_imx6_gpu_vertex_uniforms(core->index, count,
+                                               state_offset);
             }
         } else if (opcode == GPU_FE_OP_STALL) {
             uint32_t token;

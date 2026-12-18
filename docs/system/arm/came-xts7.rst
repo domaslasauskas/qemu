@@ -1233,6 +1233,13 @@ qtest covers the captured tile state and six-vertex packet plus rejection of a
 malformed vertex count. This is front-end command progress only: no vertices,
 shaders, texture sampling, depth/color processing or pixels are produced. The
 original Qt homescreen remains unverified.
+Round 264 accepts aligned four-word vector writes across the GC880 vertex
+shader ``VS_UNIFORMS`` bank at ``0x5000``–``0x5fff``. The original Qt trace
+submits vectors at ``0x5000`` and ``0x5010`` and a zero singleton at ``0x5040``;
+QEMU retains the words in the existing context bank and lets the FE reach
+subsequent commands. Three-word and misaligned vector writes and uncaptured
+nonzero singleton writes are rejected. This does not execute the shader or
+produce pixels; the Qt homescreen remains unverified.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
