@@ -51,6 +51,7 @@
 #define GPU_FE_OP_WAIT              7
 #define GPU_FE_OP_LINK              8
 #define GPU_FE_OP_STALL             9
+#define GPU_FE_OP_DRAW_INSTANCED    12
 #define GPU_FE_LOAD_STATE_COUNT_SHIFT 16
 #define GPU_FE_LOAD_STATE_COUNT_MASK  0x3ff
 #define GPU_FE_LOAD_STATE_OFFSET_MASK 0xffff
@@ -150,6 +151,10 @@
 #define GPU_FE_3D_RESOLVE_EXTRA_ENDIAN_MASK 0x00000300
 #define GPU_FE_3D_TILE_STATUS_BASE     0x1658
 #define GPU_FE_3D_TILE_STATUS_COUNT    8
+#define GPU_FE_3D_TILE_DEPTH_BASE     0x1664
+#define GPU_FE_DRAW_INSTANCED_INDEXED (1U << 20)
+#define GPU_FE_DRAW_INSTANCED_TRIANGLES (4U << 16)
+#define GPU_FE_DRAW_INSTANCED_MAX_VERTICES 4096
 #define GPU_FE_3D_PA_W_CLIP_LIMIT      0x0a2c
 #define GPU_FE_3D_MMU_V0_FE_PAGE_TABLE 0x0400
 #define GPU_FE_3D_SEMAPHORE_TOKEN    0x3808
@@ -888,6 +893,18 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case GPU_FE_3D_TILE_STATUS_BASE:
+    case GPU_FE_3D_TILE_STATUS_BASE + 4:
+    case GPU_FE_3D_TILE_DEPTH_BASE:
+    case GPU_FE_3D_TILE_DEPTH_BASE + 4:
+        if (value & 0x3f) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_TILE_STATUS_BASE + 8:
+    case GPU_FE_3D_TILE_DEPTH_BASE + 8:
+        /* Clear values are retained as opaque 32-bit state. */
+        break;
     case GPU_FE_3D_PIXEL_ENGINE_BASE_3:
     case GPU_FE_3D_PIXEL_ENGINE_BASE_3 + 4:
         if (value != 0) {
@@ -921,12 +938,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1520:
     case 0x1540:
     case 0x16b4:
-    case 0x1658:
-    case 0x165c:
-    case 0x1660:
-    case 0x1664:
-    case 0x1668:
-    case 0x166c:
     case 0x1670:
     case 0x16a4:
     case 0x16a8:
@@ -1073,7 +1084,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case 0x1654:
-        if (value != 0x00200000) {
+        if (value != 0x00200000 && value != 0x00000022 &&
+            value != 0x00000063) {
             return false;
         }
         break;
@@ -1401,6 +1413,10 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             bool tile_status_setup =
                 state_offset == GPU_FE_3D_TILE_STATUS_BASE &&
                 count == GPU_FE_3D_TILE_STATUS_COUNT;
+            bool tile_color_setup =
+                state_offset == GPU_FE_3D_TILE_STATUS_BASE && count == 3;
+            bool tile_depth_setup =
+                state_offset == GPU_FE_3D_TILE_DEPTH_BASE && count == 3;
             uint32_t value;
 
             if ((delay_states ?
@@ -1427,7 +1443,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   !pixel_engine_setup_6 &&
                   !resolve_setup && !resolve_setup_2 && !resolve_setup_3 &&
                   !tile_state_setup &&
-                  !tile_status_setup &&
+                  !tile_status_setup && !tile_color_setup &&
+                  !tile_depth_setup &&
                   count != 1)) ||
                 ((header & (1U << 26)) && !pa_fixed_setup &&
                  !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
@@ -1476,6 +1493,37 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 return;
             }
             consumed++;
+        } else if (opcode == GPU_FE_OP_DRAW_INSTANCED) {
+            uint32_t draw_count, start_index;
+            uint32_t instances = header & 0xffff;
+            uint32_t vertex_count;
+
+            if ((header & 0x07ff0000) !=
+                    (GPU_FE_DRAW_INSTANCED_INDEXED |
+                     GPU_FE_DRAW_INSTANCED_TRIANGLES) ||
+                instances != 1 ||
+                consumed + 2 > words ||
+                !imx6_gpu_gc880_fetch_word(
+                    core, address + consumed * sizeof(uint32_t),
+                    &draw_count) ||
+                !imx6_gpu_gc880_fetch_word(
+                    core, address + (consumed + 1) * sizeof(uint32_t),
+                    &start_index)) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC880 DRAW_INSTANCED header\n");
+                return;
+            }
+            vertex_count = draw_count & 0x00ffffff;
+            if ((draw_count & 0xff000000) || !vertex_count ||
+                vertex_count > GPU_FE_DRAW_INSTANCED_MAX_VERTICES ||
+                vertex_count % 3 || start_index) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: unsupported GC880 DRAW_INSTANCED range\n");
+                return;
+            }
+            consumed += 2;
+            trace_imx6_gpu_draw_instanced(core->index, instances,
+                                          vertex_count, start_index);
         } else if (opcode == GPU_FE_OP_LINK) {
             uint32_t next_prefetch = header & GPU_FE_CONTROL_PREFETCH_MASK;
             uint32_t target = 0;

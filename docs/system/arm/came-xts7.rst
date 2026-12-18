@@ -1152,9 +1152,10 @@ at ``0x1620`` and ``0x1630``, then checks both zero initialization and the
 captured ``0x55555555`` fill-value block at ``0x1640``. This value is inactive
 for the tested copy configuration. It also checks zero states at ``0x163c``,
 ``0x16a0``, and ``0x16b4``. It submits the
-startup sequence through these states. It also checks the tile-status value
-``0x00200000`` at ``0x1654``, the eight-word zero block at ``0x1658``, and
-the merged 24-word zero block at ``0x1720``.
+startup sequence through these states. It also checks the captured
+``MEM_CONFIG`` values ``0x00200000``, ``0x22`` and ``0x63`` at ``0x1654``, the
+captured color and depth tile-state blocks at ``0x1658``/``0x1664``, and the
+merged 24-word zero block at ``0x1720``.
 After that context restore, the original Qt process submits PA state
 ``0x0a2c`` with captured value ``0x34000001``. Etnaviv names this
 ``W_CLIP_LIMIT`` but does not document its fields; QEMU stores only this exact
@@ -1215,7 +1216,23 @@ The subsequent captured stream writes ``0x0000a000`` to GC880
 same state to zero. QEMU stores zero and this exact captured value in the
 existing GPU register bank, rejects other FE values, and migrates the state
 with that bank. This models state readback and FE progress only; color
-compression and auto-disable counter effects remain unsupported.
+compression and auto-disable counter effects remain unsupported. Round 263
+extends the tile state used by the captured FE stream: the three-word color
+block at ``0x1658`` accepts the captured status base ``0x2c880000``, surface
+base ``0x2c600000`` and clear value zero, followed by ``MEM_CONFIG`` values
+``0x22`` and ``0x63`` around the three-word depth block at ``0x1664`` (status
+base ``0x2c882800``, surface base ``0x2c895000`` and clear value
+``0xffffff00``). Base addresses must be 64-byte aligned; these values are
+stored as FE state, and no tile compression or fast-clear operation is
+implemented.
+The GC880 FE now consumes the captured indexed-triangle ``DRAW_INSTANCED``
+packet shape (one instance, zero start index, triangle vertex count divisible
+by three, up to 4096 vertices). The FE can then reach the following EVENT and
+END, advance its DMA pointer and signal the captured command IRQ. The focused
+qtest covers the captured tile state and six-vertex packet plus rejection of a
+malformed vertex count. This is front-end command progress only: no vertices,
+shaders, texture sampling, depth/color processing or pixels are produced. The
+original Qt homescreen remains unverified.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
