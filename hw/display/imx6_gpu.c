@@ -75,6 +75,7 @@
 #define GPU_FE_3D_API_MODE              0x384c
 /* The captured GL context packet addresses are word indices * 4. */
 #define GPU_FE_3D_CONTEXT_STATE_180     0x0600
+#define GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT 3
 #define GPU_FE_3D_CONTEXT_STATE_191     0x0644
 #define GPU_FE_3D_CONTEXT_STATE_1A0     0x0680
 #define GPU_FE_3D_AUTO_FLUSH            0x0670
@@ -762,7 +763,8 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
 static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       uint32_t value,
                                       bool vertex_uniform_vector,
-                                      bool vertex_uniform_scalar)
+                                      bool vertex_uniform_scalar,
+                                      bool context_180_captured_setup)
 {
     IMX6GPUState *s = core->parent;
 
@@ -801,6 +803,13 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     }
 
     if (imx6_gpu_gc880_texture_state(offset, value)) {
+        goto store;
+    }
+    if (context_180_captured_setup &&
+        offset >= GPU_FE_3D_CONTEXT_STATE_180 &&
+        offset < GPU_FE_3D_CONTEXT_STATE_180 +
+                 GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT *
+                 sizeof(uint32_t)) {
         goto store;
     }
     if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE &&
@@ -1339,6 +1348,9 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_UNKNOWN_STATE_3834 && count == 2;
             bool context_180_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_180 && count == 16;
+            bool context_180_captured_setup =
+                state_offset == GPU_FE_3D_CONTEXT_STATE_180 &&
+                count == GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT;
             bool context_191_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_191 && count == 4;
             bool context_1a0_setup =
@@ -1450,6 +1462,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   count != GPU_FE_EVENT_DELAY_STATE_COUNT) :
                  (!vertex_setup && !varying_setup && !reserved_setup &&
                   !context_180_setup && !context_191_setup &&
+                  !context_180_captured_setup &&
                   !context_1a0_setup && !context_19e_setup &&
                   !context_generic_setup && !vertex_shader_setup &&
                   !pa_fixed_setup &&
@@ -1499,7 +1512,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 consumed++;
                 if (!imx6_gpu_gc880_load_state(
                         core, state_offset + i * sizeof(uint32_t), value,
-                        vertex_uniform_setup, vertex_uniform_singleton)) {
+                        vertex_uniform_setup, vertex_uniform_singleton,
+                        context_180_captured_setup)) {
                     qemu_log_mask(LOG_GUEST_ERROR,
                                   "imx6-gpu: unsupported GC880 state "
                                   "(0x%" HWADDR_PRIx ", 0x%08x)\n",

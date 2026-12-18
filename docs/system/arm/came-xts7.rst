@@ -1240,6 +1240,11 @@ QEMU retains the words in the existing context bank and lets the FE reach
 subsequent commands. Three-word and misaligned vector writes and uncaptured
 nonzero singleton writes are rejected. This does not execute the shader or
 produce pixels; the Qt homescreen remains unverified.
+Round 265 accepts the captured three-word GC880 FE-to-VS context block at
+byte offset ``0x600`` and retains it in the existing GPU register state. Qtest
+checks FE completion, event IRQ, malformed packet rejection, MMIO readback and
+migration. The implementation does not fetch vertex streams or execute a
+shader; no pixels are produced and the Qt homescreen remains unverified.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
