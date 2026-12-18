@@ -946,6 +946,12 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case 0x1700:
+        /* Captured HAL context initializes the resolve pipe offset to 0. */
+        if (value != 0) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_RESOLVE_EXTRA_CONFIG:
         /* Captured RS_EXTRA_CONFIG keeps AA/endian disabled. */
         /* Bit 20 is retained as opaque captured state. */

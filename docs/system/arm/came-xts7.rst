@@ -1173,6 +1173,12 @@ selects A8R8G8B8 source/destination formats in resolve configuration
 captured value; its AA and endian fields remain zero for the supported
 little-endian path. Bit 20 is preserved without assigning it a meaning. The
 qtest checks this state together with resolve output and event completion/IRQ.
+The captured Vivante HAL context then submits zero at per-pipe resolve offset
+``0x1700``. The HAL emits this zero setup for multiple-pipe or HALTI1 hardware;
+the Etnaviv register description marks nonzero X/Y offset fields as guesses.
+QEMU accepts the captured zero value and keeps nonzero offsets unsupported. The
+copy qtest places this state before the resolve kicker and checks guest pixels
+and completion/IRQ.
 The GC880 resolve engine now copies linear A8R8G8B8 rows when
 the guest sets source/destination addresses and strides, a nonzero window size,
 and writes ``1`` to the resolve kicker at ``0x1600``. The implementation bounds
@@ -1188,7 +1194,8 @@ preserved stride padding, completion, IRQ and reset. Other formats, format
 conversion, downsampling, tiled surfaces, alternate clear modes and tile-status
 processing remain unsupported. The accepted fields are the documented
 Vivante ``RS_CONFIG``, source/destination address and stride, ``WINDOW_SIZE``,
-``CLEAR_CONTROL``, ``FILL_VALUE`` and the captured ``RS_EXTRA_CONFIG`` state.
+``CLEAR_CONTROL``, ``FILL_VALUE``, captured ``RS_EXTRA_CONFIG``, and zero
+resolve-pipe offset state.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

@@ -13873,6 +13873,13 @@ static void test_came_xts7_gpu_3d_resolve_copy(void)
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0x16a0 / 4, 1, false,
                                                 &extra_config);
+    {
+        const uint32_t pipe_offset = 0;
+
+        command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                    0x1700 / 4, 1, false,
+                                                    &pipe_offset);
+    }
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0x1600 / 4, 1, false,
                                                 &kicker);
@@ -13893,6 +13900,7 @@ static void test_came_xts7_gpu_3d_resolve_copy(void)
                     dest_stride);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x16a0), ==,
                     extra_config);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1700), ==, 0);
     qtest_memread(qts, dest_address, dest, sizeof(dest));
     g_assert_cmphex(dest[0], ==, 0x10);
     g_assert_cmphex(dest[1], ==, 0x21);
@@ -15999,6 +16007,18 @@ static void test_came_xts7_gpu_3d_fe_unsupported(void)
                               sizeof(commands));
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+
+    qtest_system_reset(qts);
+    memset(commands, 0, sizeof(commands));
+    stl_le_p(commands, (1U << 27) | (1U << 16) | (0x1700 / 4));
+    stl_le_p(commands + 4, 1); /* Nonzero pipe offsets lack evidence. */
+    stl_le_p(commands + 8, 2U << 27);
+    gpu_submit_gc880_commands(qts, command_address, commands,
+                              sizeof(commands));
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1700), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 9));
 
     qtest_system_reset(qts);
     memset(commands, 0, sizeof(commands));
