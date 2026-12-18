@@ -1250,6 +1250,15 @@ Round 266 accepts the captured one-word ``VS_INPUT[0]`` value at byte offset
 migration and rejection of unsupported values and offsets. This stores the
 captured input-routing word but does not fetch vertex attributes or execute a
 shader; no pixels are produced and the Qt homescreen remains unverified.
+Round 267 accepts the captured two-word GC880 FE context packet at byte offset
+``0x680`` and retains its guest words in the existing register state. The
+captured HAL allocates an eight-word zero-default context block there; the
+original firmware packet carries two aligned opaque words
+(``0x2c88abe0`` and ``0x2c88ac20`` in this replay). Qtest checks command
+completion/IRQ, readback, reset, migration and rejection of other packet
+shapes/offsets. The address fields remain opaque and no vertex output buffer
+is consumed; the original Qt screen remains black and shader execution is not
+implemented.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
