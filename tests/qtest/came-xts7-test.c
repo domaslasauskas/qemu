@@ -13919,6 +13919,23 @@ static void test_came_xts7_gpu_captured_hdepth_control(void)
     g_assert_false(qtest_get_irq(qts, 9));
 
     qtest_system_reset(qts);
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, event_mask);
+    hdepth_control = 0;
+    command_size = gpu_append_gc880_load_state(commands, 0, 0x0e20 / 4,
+                                                1, false, &hdepth_control);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x0e01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0e20), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_mask);
+    g_assert_false(qtest_get_irq(qts, 9));
+
+    qtest_system_reset(qts);
     hdepth_control = 0x00001001;
     command_size = gpu_append_gc880_load_state(commands, 0, 0x0e20 / 4,
                                                 1, false, &hdepth_control);
