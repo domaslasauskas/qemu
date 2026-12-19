@@ -53,6 +53,10 @@
 - Track every QEMU and qtest process started during a round, including its PID
   or process group and purpose. Prefer QMP `quit` or the test harness's normal
   shutdown path when work completes.
+- Do not leave an emulator running after the inspection, test, or replay that
+  needed it has finished. Reap completed tool sessions and verify the
+  corresponding task-owned process is gone before starting another long run or
+  handing control back.
 - Stop task-owned QEMU processes as soon as their test, replay, or debugging
   session is no longer needed. Also clean them up on failures and interruptions
   before leaving the round or handing control back.
@@ -62,6 +66,9 @@
 - Do not stop QEMU processes that belong to the user, Docker, another project,
   or another active task. Identify ownership from the exact command line and
   launch record before sending signals.
+- Before completing a round, account for every QEMU and qtest process launched
+  in that round and record that each exited; if one remains, state why and keep
+  working on cleanup rather than treating the round as complete.
 
 ## Target identity and evidence
 
