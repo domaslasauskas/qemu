@@ -138,8 +138,10 @@
 #define GPU_FE_3D_STATE_SPACE_LAST      0x3fffc
 #define GPU_FE_3D_PIXEL_ENGINE_BASE    0x1400
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT   4
+#define GPU_FE_3D_PIXEL_ENGINE_SIZE    0x10
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_2  0x1414
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT_2 7
+#define GPU_FE_3D_PIXEL_ENGINE_SIZE_2  0x1c
 #define GPU_FE_3D_COLOR_TARGET_STRIDE  0x1434
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_3  0x1454
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT_3 3
@@ -781,6 +783,33 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       bool context_1a8_captured_setup)
 {
     IMX6GPUState *s = core->parent;
+    bool depth_range_register = offset == 0x1404 || offset == 0x1408 ||
+                                offset == 0x140c;
+    bool depth_range_value = depth_range_register && value == 0x3f800000;
+    bool depth_normalize_value = offset == 0x140c &&
+                                 value == 0x4b7fffff;
+    bool valid_depth_value = depth_range_value || depth_normalize_value;
+    bool blend_state = offset == 0x1420 || offset == 0x1424 ||
+                       offset == 0x1428 || offset == 0x142c ||
+                       offset == 0x1418 || offset == 0x141c;
+    bool aligned_depth_stride = offset == 0x1414 && !(value & 0xf);
+
+    if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE &&
+        offset < GPU_FE_3D_PIXEL_ENGINE_BASE +
+                 GPU_FE_3D_PIXEL_ENGINE_SIZE &&
+        value && offset != 0x1400 && !valid_depth_value) {
+        return false;
+    }
+    if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE_2 &&
+        offset < GPU_FE_3D_PIXEL_ENGINE_BASE_2 +
+                 GPU_FE_3D_PIXEL_ENGINE_SIZE_2 &&
+        value && !blend_state && !aligned_depth_stride) {
+        return false;
+    }
+    if ((offset == 0x1410 && (value & 0x3f)) ||
+        (offset == 0x1414 && (value & 0xf))) {
+        return false;
+    }
 
     /* The captured stream clears the final word in the 256 KiB state space. */
     if (offset == GPU_FE_3D_STATE_SPACE_LAST) {
@@ -859,27 +888,16 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     }
     if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE &&
         offset < GPU_FE_3D_PIXEL_ENGINE_BASE +
-                 GPU_FE_3D_PIXEL_ENGINE_COUNT * sizeof(uint32_t)) {
-        if (value && offset != 0x1400) {
-            return false;
-        }
-        if (offset != 0x1400) {
-            goto store;
-        }
+                 GPU_FE_3D_PIXEL_ENGINE_SIZE &&
+        offset != 0x1400 && !depth_range_register) {
+        goto store;
     }
     if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE_2 &&
         offset < GPU_FE_3D_PIXEL_ENGINE_BASE_2 +
-                 GPU_FE_3D_PIXEL_ENGINE_COUNT_2 * sizeof(uint32_t)) {
+                 GPU_FE_3D_PIXEL_ENGINE_SIZE_2 &&
+        !blend_state && offset != 0x1414) {
         /* The captured glyph draw configures the blend registers here. */
-        if (value && offset != 0x1420 && offset != 0x1424 &&
-            offset != 0x1428 && offset != 0x142c &&
-            offset != 0x1418 && offset != 0x141c) {
-            return false;
-        }
-        if (offset != 0x1420 && offset != 0x1424 && offset != 0x1428 &&
-            offset != 0x142c && offset != 0x1418 && offset != 0x141c) {
-            goto store;
-        }
+        goto store;
     }
     if (offset == GPU_FE_3D_COLOR_TARGET_STRIDE) {
         /* Zero clears the context field; active strides are 16-byte aligned. */
@@ -1139,9 +1157,16 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case 0x1400:
         if (value != 0 && value != 0x04011111 &&
-            value != 0x05010111) {
+            value != 0x05010111 && value != 0x04011711) {
             return false;
         }
+        break;
+    case 0x1404:
+    case 0x1408:
+    case 0x140c:
+        break;
+    case 0x1410:
+    case 0x1414:
         break;
     case 0x1418:
         if (value != 0 && value != 0x00070007) {
@@ -1162,7 +1187,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x14b4:
     case 0x14b8:
     case 0x3008:
-    case 0x1410:
     case 0x1480:
     case 0x1500:
     case 0x1520:

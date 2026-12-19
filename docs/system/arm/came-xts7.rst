@@ -1335,6 +1335,18 @@ or touch delivery.
 The original firmware replay remains the check for subsequent FE progress;
 the MegatronUI homescreen and application-level touch acceptance remain open.
 
+Round 274 adds the captured GC880 depth-range state at ``0x1408`` and
+normalization value at ``0x140c`` to the existing FE/render path. The original
+firmware now advances past ``0x1408 = 1.0`` and ``0x140c = 0x4b7fffff``; its
+next unsupported state is the piped depth address at ``0x1480``. The bounded
+frame695 qtest supplies an explicit depth target and depth-test configuration,
+then checks that a covered guest depth sample changes while memory beyond the
+surface is unchanged and the existing color output remains within its captured
+pixel tolerance. The qtest also checks FE completion, rejection of an
+unsupported far value, and migration retention of depth-range/address/stride
+state. The original Qt screenshot remains black with no draw packets, so this
+depth slice does not claim visible UI rendering or touch delivery.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
