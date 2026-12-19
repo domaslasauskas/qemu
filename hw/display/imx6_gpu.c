@@ -806,7 +806,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         value && !blend_state && !aligned_depth_stride) {
         return false;
     }
-    if ((offset == 0x1410 && (value & 0x3f)) ||
+    if (((offset == 0x1410 || offset == 0x1480) && (value & 0x3f)) ||
         (offset == 0x1414 && (value & 0xf))) {
         return false;
     }
@@ -1167,6 +1167,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case 0x1410:
     case 0x1414:
+    case 0x1480:
         break;
     case 0x1418:
         if (value != 0 && value != 0x00070007) {
@@ -1187,7 +1188,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x14b4:
     case 0x14b8:
     case 0x3008:
-    case 0x1480:
     case 0x1500:
     case 0x1520:
     case 0x1540:
@@ -2519,7 +2519,10 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
                                    bool *write_depth, bool *depth_pass)
 {
     uint32_t config = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1400)];
-    uint32_t address = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1410)];
+    uint32_t pipe_address =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1480)];
+    uint32_t address = pipe_address ? pipe_address :
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1410)];
     uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1414)];
     uint32_t compare = (config >> 8) & 7;
     uint32_t ts_status = 0, ts_tile_index = 0;
@@ -3271,7 +3274,9 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
     trace_imx6_gpu_render_draw_depth(
         address - 4 * sizeof(uint32_t),
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1400)],
-        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1410)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1480)] ?
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1480)] :
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1410)],
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1414)],
         s->draw_depth_samples, s->draw_depth_passes,
         s->draw_depth_samples - s->draw_depth_passes);

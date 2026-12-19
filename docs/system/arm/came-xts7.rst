@@ -1347,6 +1347,16 @@ unsupported far value, and migration retention of depth-range/address/stride
 state. The original Qt screenshot remains black with no draw packets, so this
 depth slice does not claim visible UI rendering or touch delivery.
 
+Round 275 accepts the captured GC880 ``PIPE[0].DEPTH_ADDR`` FE state at
+``0x1480`` and uses a nonzero pipe-0 target for bounded depth-buffer reads and
+writes, with the existing single-target ``0x1410`` path retained as a fallback
+when no pipe-0 address is programmed. The qtest gives these addresses distinct,
+non-overlapping guest surfaces and checks covered depth writes, untouched decoy
+and outside sentinels, color output, FE completion and event IRQ acknowledgment.
+The captured ``0x1480 = 0x2c895000`` address has not yet demonstrated an
+original-app draw; this slice does not claim the MegatronUI home screen or
+application-level touch.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

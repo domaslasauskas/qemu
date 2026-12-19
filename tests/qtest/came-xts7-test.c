@@ -13993,11 +13993,14 @@ static void test_came_xts7_gpu_3d_draw_instanced_fe(void)
     g_free(trace_path);
 }
 
+static size_t gpu_build_pixel_event(uint8_t *commands, uint32_t event,
+                                    uint32_t delay_state_value);
+
 static void test_came_xts7_gpu_frame695_replay(void)
 {
     enum {
         TARGET_WORDS = 0x280000 / sizeof(uint32_t),
-        INSERTED_STATE_WORDS = 18,
+        INSERTED_STATE_WORDS = 20,
         ROI_X = 332, ROI_Y = 220, ROI_WIDTH = 360, ROI_HEIGHT = 160,
         ROI_RGB_BYTES = ROI_WIDTH * ROI_HEIGHT * 3,
     };
@@ -14014,6 +14017,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
     gsize command_size, before_size, after_size;
     uint32_t *target = g_new(uint32_t, TARGET_WORDS);
     uint32_t *depth_target = g_new(uint32_t, TARGET_WORDS);
+    uint32_t *depth_decoy = g_new(uint32_t, TARGET_WORDS);
     const size_t draws[] = { 1242, 1382 };
     size_t changed = 0, error_sum = 0, budget_events = 0;
     size_t budget_rejections = 0;
@@ -14053,6 +14057,8 @@ static void test_came_xts7_gpu_frame695_replay(void)
         stl_le_p((uint8_t *)target + i * sizeof(*target), blue);
         stl_le_p((uint8_t *)depth_target + i * sizeof(*depth_target),
                  0xffffff00);
+        stl_le_p((uint8_t *)depth_decoy + i * sizeof(*depth_decoy),
+                 0xffffff00);
     }
     g_assert_true(g_file_get_contents(before_path, &before, &before_size,
                                       NULL));
@@ -14080,9 +14086,11 @@ static void test_came_xts7_gpu_frame695_replay(void)
     }
     qtest_memwrite(qts, 0x2c600000, (const uint8_t *)target,
                    TARGET_WORDS * sizeof(*target));
-    qtest_memwrite(qts, 0x2e000000, (const uint8_t *)depth_target,
+    qtest_memwrite(qts, 0x2e400000, (const uint8_t *)depth_decoy,
+                   TARGET_WORDS * sizeof(*depth_decoy));
+    qtest_memwrite(qts, 0x2c895000, (const uint8_t *)depth_target,
                    TARGET_WORDS * sizeof(*depth_target));
-    qtest_writel(qts, 0x2e400000, 0x5a5aa5a5);
+    qtest_writel(qts, 0x2e800000, 0x5a5aa5a5);
     const struct { const char *name; uint64_t address; } fixtures[] = {
         { "label-atlas.bin", 0x2d0dd780 },
         { "label-stream-index.bin", 0x2c88e6f8 },
@@ -14142,10 +14150,11 @@ static void test_came_xts7_gpu_frame695_replay(void)
         const uint32_t depth_config = 0x04011711;
         const uint32_t depth_range = 0x3f800000;
         const uint32_t depth_normalize = 0x4b7fffff;
-        const uint32_t depth_base = 0x2e000000;
+        const uint32_t depth_base = 0x2e400000;
+        const uint32_t pipe_depth_base = 0x2c895000;
         const uint32_t depth_stride = 0x1000;
-        commands = g_realloc(commands, command_size + 72);
-        memmove(commands + insert_offset + 72, commands + insert_offset,
+        commands = g_realloc(commands, command_size + 80);
+        memmove(commands + insert_offset + 80, commands + insert_offset,
                 command_size - insert_offset);
         state_size = gpu_append_gc880_load_state(
             (uint8_t *)commands + insert_offset, state_size,
@@ -14174,7 +14183,10 @@ static void test_came_xts7_gpu_frame695_replay(void)
         state_size = gpu_append_gc880_load_state(
             (uint8_t *)commands + insert_offset, state_size,
             0x1414 / 4, 1, false, &depth_stride);
-        g_assert_cmpuint(state_size, ==, 72);
+        state_size = gpu_append_gc880_load_state(
+            (uint8_t *)commands + insert_offset, state_size,
+            0x1480 / 4, 1, false, &pipe_depth_base);
+        g_assert_cmpuint(state_size, ==, 80);
         command_size += state_size;
     }
     commands = g_realloc(commands, command_size + 8);
@@ -14196,11 +14208,46 @@ static void test_came_xts7_gpu_frame695_replay(void)
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1434), ==,
                     0x00001000);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x14a4), ==, 0xc);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1480), ==,
+                    0x2c895000);
+    {
+        uint8_t event_commands[40];
+        uint32_t event_bit = 1U << 29;
+        size_t event_size = gpu_build_pixel_event(event_commands, 29, 0);
+        uint64_t event_address = command_address + 0x10000;
+
+        qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, event_bit);
+        qtest_memwrite(qts, event_address, event_commands, event_size);
+        qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, event_address);
+        qtest_writel(qts, GPU3D_FE_CONTROL,
+                     (1U << 16) | (event_size / 8));
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        event_address + event_size);
+        g_assert_true(qtest_get_irq(qts, 9));
+        g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==,
+                        event_bit);
+        g_assert_false(qtest_get_irq(qts, 9));
+    }
     qtest_memread(qts, 0x2c600000, (uint8_t *)target,
                   TARGET_WORDS * sizeof(*target));
-    qtest_memread(qts, 0x2e000000, (uint8_t *)depth_target,
+    qtest_memread(qts, 0x2c895000, (uint8_t *)depth_target,
                   TARGET_WORDS * sizeof(*depth_target));
-    g_assert_cmphex(qtest_readl(qts, 0x2e400000), ==, 0x5a5aa5a5);
+    qtest_memread(qts, 0x2e400000, (uint8_t *)depth_decoy,
+                  TARGET_WORDS * sizeof(*depth_decoy));
+    {
+        size_t changed_decoy = 0;
+
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            changed_decoy += ldl_le_p((uint8_t *)depth_decoy +
+                                      i * sizeof(*depth_decoy)) !=
+                             0xffffff00;
+        }
+        g_test_message("pipe depth target=%08x decoy=%zu", 0x2c895000,
+                       changed_decoy);
+        g_assert_cmpuint(changed_decoy, ==, 0);
+    }
+    g_assert_cmphex(qtest_readl(qts, 0x2e800000), ==, 0x5a5aa5a5);
     for (uint32_t y = 0; y < ROI_HEIGHT; y++) {
         for (uint32_t x = 0; x < ROI_WIDTH; x++) {
             size_t rgb = ((size_t)y * ROI_WIDTH + x) * 3;
@@ -14536,7 +14583,24 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1408), ==, 0);
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x140c), ==, 0);
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1410), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1480), ==, 0);
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1414), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 9));
+    }
+    {
+        uint8_t invalid_pipe_depth[16] = { 0 };
+        uint32_t unaligned_pipe_base = 0x2c895001;
+        size_t invalid_size = gpu_append_gc880_load_state(
+            invalid_pipe_depth, 0, 0x1480 / 4, 1, false,
+            &unaligned_pipe_base);
+
+        qtest_system_reset(qts);
+        stl_le_p(invalid_pipe_depth + invalid_size, 2U << 27);
+        invalid_size += 8;
+        gpu_submit_gc880_commands(qts, command_address, invalid_pipe_depth,
+                                  invalid_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1480), ==, 0);
         g_assert_false(qtest_get_irq(qts, 9));
     }
     {
@@ -14555,6 +14619,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
     }
     g_free(target);
     g_free(depth_target);
+    g_free(depth_decoy);
     g_free(before);
     g_free(after);
     g_free(commands);
@@ -18870,6 +18935,7 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1408, 0x3f800000);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x140c, 0x4b7fffff);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1410, 0x2e000000);
+    qtest_writel(src, IMX6_GPU_3D_BASE + 0x1480, 0x2c895000);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1414, 0x1000);
     qtest_writel(src, GPU2D_DE_DEST_CONFIG, 4);
     qtest_writel(src, CCM_CCGR1, qtest_readl(src, CCM_CCGR1) &
@@ -18901,6 +18967,8 @@ static void test_came_xts7_gpu_migration(void)
                     0x4b7fffff);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1410), ==,
                     0x2e000000);
+    g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1480), ==,
+                    0x2c895000);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1414), ==,
                     0x1000);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_2D_BASE + 0x418), ==,
