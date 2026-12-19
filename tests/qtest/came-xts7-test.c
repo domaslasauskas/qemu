@@ -15263,6 +15263,106 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_cmphex((status >> shift) & 3, ==, 0);
         (void)clear_x;
         (void)clear_y;
+
+        /*
+         * The captured follow-up mode disables color fast-clear but keeps
+         * depth fast-clear. Execute the same indexed draw and verify that
+         * only the depth status map is materialized while color rendering
+         * and FE completion continue.
+         */
+        {
+            size_t color_words = TARGET_WORDS;
+            size_t changed_color_words = 0;
+            size_t cleared_depth_samples = 0;
+            uint8_t *color_status = g_malloc(8192);
+            size_t depth_bytes = DEPTH_WORDS * sizeof(*depth_target);
+            hwaddr depth_only_command_address = command_address + 0x1000;
+            bool depth_only_config_found = false;
+
+            for (size_t i = 0; i + 1 < fast_clear_size /
+                                      sizeof(uint32_t); i++) {
+                uint8_t *command = (uint8_t *)fast_clear +
+                                   i * sizeof(uint32_t);
+
+                if (ldl_le_p(command) == ((1U << 27) | (1U << 16) |
+                                          (0x1654 / 4)) &&
+                    ldl_le_p(command + sizeof(uint32_t)) == 0x43) {
+                    stl_le_p(command + sizeof(uint32_t), 0x41);
+                    depth_only_config_found = true;
+                }
+            }
+            g_assert_true(depth_only_config_found);
+            memset(target, 0, color_words * sizeof(*target));
+            qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target,
+                           color_words * sizeof(*target));
+            memset(status_map, 0x55, 8192);
+            qtest_memwrite(qts, 0x2dc00000, status_map, 8192);
+            for (size_t i = 0; i < DEPTH_WORDS; i++) {
+                stl_le_p((uint8_t *)depth_target + i * sizeof(*depth_target),
+                         0x12345600);
+            }
+            qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                           depth_bytes);
+            memset(depth_status_map, 0x55, 8192);
+            qtest_memwrite(qts, 0x2e800000, depth_status_map, 8192);
+
+            qtest_memwrite(qts, depth_only_command_address,
+                           (const uint8_t *)fast_clear, fast_clear_size);
+            qtest_writel(qts, IMX6_GPU_3D_BASE + 0x654,
+                         depth_only_command_address);
+            qtest_writel(qts, IMX6_GPU_3D_BASE + 0x658,
+                         0x00010000 | (fast_clear_size / 8));
+            g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                            depth_only_command_address + fast_clear_size);
+            g_assert_true(qtest_get_irq(qts, 9));
+            g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==,
+                            1U << 29);
+            g_assert_false(qtest_get_irq(qts, 9));
+            g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1654), ==,
+                            0x41);
+
+            qtest_memread(qts, 0x2c880000, (uint8_t *)target,
+                          color_words * sizeof(*target));
+            for (size_t i = 0; i < color_words; i++) {
+                changed_color_words += target[i] != 0;
+            }
+            g_assert_cmpuint(changed_color_words, >, 0);
+            qtest_memread(qts, 0x2dc00000, color_status, 8192);
+            qtest_memread(qts, 0x2d000000, (uint8_t *)depth_target,
+                          depth_bytes);
+            qtest_memread(qts, 0x2e800000, depth_status_map, 8192);
+            for (uint32_t y = clear_y & ~3U; y < (clear_y & ~3U) + 4; y++) {
+                for (uint32_t x = clear_x & ~3U; x < (clear_x & ~3U) + 4;
+                     x++) {
+                    uint32_t lx = (x >> 2) & 15, ly = (y >> 2) & 15;
+                    uint32_t tile = (lx & 1) | ((ly & 1) << 1) |
+                        ((ly & 2) << 1) | ((lx & 2) << 2) |
+                        ((lx & 4) << 2) | ((lx & 8) << 2) |
+                        ((ly & 4) << 4) | ((ly & 8) << 4);
+                    size_t supertile = (size_t)(y >> 6) * 16 + (x >> 6);
+                    size_t pixel = supertile * 4096 + tile * 16 +
+                                   (y & 3) * 4 + (x & 3);
+
+                    cleared_depth_samples +=
+                        ldl_le_p((uint8_t *)depth_target +
+                                 pixel * sizeof(*depth_target)) == 0xffffff00;
+                }
+            }
+            g_assert_cmphex((color_status[tile_index / 4] >> shift) & 3,
+                            ==, 1);
+            g_assert_cmphex((depth_status_map[depth_tile_index / 4] >>
+                             depth_shift) & 3, ==, 0);
+            g_assert_cmpuint(cleared_depth_samples, >, 0);
+            g_assert_cmphex(qtest_readl(qts, 0x2dc02000), ==, 0x5a5aa5a5);
+            g_assert_cmphex(qtest_readl(qts, 0x2e802000), ==, 0x5a5aa5a5);
+            g_test_message("depth-only fast-clear changed-color-words=%zu "
+                           "depth-status=%u color-status=%u",
+                           changed_color_words,
+                           (depth_status_map[depth_tile_index / 4] >>
+                            depth_shift) & 3,
+                           (color_status[tile_index / 4] >> shift) & 3);
+            g_free(color_status);
+        }
     }
 
     /* Exercise rejection before any guest-controlled float-to-int cast. */
@@ -20002,6 +20102,11 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1460, 0x2c880000);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1480, 0x2c895000);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1414, 0x1000);
+    g_assert_cmphex(qtest_readl(src, IMX6_GPU_3D_BASE + 0x1654), ==,
+                    0x00000043);
+    qtest_writel(src, IMX6_GPU_3D_BASE + 0x1654, 0x00000041);
+    g_assert_cmphex(qtest_readl(src, IMX6_GPU_3D_BASE + 0x1654), ==,
+                    0x00000041);
     qtest_writel(src, GPU2D_DE_DEST_CONFIG, 4);
     qtest_writel(src, CCM_CCGR1, qtest_readl(src, CCM_CCGR1) &
                  ~(3U << 26));
@@ -20025,7 +20130,7 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1674), ==,
                     0x0000a000);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1654), ==,
-                    0x00000043);
+                    0x00000041);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1658), ==,
                     0x2c880000);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x165c), ==,

@@ -1247,8 +1247,14 @@ and materializes both color and depth clear tiles during a supported indexed
 draw, updating their two-bit status entries from clear to dirty. A focused
 qtest checks guest surface contents, untouched samples and guards, FE END, and
 the completion IRQ. The depth-compression bit is retained as configuration;
-the internal compression/cache representation and subsequent captured draws
-remain unsupported.
+the internal compression/cache representation remains unsupported. Round 287
+also accepts the captured depth-only ``TS_MEM_CONFIG=0x41`` mode. Its frame695
+qtest verifies color output continues, depth clear tiles are materialized and
+marked dirty, the color status remains clear, and the FE reaches END and the
+completion IRQ; the GPU migration qtest also retains ``0x41``. The original
+firmware replay advances beyond ``0x41`` to the next unsupported value
+``0x0``; this does not establish full application rendering or
+depth-compression behavior.
 The GC880 FE now consumes the captured indexed-triangle ``DRAW_INSTANCED``
 packet shape (one instance, zero start index, triangle vertex count divisible
 by three, up to 4096 vertices). The FE can then reach the following EVENT and
