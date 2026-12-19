@@ -1240,9 +1240,15 @@ block at ``0x1658`` accepts the captured status base ``0x2c880000``, surface
 base ``0x2c600000`` and clear value zero, followed by ``MEM_CONFIG`` values
 ``0x22`` and ``0x63`` around the three-word depth block at ``0x1664`` (status
 base ``0x2c882800``, surface base ``0x2c895000`` and clear value
-``0xffffff00``). Base addresses must be 64-byte aligned; these values are
-stored as FE state, and no tile compression or fast-clear operation is
-implemented.
+``0xffffff00``). Base addresses must be 64-byte aligned. Round 271 implements
+bounded color fast-clear materialization for the captured single-pipe surface
+path. Round 286 also accepts the captured ``TS_MEM_CONFIG=0x43`` combination
+and materializes both color and depth clear tiles during a supported indexed
+draw, updating their two-bit status entries from clear to dirty. A focused
+qtest checks guest surface contents, untouched samples and guards, FE END, and
+the completion IRQ. The depth-compression bit is retained as configuration;
+the internal compression/cache representation and subsequent captured draws
+remain unsupported.
 The GC880 FE now consumes the captured indexed-triangle ``DRAW_INSTANCED``
 packet shape (one instance, zero start index, triangle vertex count divisible
 by three, up to 4096 vertices). The FE can then reach the following EVENT and
