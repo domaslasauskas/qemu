@@ -50,6 +50,10 @@
 
 ## QEMU process lifecycle
 
+- At the start or resumption of a round, inspect its process and tool-session
+  records. Stop any task-owned QEMU or qtest process whose test, replay, or
+  debugging session has finished before starting another long run. Do not keep
+  idle emulators running for possible later use; relaunch them when needed.
 - Track every QEMU and qtest process started during a round, including its PID
   or process group and purpose. Prefer QMP `quit` or the test harness's normal
   shutdown path when work completes.
