@@ -1409,6 +1409,21 @@ or claim pixel effects. The original firmware replay advances to
 ``0x0a38 = 0x3f000000`` with 39 submissions, 1 completion, no draw packets
 and a black QMP screenshot.
 
+Round 281 keeps the captured GC880 ``WIDE_LINE_WIDTH0 = 0x3f000000`` setup
+and adds bounded resolve clear support for captured configuration
+``0x20000686`` when clear mode 1 is active. A firmware replay recorded that
+configuration as an unsupported state. A later replay executed a 128x20 clear
+using the same captured fill and destination settings with linear config
+``0x606``; the qtest combines the captured ``0x20000686`` value with those
+clear parameters, verifies all output bytes and the guard region, then checks
+command completion and IRQ acknowledgment. Existing resolve copy/clear tests
+and GPU migration test cover the shared engine and register migration. This
+does not implement tiled-source resolve, wide-line rasterization, or general
+GPU output. The latest firmware replay advances from 40 to 45 submissions and
+from one to three FE completions, then stops at index-buffer state
+``0x644 = 0x2c88b460``; its QMP screenshot remains black, so the Qt homescreen
+and scanout are still open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

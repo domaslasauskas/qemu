@@ -97,6 +97,8 @@
 #define GPU_FE_3D_PA_FIXED_SETUP_2      0x0a0c
 #define GPU_FE_3D_PA_ZERO_SETUP_2       0x0a14
 #define GPU_FE_3D_PA_LINE_WIDTH         0x0a18
+#define GPU_FE_3D_PA_WIDE_LINE_WIDTH0   0x0a38
+#define GPU_FE_3D_PA_WIDE_LINE_WIDTH1   0x0a3c
 #define GPU_FE_3D_PA_ZERO_SETUP_3       0x0a28
 #define GPU_FE_3D_PA_ZERO_SETUP_4       0x0a34
 #define GPU_FE_3D_PA_ZERO_SETUP_5       0x0a40
@@ -155,6 +157,8 @@
 #define GPU_FE_3D_COLOR_TARGET_BASE     0x1430
 #define GPU_FE_3D_RESOLVE_KICKER        0x1600
 #define GPU_FE_3D_RESOLVE_BASE         0x1604
+#define GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 0x00000606
+#define GPU_FE_3D_RESOLVE_CONFIG_CAPTURED_CLEAR  0x20000686
 #define GPU_FE_3D_RESOLVE_COUNT        5
 #define GPU_FE_3D_RESOLVE_BASE_2       0x1630
 #define GPU_FE_3D_RESOLVE_COUNT_2      2
@@ -713,8 +717,10 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     g_autofree uint8_t *row = NULL;
     g_autofree uint8_t *source_image = NULL;
 
-    /* Bounded linear A8R8G8B8 copy and captured single-value clear modes. */
-    if (config != 0x606 || !width || !height ||
+    /* The captured 0x20000686 setup clears a linear A8R8G8B8 target. */
+    if ((config != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 &&
+         !(config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED_CLEAR &&
+           clear_mode == 1)) || !width || !height ||
         (uint64_t)width * height > (1U << 20) ||
         (extra_config != 0 && extra_config != 0x00100000) ||
         (extra_config & (GPU_FE_3D_RESOLVE_EXTRA_AA_MASK |
@@ -933,6 +939,12 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_PA_LINE_WIDTH:
+        if (value != 0 && value != 0x3f000000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_WIDE_LINE_WIDTH0:
+    case GPU_FE_3D_PA_WIDE_LINE_WIDTH1:
         if (value != 0 && value != 0x3f000000) {
             return false;
         }
@@ -1332,7 +1344,9 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_RESOLVE_BASE:
-        if (value != 0 && value != 0x606) {
+        if (value != 0 &&
+            value != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 &&
+            value != GPU_FE_3D_RESOLVE_CONFIG_CAPTURED_CLEAR) {
             return false;
         }
         break;
