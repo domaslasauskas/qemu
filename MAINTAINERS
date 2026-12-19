@@ -1077,6 +1077,7 @@ F: hw/ssi/imx_spi.c
 F: hw/usb/imx-usb-phy.c
 F: include/hw/usb/imx-usb-phy.h
 F: include/hw/arm/fsl-imx6.h
+F: include/hw/display/gc880-clip.h
 F: include/hw/display/imx6_gpu.h
 F: include/hw/display/imx6_ipu.h
 F: include/hw/misc/imx6_gpr.h
@@ -1086,6 +1087,7 @@ F: include/hw/misc/imx6_*.h
 F: include/hw/ssi/imx_spi.h
 F: tests/functional/arm/test_sabrelite.py
 F: tests/qtest/came-xts7-test.c
+F: tests/unit/test-gc880-clip.c
 
 SBSA-REF
 M: Peter Maydell <peter.maydell@linaro.org>

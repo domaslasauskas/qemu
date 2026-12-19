@@ -1261,6 +1261,24 @@ color and depth surface writes, unchanged tile-status maps, FE END, EVENT IRQ,
 and migration readback. The normal firmware trace records 10 instanced draws
 and no later unsupported GPU state, but the captured screen is black; a Qt
 homescreen is still not established.
+
+Round 289 accepts the captured GC880 ``PA_W_CLIP_LIMIT`` value
+``0x3dcccccd`` (float 0.1) while preserving the captured driver/context value
+``0x34000001`` (the register's reset value is zero).
+The renderer clips triangles in homogeneous position space
+against the configured minimum W before perspective division, interpolating
+generated vertices and their varyings. The frame695 qtest keeps its captured
+reference-pixel comparison with W clipping enabled. The ``test-gc880-clip``
+unit tests exercise a one-below/two-above triangle, both generated edges and
+interpolated varyings, plus a fully rejected triangle. The GPU migration test
+retains the captured 0.1 value. Etnaviv names this register
+``W_CLIP_LIMIT`` but its public description does not define the field
+semantics; interpreting the captured float as a positive minimum-W plane is a
+bounded implementation assumption, not a claim of full Vivante clipping
+equivalence. A replay of the original Qt firmware passes the prior ``0x0a2c``
+rejection and records 213 instanced draws, but its screenshot still shows only
+status/navigation chrome around a black main panel. The MegatronUI homescreen,
+display scanout and touch remain unverified.
 The GC880 FE now consumes the captured indexed-triangle ``DRAW_INSTANCED``
 packet shape (one instance, zero start index, triangle vertex count divisible
 by three, up to 4096 vertices). The FE can then reach the following EVENT and

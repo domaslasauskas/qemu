@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/display/imx6_gpu.h"
+#include "hw/display/gc880-clip.h"
 #include "hw/core/register.h"
 #include "hw/core/irq.h"
 #include "hw/core/clock.h"
@@ -1141,7 +1142,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         if (value != 0 &&
             !(offset == GPU_FE_3D_DECODE_SELECT && value == 0x11) &&
             !(offset == GPU_FE_3D_SHADER_PC_STATE &&
-              (value == 0x00050000 || value == 0x00060000))) {
+              (value == 0x00050000 || value == 0x00060000 ||
+               value == 0x00070000))) {
             return false;
         }
         break;
@@ -1191,8 +1193,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_PA_W_CLIP_LIMIT:
-        if (value != 0 && value != 0x34000001) {
-            return false;
+        {
+            float clip_limit;
+
+            memcpy(&clip_limit, &value, sizeof(clip_limit));
+            if (value != 0 && (!isfinite(clip_limit) || clip_limit < 0.0f ||
+                               clip_limit > 65536.0f)) {
+                return false;
+            }
         }
         break;
     case 0x0a30:
@@ -2331,6 +2339,9 @@ static void imx6_gpu_render_trace_text_shader(IMX6GPURendererState *s,
     }
 }
 
+static bool imx6_gpu_render_project_vertex(IMX6GPURendererState *s,
+                                           IMX6GPUVertex *vertex);
+
 static bool imx6_gpu_render_fetch_vertex(IMX6GPURendererState *s,
                                          uint32_t index,
                                          IMX6GPUVertex *vertex)
@@ -2416,24 +2427,16 @@ static bool imx6_gpu_render_fetch_vertex(IMX6GPURendererState *s,
         }
     }
     vertex->w = vertex->position.c[3];
-    if (!isfinite(vertex->w) || fabsf(vertex->w) <
-        0.00000000000000000001f) {
+    if (!isfinite(vertex->w)) {
         return false;
     }
-    vertex->x = vertex->position.c[0] / vertex->w *
-                imx6_gpu_render_state_fixed16(s, 0xa00) +
-                imx6_gpu_render_state_fixed16(s, 0xa0c);
-    vertex->y = vertex->position.c[1] / vertex->w *
-                imx6_gpu_render_state_fixed16(s, 0xa04) +
-                imx6_gpu_render_state_fixed16(s, 0xa10);
-    vertex->z = vertex->position.c[2] / vertex->w *
-                imx6_gpu_render_state_fixed16(s, 0xa08) +
-                imx6_gpu_render_state_fixed16(s, 0xa14);
-    return isfinite(vertex->x) && isfinite(vertex->y) &&
-           isfinite(vertex->z) &&
-           fabsf(vertex->x) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
-           fabsf(vertex->y) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
-           fabsf(vertex->z) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD;
+    if (vertex->w < imx6_gpu_render_state_float(
+            s, GPU_FE_3D_PA_W_CLIP_LIMIT)) {
+        /* The triangle clipper projects an intersection for below-plane W. */
+        vertex->x = vertex->y = vertex->z = 0.0f;
+        return true;
+    }
+    return imx6_gpu_render_project_vertex(s, vertex);
 }
 
 static bool imx6_gpu_render_surface_address(uint32_t base, uint32_t stride,
@@ -2965,8 +2968,33 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
     return true;
 }
 
-static bool imx6_gpu_render_raster_triangle(IMX6GPURendererState *s,
-                                        const IMX6GPUVertex *v)
+static bool imx6_gpu_render_project_vertex(IMX6GPURendererState *s,
+                                           IMX6GPUVertex *vertex)
+{
+    float w = vertex->position.c[3];
+
+    if (!isfinite(w) || fabsf(w) < 0.00000000000000000001f) {
+        return false;
+    }
+    vertex->w = w;
+    vertex->x = vertex->position.c[0] / w *
+                imx6_gpu_render_state_fixed16(s, 0xa00) +
+                imx6_gpu_render_state_fixed16(s, 0xa0c);
+    vertex->y = vertex->position.c[1] / w *
+                imx6_gpu_render_state_fixed16(s, 0xa04) +
+                imx6_gpu_render_state_fixed16(s, 0xa10);
+    vertex->z = vertex->position.c[2] / w *
+                imx6_gpu_render_state_fixed16(s, 0xa08) +
+                imx6_gpu_render_state_fixed16(s, 0xa14);
+    return isfinite(vertex->x) && isfinite(vertex->y) &&
+           isfinite(vertex->z) &&
+           fabsf(vertex->x) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
+           fabsf(vertex->y) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
+           fabsf(vertex->z) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD;
+}
+
+static bool imx6_gpu_render_raster_triangle_projected(
+    IMX6GPURendererState *s, const IMX6GPUVertex *v)
 {
     uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)];
     uint32_t width = stride / 4;
@@ -3099,6 +3127,71 @@ static bool imx6_gpu_render_raster_triangle(IMX6GPURendererState *s,
                 return false;
             }
             (void)write_depth;
+        }
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_raster_triangle(IMX6GPURendererState *s,
+                                             const IMX6GPUVertex *vertices)
+{
+    IMX6GPUVertex input[3], polygon[4] = { 0 };
+    GC880ClipVertex clip_input[3], clipped[4];
+    unsigned int polygon_count;
+    float clip_limit = imx6_gpu_render_state_float(s,
+                                                   GPU_FE_3D_PA_W_CLIP_LIMIT);
+
+    if (!isfinite(clip_limit) || clip_limit < 0.0f ||
+        clip_limit > 65536.0f) {
+        return false;
+    }
+    memcpy(input, vertices, sizeof(input));
+
+    if (clip_limit == 0.0f) {
+        for (unsigned int i = 0; i < ARRAY_SIZE(input); i++) {
+            if (!imx6_gpu_render_project_vertex(s, &input[i])) {
+                return false;
+            }
+        }
+        return imx6_gpu_render_raster_triangle_projected(s, input);
+    }
+
+    /* Clip the homogeneous triangle against the captured minimum-W plane. */
+    for (unsigned int i = 0; i < ARRAY_SIZE(input); i++) {
+        for (unsigned int c = 0; c < 4; c++) {
+            clip_input[i].position[c] = input[i].position.c[c];
+        }
+        for (unsigned int varying = 0; varying < 16; varying++) {
+            for (unsigned int c = 0; c < 4; c++) {
+                clip_input[i].varying[varying][c] =
+                    input[i].varying[varying].c[c];
+            }
+        }
+    }
+    polygon_count = gc880_clip_triangle_w(clip_input, clip_limit, clipped);
+    for (unsigned int i = 0; i < polygon_count; i++) {
+        for (unsigned int c = 0; c < 4; c++) {
+            polygon[i].position.c[c] = clipped[i].position[c];
+        }
+        for (unsigned int varying = 0; varying < 16; varying++) {
+            for (unsigned int c = 0; c < 4; c++) {
+                polygon[i].varying[varying].c[c] =
+                    clipped[i].varying[varying][c];
+            }
+        }
+        if (!imx6_gpu_render_project_vertex(s, &polygon[i])) {
+            return false;
+        }
+    }
+
+    if (polygon_count < 3) {
+        return true;
+    }
+    for (unsigned int i = 1; i + 1 < polygon_count; i++) {
+        IMX6GPUVertex triangle[] = { polygon[0], polygon[i], polygon[i + 1] };
+
+        if (!imx6_gpu_render_raster_triangle_projected(s, triangle)) {
+            return false;
         }
     }
     return true;
