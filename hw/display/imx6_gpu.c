@@ -1262,7 +1262,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x14a4:
         if (value != 0x000e400c && value != 0x000e406c &&
             value != 0xfffffbff && value != 0xfffffc7f &&
-            value != 0x000e430c && value != 0x000e400f) {
+            value != 0x000e430c && value != 0x000e400f &&
+            value != 0xff4fffff) {
             return false;
         }
         {

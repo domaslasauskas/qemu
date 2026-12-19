@@ -1371,6 +1371,15 @@ with 39 submissions, 4 completions, and no draw packets. Its QMP screenshot
 remains unchanged black; this guest-memory render slice does not establish
 panel scanout, the MegatronUI home screen, or touch acceptance.
 
+Round 277 accepts the exact captured GC880 ``PE_LOGIC_OP`` masked FE write
+``0xff4fffff`` at ``0x14a4``. The existing field mask preserves the COPY
+operation and single-buffer state while applying the captured depth-related
+field update. A focused qtest verifies the merged state, FE DMA progress into
+the following event, IRQ acknowledgment, and rejection of an adjacent
+unsupported value. The original firmware advances to ``0xe20 = 0x1000`` with
+38 submissions, 2 completions, and no draw packets; its QMP screenshot remains
+black. This does not establish visible UI rendering, scanout, or touch.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
