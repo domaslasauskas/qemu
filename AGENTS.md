@@ -64,6 +64,10 @@
 - Stop task-owned QEMU processes as soon as their test, replay, or debugging
   session is no longer needed. Also clean them up on failures and interruptions
   before leaving the round or handing control back.
+- Treat GUI firmware boots and their display windows as temporary task-owned
+  processes too. After the final visual inspection or screenshot, request a
+  normal QMP or guest shutdown and verify the QEMU process has exited; do not
+  leave a paused or idle window open for convenience.
 - Verify that each task-owned process exited. If a process ignores graceful
   shutdown, escalate only for the recorded task-owned PID after checking its
   command line again.
