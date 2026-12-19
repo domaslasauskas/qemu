@@ -1255,6 +1255,12 @@ completion IRQ; the GPU migration qtest also retains ``0x41``. The original
 firmware replay advances beyond ``0x41`` to the next unsupported value
 ``0x0``; this does not establish full application rendering or
 depth-compression behavior.
+Round 288 accepts the captured disabled ``TS_MEM_CONFIG=0x0`` mode and runs
+the same indexed draw through the direct color/depth path. The qtest verifies
+color and depth surface writes, unchanged tile-status maps, FE END, EVENT IRQ,
+and migration readback. The normal firmware trace records 10 instanced draws
+and no later unsupported GPU state, but the captured screen is black; a Qt
+homescreen is still not established.
 The GC880 FE now consumes the captured indexed-triangle ``DRAW_INSTANCED``
 packet shape (one instance, zero start index, triangle vertex count divisible
 by three, up to 4096 vertices). The FE can then reach the following EVENT and

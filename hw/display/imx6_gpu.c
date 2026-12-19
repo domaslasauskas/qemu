@@ -1503,10 +1503,16 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case 0x1654:
-        if (value != 0x00200000 && value != 0x00000022 &&
-            value != 0x00000041 && value != 0x00000043 &&
-            value != 0x00000061 &&
-            value != 0x00000063) {
+        switch (value) {
+        case 0:
+        case 0x00200000:
+        case 0x00000022:
+        case 0x00000041:
+        case 0x00000043:
+        case 0x00000061:
+        case 0x00000063:
+            break;
+        default:
             return false;
         }
         break;
