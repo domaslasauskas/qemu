@@ -14,6 +14,7 @@
 #include "system/address-spaces.h"
 #include "system/memory.h"
 #include "system/physmem.h"
+#include <math.h>
 
 #define IMX6_GPU_REG_COUNT (IMX6_GPU_CORE_SIZE / sizeof(uint32_t))
 #define GPU_REG_CONTROL       0x0000
@@ -319,6 +320,8 @@ typedef struct IMX6GPUCore {
     unsigned int index;
     MemoryRegion iomem;
     Clock *core_clock;
+    uint64_t render_submission_raster_pixels;
+    uint64_t render_submission_shader_steps;
 } IMX6GPUCore;
 
 struct IMX6GPUState {
@@ -586,6 +589,8 @@ static bool imx6_gpu_gc880_texture_state(hwaddr offset, uint32_t value)
 {
     hwaddr base;
 
+    (void)value;
+
     if (offset >= GPU_FE_3D_CAPTURED_CONTEXT_BASE &&
         offset <= GPU_FE_3D_CAPTURED_CONTEXT_LAST &&
         (offset & 3) == 0) {
@@ -603,7 +608,7 @@ static bool imx6_gpu_gc880_texture_state(hwaddr offset, uint32_t value)
         offset <= GPU_FE_3D_TEXTURE_LOD_LAST &&
         (offset - GPU_FE_3D_TEXTURE_LOD_BASE) %
             GPU_FE_3D_TEXTURE_STRIDE == 0) {
-        return value == 0;
+        return true;
     }
 
     if (offset >= GPU_FE_3D_TEXTURE_STATE_BASE &&
@@ -627,7 +632,7 @@ static bool imx6_gpu_gc880_texture_state(hwaddr offset, uint32_t value)
         return false;
     }
 
-    return value == (base == 0x21c0 ? 0x00321000 : 0);
+    return true;
 }
 
 static bool imx6_gpu_gc880_texture_state_block(hwaddr offset,
@@ -799,10 +804,20 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
                      GPU_FE_3D_VERTEX_UNIFORMS_SIZE;
         bool captured_uniform_scalar = vertex_uniform_scalar &&
-            offset == 0x5040 && value == 0;
+            ((offset >= 0x5040 && offset < 0x5050) ||
+             (offset == 0x7000 && value == 0x3e99999a) ||
+             (offset == 0x7010 &&
+              (value == 0x3edb22d1 || value == 0x3ea8b0c6 ||
+               value == 0x3ea3d70a)) ||
+             (offset == 0x7014 &&
+              (value == 0x40de38e1 || value == 0x403ba781 ||
+               value == 0x4031c71c)) ||
+             (offset == 0x7018 && value == 0x40400000));
 
         if ((!shader_context && !uniform_context) ||
-            (!vertex_uniform && value != 0 && !captured_uniform_scalar)) {
+            (!shader_context && !vertex_uniform &&
+             !(uniform_context && !vertex_uniform_scalar) && value != 0 &&
+             !captured_uniform_scalar)) {
             return false;
         }
         s->gc880_context_state[offset / sizeof(uint32_t)] = value;
@@ -835,7 +850,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     if (context_1a8_captured_setup &&
         offset >= GPU_FE_3D_CONTEXT_STATE_1A8 &&
         offset < GPU_FE_3D_CONTEXT_STATE_1A8 + 2 * sizeof(uint32_t)) {
-        if (value != (offset == GPU_FE_3D_CONTEXT_STATE_1A8 ? 0x10 : 0x4)) {
+        if (offset == GPU_FE_3D_CONTEXT_STATE_1A8 ?
+            (value != 0x10 && value != 0xc) : value != 0x4) {
             return false;
         }
         goto store;
@@ -843,18 +859,26 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE &&
         offset < GPU_FE_3D_PIXEL_ENGINE_BASE +
                  GPU_FE_3D_PIXEL_ENGINE_COUNT * sizeof(uint32_t)) {
-        if (value) {
+        if (value && offset != 0x1400) {
             return false;
         }
-        goto store;
+        if (offset != 0x1400) {
+            goto store;
+        }
     }
     if (offset >= GPU_FE_3D_PIXEL_ENGINE_BASE_2 &&
         offset < GPU_FE_3D_PIXEL_ENGINE_BASE_2 +
                  GPU_FE_3D_PIXEL_ENGINE_COUNT_2 * sizeof(uint32_t)) {
-        if (value) {
+        /* The captured glyph draw configures the blend registers here. */
+        if (value && offset != 0x1420 && offset != 0x1424 &&
+            offset != 0x1428 && offset != 0x142c &&
+            offset != 0x1418 && offset != 0x141c) {
             return false;
         }
-        goto store;
+        if (offset != 0x1420 && offset != 0x1424 && offset != 0x1428 &&
+            offset != 0x142c && offset != 0x1418 && offset != 0x141c) {
+            goto store;
+        }
     }
     if (offset == GPU_FE_3D_PIXEL_ENGINE_EXTRA) {
         if (value) {
@@ -904,8 +928,12 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 4:
-    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 12:
         if (value) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_VERTEX_ELEMENT_CONFIG + 12:
+        if (value != 0 && value != 4) {
             return false;
         }
         break;
@@ -917,9 +945,13 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case GPU_FE_3D_VARYING_COMPONENT_USE:
     case GPU_FE_3D_VARYING_COMPONENT_USE + 4:
     case GPU_FE_3D_UNKNOWN_STATE_3834:
-    case GPU_FE_3D_UNKNOWN_STATE_3834 + 4:
     case GPU_FE_3D_UNKNOWN_STATE_3854:
         if (value) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_UNKNOWN_STATE_3834 + 4:
+        if (value != 0 && value != 0x80000000) {
             return false;
         }
         break;
@@ -930,14 +962,22 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_CONTEXT_STATE_19D:
+        if (value != 0 && value != 0x0000ffff) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_DECODE_SELECT:
     case GPU_FE_3D_SHADER_PC_STATE:
-        if (value != 0) {
+        if (value != 0 &&
+            !(offset == GPU_FE_3D_DECODE_SELECT && value == 0x11) &&
+            !(offset == GPU_FE_3D_SHADER_PC_STATE &&
+              (value == 0x00050000 || value == 0x00060000))) {
             return false;
         }
         break;
     case GPU_FE_3D_SHADER_INSN_PC_STATE:
-        if (value != 0x100) {
+        if (value != 0x100 &&
+            (value & 0xffffff00) != 0x01ff0100) {
             return false;
         }
         break;
@@ -947,7 +987,13 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_VERTEX_INPUT_0:
-        if (value != 0 && value != GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE) {
+        if (value != 0 && value != GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE &&
+            value != 0x00020100) {
+            return false;
+        }
+        break;
+    case 0x0830:
+        if (value != 0 && value != 0x0f3f0582) {
             return false;
         }
         break;
@@ -979,12 +1025,137 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case 0x0a30:
+        if (value != 0 && value != 0x00000100) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_ZERO_SETUP_4:
+        if (value != 0 && value != 0x00412000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_ZERO_SETUP_5:
+        if (value != 0 && value != 0x00000200) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_FIXED_SETUP_2:
+        /* The signed 16.16 screen translation is consumed by GC880 draws. */
+        break;
+    case GPU_FE_3D_PA_FIXED_SETUP:
+        /* The signed 16.16 screen scale is consumed by GC880 draws. */
+        break;
+    case GPU_FE_3D_PA_FIXED_SETUP + 4:
+        if (value != 0 && value != 0xfed40000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_FIXED_SETUP_2 + 4:
+        if (value != 0 && value != 0x012c0000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_ZERO_SETUP_6:
+        if (value != 0 && value != 0x38801003) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_FIXED_SETUP_3:
+        if (value != 0 && value != 0x20000000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_ZERO_SETUP_7 + 4:
+        if (value != 0 && value != 0x38000000) {
+            return false;
+        }
+        break;
+    case 0x0808:
+        if (value != 0 && value != 0x00000103) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_VERTEX_SHADER_SETUP:
+        if (value != 0 && value != 2) {
+            return false;
+        }
+        break;
+    case 0x1008:
+        if (value != 0 && value != 0x00001f02) {
+            return false;
+        }
+        break;
+    case 0x1004:
+        if (value != 0 && value != 1) {
+            return false;
+        }
+        break;
+    case 0x100c:
+    case 0x1010:
+        if (value != 0 && value != 2) {
+            return false;
+        }
+        break;
+    case 0x0c04:
+        if (value != 0 && value != 0x003c0000) {
+            return false;
+        }
+        break;
+    case 0x080c:
+        if (value != 0 && value != 4) {
+            return false;
+        }
+        break;
+    case 0x0810:
+        if (value != 0 && value != 1 && value != 0x100) {
+            return false;
+        }
+        break;
     case 0x0a28:
         if (value != 0 && value != 0x11) {
             return false;
         }
         break;
+    case 0x1420:
+        if (value != 0 && value != 0x70) {
+            return false;
+        }
+        break;
+    case 0x1424:
+        break;
+    case 0x1428:
+        if (value != 0 && value != 0x05100510 && value != 0x05100511 &&
+            value != 0x05110511 && value != 0x00100010) {
+            return false;
+        }
+        break;
+    case 0x142c:
+        if (value != 0 && value != 0x06110f10 && value != 0x06100f10) {
+            return false;
+        }
+        break;
+    case 0x1400:
+        if (value != 0 && value != 0x04011111 &&
+            value != 0x05010111) {
+            return false;
+        }
+        break;
+    case 0x1418:
+        if (value != 0 && value != 0x00070007) {
+            return false;
+        }
+        break;
+    case 0x141c:
+        if (value != 0 && value != 2) {
+            return false;
+        }
+        break;
     case 0x14a0:
+        if (value != 0 && value != 0x0000fdff && value != 0xfffffe00) {
+            return false;
+        }
+        break;
     case 0x14b0:
     case 0x14b4:
     case 0x14b8:
@@ -1008,7 +1179,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1734:
     case 0x1738:
     case 0x173c:
-    case 0x1740:
     case 0x1744:
     case 0x1748:
     case 0x174c:
@@ -1025,6 +1195,11 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1778:
     case 0x177c:
         if (value != 0) {
+            return false;
+        }
+        break;
+    case 0x1740:
+        if (value != 0 && value != 0x00c0ffee) {
             return false;
         }
         break;
@@ -1094,6 +1269,10 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6:
+        if (value != 0 && value != 0x2c600000 && value != 0x2c890000) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 4:
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 8:
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 12:
@@ -1143,7 +1322,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case 0x1654:
         if (value != 0x00200000 && value != 0x00000022 &&
-            value != 0x00000063) {
+            value != 0x00000061 && value != 0x00000063) {
             return false;
         }
         break;
@@ -1180,8 +1359,23 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_SETUP_FIXED_BASE + 8:
+        if (value != 0 && value != 0x45000000 && value != 0x04001119) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_SETUP_FIXED_BASE + 12:
-        if (value != 0x45000000) {
+        if (value != 0 && value != 0x45000000 && value != 0x020d1111 &&
+            value != 0x02581111) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_SETUP_FIXED_BASE + 32:
+        if (value != 0 && value != 0x0400ffff) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_SETUP_FIXED_BASE + 36:
+        if (value != 0 && value != 0x020dffff && value != 0x0258ffff) {
             return false;
         }
         break;
@@ -1191,12 +1385,17 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_RASTER_STATE:
-        if (value != 1) {
+        if (value != 1 && value != 3) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_RASTER_STATE + 4:
+        if (value != 0 && value != 1) {
             return false;
         }
         break;
     case GPU_FE_3D_RASTER_STATE + 8:
-        if (value != 0x31) {
+        if (value != 0 && value != 0x31) {
             return false;
         }
         break;
@@ -1281,6 +1480,1777 @@ store:
     return true;
 }
 
+#define IMX6_GPU_RENDER_STATE_WORDS 0x10000
+#define IMX6_GPU_RENDER_MAX_DRAW_VERTICES 4096
+#define IMX6_GPU_RENDER_STATE_INDEX(reg) ((reg) / sizeof(uint32_t))
+#define IMX6_GPU_RENDER_PRIMITIVE_TRIANGLES 4
+#define IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN 6
+#define IMX6_GPU_RENDER_TEXTURE_CONFIG0_ROUND_UV (1U << 19)
+#define IMX6_GPU_RENDER_TS_MEM_CONFIG 0x1654
+#define IMX6_GPU_RENDER_TS_COLOR_STATUS_BASE 0x1658
+#define IMX6_GPU_RENDER_TS_COLOR_SURFACE_BASE 0x165c
+#define IMX6_GPU_RENDER_TS_COLOR_CLEAR_VALUE 0x1660
+#define IMX6_GPU_RENDER_TS_DEPTH_FAST_CLEAR (1U << 0)
+#define IMX6_GPU_RENDER_TS_COLOR_FAST_CLEAR (1U << 1)
+#define IMX6_GPU_RENDER_TS_TILE_WIDTH 4
+#define IMX6_GPU_RENDER_TS_TILE_HEIGHT 4
+#define IMX6_GPU_RENDER_TS_CLEAR_STATUS 1
+#define IMX6_GPU_RENDER_TS_DIRTY_STATUS 0
+#define IMX6_GPU_RENDER_MAX_SCREEN_COORD (1U << 14)
+#define IMX6_GPU_RENDER_MAX_RASTER_PIXELS (4U * 1024 * 1024)
+#define IMX6_GPU_RENDER_MAX_SHADER_STEPS (3900U * 1000)
+typedef struct IMX6GPUVector {
+    float c[4];
+} IMX6GPUVector;
+typedef struct IMX6GPUVertex {
+    IMX6GPUVector position;
+    IMX6GPUVector varying[16];
+    float x, y, z, w;
+} IMX6GPUVertex;
+typedef struct IMX6GPURendererState {
+    IMX6GPUCore *core;
+    uint32_t state[IMX6_GPU_RENDER_STATE_WORDS];
+    uint32_t draw_fragments, draw_nonzero_source_alpha;
+    uint32_t draw_min_source_alpha, draw_max_source_alpha, draw_max_dest_alpha;
+    uint32_t draw_a8_texels, draw_a8_min_alpha, draw_a8_max_alpha;
+    uint32_t draw_varying_alpha_samples, draw_varying_min_alpha;
+    uint32_t draw_varying_max_alpha;
+    uint32_t draw_depth_samples, draw_depth_passes;
+    uint32_t draw_texture_alpha_samples, draw_texture_min_alpha;
+    uint32_t draw_texture_max_alpha;
+    uint64_t draw_raster_pixels;
+    uint64_t draw_shader_steps;
+    uint32_t chip_model;
+} IMX6GPURendererState;
+static bool imx6_gpu_render_translate_address(IMX6GPURendererState *s,
+                                             hwaddr address,
+                                             hwaddr *physical)
+{
+    return address <= UINT32_MAX &&
+           imx6_gpu_gc880_translate(s->core, address, physical);
+}
+static MemTxResult imx6_gpu_render_dma_rw(IMX6GPURendererState *s,
+                                         hwaddr address, MemTxAttrs attrs,
+                                         uint8_t *buffer, hwaddr length,
+                                         bool write)
+{
+    (void)attrs;
+    return imx6_gpu_gc880_resolve_dma(s->core, address, buffer, length, write) ?
+        MEMTX_OK : MEMTX_DECODE_ERROR;
+}
+static bool imx6_gpu_render_dma_read32(IMX6GPURendererState *s,
+                                       hwaddr address, uint32_t *value)
+{
+    uint8_t data[4];
+    if ((address & 3) || imx6_gpu_render_dma_rw(s, address,
+        MEMTXATTRS_UNSPECIFIED, data, sizeof(data), false) != MEMTX_OK) {
+        return false;
+    }
+    *value = ldl_le_p(data);
+    return true;
+}
+static inline uint32_t
+imx6_gpu_render_triangle_list_vertex_count(uint32_t count)
+{
+    return count - count % 3;
+}
+static inline void imx6_gpu_render_shader_add(const float a[4],
+                                             const float b[4], float d[4])
+{
+    for (unsigned i = 0; i < 4; i++) {
+        d[i] = a[i] + b[i];
+    }
+}
+static inline bool
+imx6_gpu_render_depth_compare_pass(uint32_t compare, uint32_t value,
+                                  uint32_t previous)
+{
+    switch (compare) {
+    case 0:
+        return false;
+    case 1:
+        return value < previous;
+    case 2:
+        return value == previous;
+    case 3:
+        return value <= previous;
+    case 4:
+        return value > previous;
+    case 5:
+        return value != previous;
+    case 6:
+        return value >= previous;
+    case 7:
+        return true;
+    default:
+        return false;
+    }
+}
+static inline bool
+imx6_gpu_render_texture_offset(uint32_t width, uint32_t x, uint32_t y,
+                               uint32_t bpp, uint32_t halign,
+                               uint64_t *offset)
+{
+    uint32_t align, padded;
+    if (!width || x >= width || !bpp || !offset) {
+        return false;
+    }
+    if (halign == 0) {
+        align = 4;
+    } else if (halign == 1) {
+        align = 16;
+    } else {
+        return false;
+    }
+    padded = ((width + align - 1) / align) * align;
+    *offset = ((uint64_t)(y / 4) * (padded / 4) + x / 4) * 16 * bpp +
+              ((y & 3) * 4 + (x & 3)) * bpp;
+    return true;
+}
+
+static float imx6_gpu_render_state_float(IMX6GPURendererState *s,
+                                         uint32_t offset)
+{
+    float value;
+    uint32_t bits = s->state[IMX6_GPU_RENDER_STATE_INDEX(offset)];
+
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static float imx6_gpu_render_state_fixed16(IMX6GPURendererState *s,
+                                           uint32_t offset)
+{
+    return (int32_t)s->state[IMX6_GPU_RENDER_STATE_INDEX(offset)] / 65536.0f;
+}
+
+static bool imx6_gpu_render_shader_condition(uint32_t condition,
+                                         float left, float right)
+{
+    switch (condition) {
+    case 0:
+        return true;
+    case 1:
+        return left > right;
+    case 2:
+        return left < right;
+    case 3:
+        return left >= right;
+    case 4:
+        return left <= right;
+    case 5:
+        return left == right;
+    case 6:
+        return left != right;
+    case 7:
+        return left != 0.0f && right != 0.0f;
+    case 8:
+        return left != 0.0f || right != 0.0f;
+    case 9:
+        return (left != 0.0f) != (right != 0.0f);
+    case 10:
+        return left == 0.0f;
+    case 11:
+        return left != 0.0f;
+    case 12:
+        return left >= 0.0f;
+    case 13:
+        return left > 0.0f;
+    case 14:
+        return left <= 0.0f;
+    case 15:
+        return left < 0.0f;
+    default:
+        return false;
+    }
+}
+
+static bool imx6_gpu_render_shader_source(IMX6GPURendererState *s,
+                                      IMX6GPUVector *temps,
+                                      uint32_t uniform_offset,
+                                      uint32_t group, uint32_t reg,
+                                      uint32_t swizzle, bool negate,
+                                      bool absolute, uint32_t address_mode,
+                                      IMX6GPUVector *value)
+{
+    IMX6GPUVector source = { { 0, 0, 0, 0 } };
+    uint32_t base;
+    unsigned i;
+
+    if (address_mode) {
+        return false;
+    }
+    switch (group & 3) {
+    case 0:
+        if (reg >= 128) {
+            return false;
+        }
+        source = temps[reg];
+        break;
+    case 2:
+    case 3:
+        base = uniform_offset / sizeof(uint32_t) +
+               (reg + ((group & 1) ? 128 : 0)) * 4;
+        if (base + 4 > IMX6_GPU_RENDER_STATE_WORDS) {
+            return false;
+        }
+        for (i = 0; i < 4; i++) {
+            uint32_t bits = s->state[base + i];
+
+            memcpy(&source.c[i], &bits, sizeof(bits));
+        }
+        break;
+    default:
+        return false;
+    }
+
+    for (i = 0; i < 4; i++) {
+        float component = source.c[(swizzle >> (i * 2)) & 3];
+
+        if (absolute) {
+            component = fabsf(component);
+        }
+        value->c[i] = negate ? -component : component;
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
+                                       uint32_t sampler,
+                                       uint32_t x, uint32_t y,
+                                       IMX6GPUVector *color)
+{
+    uint32_t config = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        0x2000 + sampler * 0x40)];
+    uint32_t size = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        0x2040 + sampler * 0x40)];
+    uint32_t address = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        0x2400 + sampler * 0x40)];
+    uint32_t halign = (s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        0x21c0 + sampler * 0x40)] >> 26) & 7;
+    uint32_t width = size & 0xffff;
+    uint32_t height = size >> 16;
+    uint32_t format = (config >> 13) & 0x1f;
+    uint32_t bytes_per_pixel;
+    uint64_t offset;
+    uint8_t pixel[4] = { 0 };
+
+    if (sampler || (config & 7) != 2 || !width || !height ||
+        x >= width || y >= height) {
+        return false;
+    }
+    switch (format) {
+    case 1: /* A8 */
+        bytes_per_pixel = 1;
+        break;
+    case 7: /* A8R8G8B8 */
+    case 8: /* X8R8G8B8 */
+        bytes_per_pixel = 4;
+        break;
+    default:
+        return false;
+    }
+
+    if (!imx6_gpu_render_texture_offset(width, x, y, bytes_per_pixel, halign,
+                                    &offset)) {
+        return false;
+    }
+    if ((uint64_t)address + offset + bytes_per_pixel > UINT32_MAX + 1ULL ||
+        imx6_gpu_render_dma_rw(s, (hwaddr)address + offset,
+                           MEMTXATTRS_UNSPECIFIED, pixel, bytes_per_pixel,
+                           false) != MEMTX_OK) {
+        return false;
+    }
+
+    if (format == 1) {
+        s->draw_a8_texels++;
+        s->draw_a8_min_alpha = MIN(s->draw_a8_min_alpha, pixel[0]);
+        s->draw_a8_max_alpha = MAX(s->draw_a8_max_alpha, pixel[0]);
+        color->c[0] = 0.0f;
+        color->c[1] = 0.0f;
+        color->c[2] = 0.0f;
+        color->c[3] = pixel[0] / 255.0f;
+    } else {
+        color->c[0] = pixel[2] / 255.0f;
+        color->c[1] = pixel[1] / 255.0f;
+        color->c[2] = pixel[0] / 255.0f;
+        color->c[3] = format == 7 ? pixel[3] / 255.0f : 1.0f;
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_sample_texture(IMX6GPURendererState *s,
+                                           uint32_t sampler,
+                                           float u, float v,
+                                           uint32_t swizzle,
+                                           IMX6GPUVector *color)
+{
+    uint32_t config = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        0x2000 + sampler * 0x40)];
+    uint32_t size = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        0x2040 + sampler * 0x40)];
+    uint32_t width = size & 0xffff;
+    uint32_t height = size >> 16;
+    uint32_t u_wrap = (config >> 3) & 3;
+    uint32_t v_wrap = (config >> 5) & 3;
+    uint32_t min_filter = (config >> 7) & 3;
+    uint32_t mag_filter = (config >> 11) & 3;
+    bool linear = min_filter == 2 || mag_filter == 2;
+    bool round_uv = config & IMX6_GPU_RENDER_TEXTURE_CONFIG0_ROUND_UV;
+    float x, y, fx, fy;
+    int32_t x0, y0, x1, y1;
+    unsigned c;
+    IMX6GPUVector samples[4];
+    uint32_t coordinates[4][2];
+
+    if (!width || !height || sampler) {
+        return false;
+    }
+    if (!isfinite(u) || !isfinite(v)) {
+        return false;
+    }
+    if (u_wrap == 2) {
+        u = CLAMP(u, 0.0f, 1.0f);
+    } else if (u_wrap == 0) {
+        u -= floorf(u);
+    } else {
+        return false;
+    }
+    if (v_wrap == 2) {
+        v = CLAMP(v, 0.0f, 1.0f);
+    } else if (v_wrap == 0) {
+        v -= floorf(v);
+    } else {
+        return false;
+    }
+
+    x = u * width - (linear ? 0.5f : 0.0f);
+    y = v * height - (linear ? 0.5f : 0.0f);
+    /*
+     * Etnaviv enables ROUND_UV only for non-nearest sampling and describes it
+     * as improving precision. The public register definitions do not specify
+     * the coordinate precision, so use an 8-bit subtexel approximation for
+     * the captured GC880 path. Keep it isolated here for hardware calibration.
+     */
+    if (linear && round_uv) {
+        x = roundf(x * 256.0f) / 256.0f;
+        y = roundf(y * 256.0f) / 256.0f;
+    }
+    if (!isfinite(x) || !isfinite(y)) {
+        return false;
+    }
+    if (!linear) {
+        x0 = floorf(x);
+        y0 = floorf(y);
+        x1 = x0;
+        y1 = y0;
+        fx = fy = 0.0f;
+    } else {
+        x0 = floorf(x);
+        y0 = floorf(y);
+        x1 = x0 + 1;
+        y1 = y0 + 1;
+        fx = x - x0;
+        fy = y - y0;
+    }
+    if (u_wrap == 2) {
+        x0 = CLAMP(x0, 0, (int32_t)width - 1);
+        x1 = CLAMP(x1, 0, (int32_t)width - 1);
+    } else {
+        x0 = (x0 % (int32_t)width + (int32_t)width) % (int32_t)width;
+        x1 = (x1 % (int32_t)width + (int32_t)width) % (int32_t)width;
+    }
+    if (v_wrap == 2) {
+        y0 = CLAMP(y0, 0, (int32_t)height - 1);
+        y1 = CLAMP(y1, 0, (int32_t)height - 1);
+    } else {
+        y0 = (y0 % (int32_t)height + (int32_t)height) % (int32_t)height;
+        y1 = (y1 % (int32_t)height + (int32_t)height) % (int32_t)height;
+    }
+    coordinates[0][0] = x0;
+    coordinates[0][1] = y0;
+    coordinates[1][0] = x1;
+    coordinates[1][1] = y0;
+    coordinates[2][0] = x0;
+    coordinates[2][1] = y1;
+    coordinates[3][0] = x1;
+    coordinates[3][1] = y1;
+    for (c = 0; c < 4; c++) {
+        if (!imx6_gpu_render_read_texel(s, sampler, coordinates[c][0],
+                                    coordinates[c][1], &samples[c])) {
+            return false;
+        }
+    }
+    for (c = 0; c < 4; c++) {
+        float value;
+        uint32_t component = (swizzle >> (c * 2)) & 3;
+
+        switch (component) {
+        case 0:
+        case 1:
+        case 2:
+        case 3:
+            value = samples[0].c[component] * (1.0f - fx) * (1.0f - fy) +
+                    samples[1].c[component] * fx * (1.0f - fy) +
+                    samples[2].c[component] * (1.0f - fx) * fy +
+                    samples[3].c[component] * fx * fy;
+            break;
+        default:
+            return false;
+        }
+        color->c[c] = value;
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_shader_run(IMX6GPURendererState *s,
+                                       bool pixel_shader,
+                                       IMX6GPUVector *temps)
+{
+    uint32_t range_offset = pixel_shader ? 0x101c : 0x85c;
+    uint32_t uniform_offset = pixel_shader ? 0x7000 : 0x5000;
+    uint32_t range = s->state[IMX6_GPU_RENDER_STATE_INDEX(range_offset)];
+    uint32_t pc = range & 0xffff;
+    uint32_t end = range >> 16;
+    unsigned steps = 0;
+
+    if (end >= 1024 || pc > end) {
+        return false;
+    }
+    while (pc <= end && steps++ < 4096) {
+        uint32_t instruction[4];
+        uint32_t instruction_base = IMX6_GPU_RENDER_STATE_INDEX(0xc000) +
+                                   pc * 4;
+        uint32_t word0, word1, word2, word3;
+        uint32_t opcode, condition, dst, dst_mask;
+        uint32_t src0_reg, src1_reg, src2_reg;
+        uint32_t src0_group, src1_group, src2_group;
+        uint32_t src0_swizzle, src1_swizzle, src2_swizzle;
+        IMX6GPUVector a = { { 0, 0, 0, 0 } };
+        IMX6GPUVector b = { { 0, 0, 0, 0 } };
+        IMX6GPUVector c = { { 0, 0, 0, 0 } };
+        IMX6GPUVector result = { { 0, 0, 0, 0 } };
+        bool use0, use1, use2;
+        unsigned component;
+
+        s->draw_shader_steps++;
+        s->core->render_submission_shader_steps++;
+        if (s->draw_shader_steps > IMX6_GPU_RENDER_MAX_SHADER_STEPS ||
+            s->core->render_submission_shader_steps >
+                IMX6_GPU_RENDER_MAX_SHADER_STEPS) {
+            trace_imx6_gpu_render_shader_budget_reject(
+                s->draw_shader_steps,
+                s->core->render_submission_shader_steps);
+            return false;
+        }
+        if (instruction_base + ARRAY_SIZE(instruction) >
+            IMX6_GPU_RENDER_STATE_WORDS) {
+            return false;
+        }
+        memcpy(instruction, &s->state[instruction_base], sizeof(instruction));
+        word0 = instruction[0];
+        word1 = instruction[1];
+        word2 = instruction[2];
+        word3 = instruction[3];
+        opcode = word0 & 0x3f;
+        condition = (word0 >> 6) & 0x1f;
+        dst = (word0 >> 16) & 0x7f;
+        dst_mask = (word0 >> 23) & 0xf;
+        src0_reg = (word1 >> 12) & 0x1ff;
+        src0_swizzle = (word1 >> 22) & 0xff;
+        src0_group = (word2 >> 3) & 7;
+        src1_reg = (word2 >> 7) & 0x1ff;
+        src1_swizzle = (word2 >> 17) & 0xff;
+        src1_group = word3 & 7;
+        src2_reg = (word3 >> 4) & 0x1ff;
+        src2_swizzle = (word3 >> 14) & 0xff;
+        src2_group = (word3 >> 28) & 7;
+        use0 = word1 & (1U << 11);
+        use1 = word2 & (1U << 6);
+        use2 = word3 & (1U << 3);
+        if ((use0 && !imx6_gpu_render_shader_source(
+                 s, temps, uniform_offset, src0_group, src0_reg,
+                 src0_swizzle, word1 & (1U << 30), word1 & (1U << 31),
+                 word2 & 7, &a)) ||
+            (use1 && !imx6_gpu_render_shader_source(
+                 s, temps, uniform_offset, src1_group, src1_reg,
+                 src1_swizzle, word2 & (1U << 25), word2 & (1U << 26),
+                 (word2 >> 27) & 7, &b)) ||
+            (use2 && !imx6_gpu_render_shader_source(
+                 s, temps, uniform_offset, src2_group, src2_reg,
+                 src2_swizzle, word3 & (1U << 22), word3 & (1U << 23),
+                 (word3 >> 25) & 7, &c))) {
+            return false;
+        }
+
+        switch (opcode) {
+        case 0:
+            break;
+        case 1: /* ADD: src0 + src2 */
+            imx6_gpu_render_shader_add(a.c, c.c, result.c);
+            break;
+        case 2:
+            for (component = 0; component < 4; component++) {
+                result.c[component] = a.c[component] * b.c[component] +
+                                      c.c[component];
+            }
+            break;
+        case 3:
+            for (component = 0; component < 4; component++) {
+                result.c[component] = a.c[component] * b.c[component];
+            }
+            break;
+        case 9:
+            result = c;
+            break;
+        case 12:
+            for (component = 0; component < 4; component++) {
+                result.c[component] = c.c[component] != 0.0f ?
+                                      1.0f / c.c[component] : INFINITY;
+            }
+            break;
+        case 13:
+            for (component = 0; component < 4; component++) {
+                result.c[component] = c.c[component] > 0.0f ?
+                                      1.0f / sqrtf(c.c[component]) : INFINITY;
+            }
+            break;
+        case 15:
+            for (component = 0; component < 4; component++) {
+                result.c[component] = imx6_gpu_render_shader_condition(
+                    condition, b.c[component], a.c[component]) ?
+                    c.c[component] : b.c[component];
+            }
+            break;
+        case 37: /* FLOOR: dst := floor(src2) */
+            for (component = 0; component < 4; component++) {
+                result.c[component] = floorf(c.c[component]);
+            }
+            break;
+        case 24:
+            if (!pixel_shader || !use0 ||
+                !imx6_gpu_render_sample_texture(s, (word0 >> 27) & 0x1f,
+                                            a.c[0], a.c[1],
+                                            (word1 >> 3) & 0xff, &result)) {
+                return false;
+            }
+            s->draw_texture_alpha_samples++;
+            component = lrintf(CLAMP(result.c[3], 0.0f, 1.0f) * 255.0f);
+            s->draw_texture_min_alpha = MIN(s->draw_texture_min_alpha,
+                                            component);
+            s->draw_texture_max_alpha = MAX(s->draw_texture_max_alpha,
+                                            component);
+            break;
+        case 22:
+            if (imx6_gpu_render_shader_condition(condition, a.c[0], b.c[0])) {
+                pc = (word3 >> 7) & 0x7fff;
+                continue;
+            }
+            break;
+        default:
+            return false;
+        }
+
+        if (opcode != 0 && opcode != 22 && (word0 & (1U << 12))) {
+            if (dst >= 128) {
+                return false;
+            }
+            for (component = 0; component < 4; component++) {
+                if (dst_mask & (1U << component)) {
+                    float value = result.c[component];
+
+                    if (!isfinite(value)) {
+                        return false;
+                    }
+                    if (word0 & (1U << 11)) {
+                        value = CLAMP(value, 0.0f, 1.0f);
+                    }
+                    temps[dst].c[component] = value;
+                }
+            }
+        }
+        pc++;
+    }
+
+    if (steps >= 4096) {
+        return false;
+    }
+    return true;
+}
+
+static void imx6_gpu_render_trace_text_shader(IMX6GPURendererState *s,
+                                         uint32_t address, bool pixel)
+{
+    uint32_t range_offset = pixel ? 0x101c : 0x85c;
+    uint32_t uniform_offset = pixel ? 0x7000 : 0x5000;
+    uint32_t range = s->state[IMX6_GPU_RENDER_STATE_INDEX(range_offset)];
+    uint32_t start = range & 0xffff;
+    uint32_t end = range >> 16;
+    bool uniform_seen[640] = { false };
+    uint32_t count, pc;
+
+    if (end >= 1024 || start > end) {
+        trace_imx6_gpu_render_draw_shader_range(address, pixel, range, 0,
+                                                false);
+        return;
+    }
+    count = end - start + 1;
+    trace_imx6_gpu_render_draw_shader_range(address, pixel, range,
+                                        MIN(count, 64), count > 64);
+    for (pc = start; pc <= end && pc - start < 64; pc++) {
+        uint32_t base = IMX6_GPU_RENDER_STATE_INDEX(0xc000) + pc * 4;
+        uint32_t words[4];
+        uint32_t regs[3], groups[3];
+        bool uses[3];
+        uint32_t operand;
+
+        if (base + ARRAY_SIZE(words) > IMX6_GPU_RENDER_STATE_WORDS) {
+            return;
+        }
+        memcpy(words, &s->state[base], sizeof(words));
+        trace_imx6_gpu_render_draw_shader_instruction(
+            address, pixel, pc, words[0], words[1], words[2], words[3]);
+        regs[0] = (words[1] >> 12) & 0x1ff;
+        regs[1] = (words[2] >> 7) & 0x1ff;
+        regs[2] = (words[3] >> 4) & 0x1ff;
+        groups[0] = (words[2] >> 3) & 7;
+        groups[1] = words[3] & 7;
+        groups[2] = (words[3] >> 28) & 7;
+        uses[0] = words[1] & (1U << 11);
+        uses[1] = words[2] & (1U << 6);
+        uses[2] = words[3] & (1U << 3);
+        for (operand = 0; operand < ARRAY_SIZE(regs); operand++) {
+            uint32_t reg, uniform_base;
+
+            if (!uses[operand] || (groups[operand] & 3) < 2) {
+                continue;
+            }
+            reg = regs[operand] + ((groups[operand] & 1) ? 128 : 0);
+            if (reg >= ARRAY_SIZE(uniform_seen) || uniform_seen[reg]) {
+                continue;
+            }
+            uniform_seen[reg] = true;
+            uniform_base = IMX6_GPU_RENDER_STATE_INDEX(uniform_offset) +
+                           reg * 4;
+            if (uniform_base + 4 > IMX6_GPU_RENDER_STATE_WORDS) {
+                continue;
+            }
+            trace_imx6_gpu_render_draw_shader_uniform(
+                address, pixel, reg,
+                s->state[uniform_base], s->state[uniform_base + 1],
+                s->state[uniform_base + 2], s->state[uniform_base + 3]);
+        }
+    }
+}
+
+static bool imx6_gpu_render_fetch_vertex(IMX6GPURendererState *s,
+                                         uint32_t index,
+                                         IMX6GPUVertex *vertex)
+{
+    IMX6GPUVector temps[128] = { 0 };
+    uint32_t input_count = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x808)] & 0xf;
+    uint32_t output_count =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x804)] & 0x3ff;
+    uint32_t i;
+
+    if (!input_count || input_count > 16 || !output_count ||
+        output_count > ARRAY_SIZE(vertex->varying) + 1) {
+        return false;
+    }
+
+    for (i = 0; i < input_count; i++) {
+        uint32_t element = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x600) + i];
+        uint32_t type = element & 0xf;
+        uint32_t endian = (element >> 4) & 3;
+        uint32_t stream = (element >> 8) & 7;
+        uint32_t number = (element >> 12) & 3;
+        uint32_t components = number ? number : 4;
+        uint32_t start = (element >> 16) & 0xff;
+        uint32_t normalize = (element >> 14) & 3;
+        uint32_t base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x680) + stream];
+        uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x6a0) + stream]
+                          & 0xff;
+        uint32_t route = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x820) + i / 4];
+        uint32_t temp = (route >> ((i % 4) * 8)) & 0xff;
+        uint32_t bytes_per_component;
+        uint8_t data[16];
+        uint64_t address;
+        uint32_t c;
+
+        if (temp >= ARRAY_SIZE(temps) || endian ||
+            (type != 1 && type != 8)) {
+            return false;
+        }
+        bytes_per_component = type == 8 ? sizeof(uint32_t) : 1;
+        if (components * bytes_per_component > sizeof(data) || !base ||
+            !stride) {
+            return false;
+        }
+        address = (uint64_t)base + (uint64_t)index * stride + start;
+        if (address + components * bytes_per_component > UINT32_MAX + 1ULL ||
+            imx6_gpu_render_dma_rw(s, address, MEMTXATTRS_UNSPECIFIED, data,
+                               components * bytes_per_component,
+                               false) != MEMTX_OK) {
+            return false;
+        }
+        temps[temp].c[0] = 0.0f;
+        temps[temp].c[1] = 0.0f;
+        temps[temp].c[2] = 0.0f;
+        temps[temp].c[3] = 1.0f;
+        for (c = 0; c < components; c++) {
+            if (type == 8) {
+                uint32_t bits = ldl_le_p(data + c * sizeof(uint32_t));
+
+                memcpy(&temps[temp].c[c], &bits, sizeof(bits));
+            } else if (normalize == 2) {
+                temps[temp].c[c] = data[c] / 255.0f;
+            } else {
+                temps[temp].c[c] = data[c];
+            }
+        }
+    }
+
+    if (!imx6_gpu_render_shader_run(s, false, temps)) {
+        return false;
+    }
+    memset(vertex, 0, sizeof(*vertex));
+    for (i = 0; i < output_count; i++) {
+        uint32_t route = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x810) + i / 4];
+        uint32_t temp = (route >> ((i % 4) * 8)) & 0xff;
+
+        if (temp >= ARRAY_SIZE(temps)) {
+            return false;
+        }
+        if (i == 0) {
+            vertex->position = temps[temp];
+        } else {
+            vertex->varying[i - 1] = temps[temp];
+        }
+    }
+    vertex->w = vertex->position.c[3];
+    if (!isfinite(vertex->w) || fabsf(vertex->w) <
+        0.00000000000000000001f) {
+        return false;
+    }
+    vertex->x = vertex->position.c[0] / vertex->w *
+                imx6_gpu_render_state_fixed16(s, 0xa00) +
+                imx6_gpu_render_state_fixed16(s, 0xa0c);
+    vertex->y = vertex->position.c[1] / vertex->w *
+                imx6_gpu_render_state_fixed16(s, 0xa04) +
+                imx6_gpu_render_state_fixed16(s, 0xa10);
+    vertex->z = vertex->position.c[2] / vertex->w *
+                imx6_gpu_render_state_fixed16(s, 0xa08) +
+                imx6_gpu_render_state_fixed16(s, 0xa14);
+    return isfinite(vertex->x) && isfinite(vertex->y) &&
+           isfinite(vertex->z) &&
+           fabsf(vertex->x) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
+           fabsf(vertex->y) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
+           fabsf(vertex->z) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD;
+}
+
+static bool imx6_gpu_render_surface_address(uint32_t base, uint32_t stride,
+                                       uint32_t width, uint32_t x,
+                                       uint32_t y, uint32_t bytes_per_pixel,
+                                       bool supertiled, hwaddr *address)
+{
+    uint64_t offset;
+
+    if (x >= width || !stride || !bytes_per_pixel) {
+        return false;
+    }
+    if (!supertiled) {
+        offset = (uint64_t)y * stride + (uint64_t)x * bytes_per_pixel;
+    } else {
+        uint32_t tiles_per_supertile_row = DIV_ROUND_UP(width, 64);
+        uint32_t tile_x = x >> 2;
+        uint32_t tile_y = y >> 2;
+        uint32_t local_x = tile_x & 15;
+        uint32_t local_y = tile_y & 15;
+        uint32_t tile_index = (local_x & 1) |
+                              ((local_y & 1) << 1) |
+                              ((local_y & 2) << 1) |
+                              ((local_x & 2) << 2) |
+                              ((local_x & 4) << 2) |
+                              ((local_x & 8) << 2) |
+                              ((local_y & 4) << 4) |
+                              ((local_y & 8) << 4);
+        uint32_t tiles_per_supertile = 16 * 16;
+        uint32_t pixel_in_tile = (y & 3) * 4 + (x & 3);
+        uint64_t supertile = (uint64_t)(tile_y / 16) *
+                             tiles_per_supertile_row + tile_x / 16;
+
+        offset = supertile * tiles_per_supertile * 16 * bytes_per_pixel +
+                 (uint64_t)tile_index * 16 * bytes_per_pixel +
+                 (uint64_t)pixel_in_tile * bytes_per_pixel;
+    }
+    if ((uint64_t)base + offset + bytes_per_pixel > UINT32_MAX + 1ULL) {
+        return false;
+    }
+    *address = (hwaddr)base + offset;
+    return true;
+}
+
+static bool imx6_gpu_render_ts_color_enabled(IMX6GPURendererState *s,
+                                         uint32_t surface_base)
+{
+    return s->chip_model == 0x0880 &&
+           (s->state[IMX6_GPU_RENDER_STATE_INDEX(
+                IMX6_GPU_RENDER_TS_MEM_CONFIG)] &
+            IMX6_GPU_RENDER_TS_COLOR_FAST_CLEAR) &&
+           surface_base &&
+           s->state[IMX6_GPU_RENDER_STATE_INDEX(
+                IMX6_GPU_RENDER_TS_COLOR_SURFACE_BASE)] == surface_base &&
+           s->state[IMX6_GPU_RENDER_STATE_INDEX(
+                IMX6_GPU_RENDER_TS_COLOR_STATUS_BASE)];
+}
+
+static bool imx6_gpu_render_ts_status(IMX6GPURendererState *s,
+                                      uint32_t status_base,
+                                      uint32_t width, uint32_t x, uint32_t y,
+                                      uint32_t *status,
+                                      uint32_t *tile_index,
+                                      hwaddr *status_address,
+                                      uint8_t *status_byte)
+{
+    uint32_t tiles_per_row, shift;
+    uint64_t offset;
+
+    if (!width || x >= width) {
+        return false;
+    }
+
+    /* GC880 uses two status bits per 4x4 tile. */
+    tiles_per_row = DIV_ROUND_UP(width, IMX6_GPU_RENDER_TS_TILE_WIDTH);
+    tiles_per_row = ROUND_UP(tiles_per_row, 16);
+    *tile_index = (y / IMX6_GPU_RENDER_TS_TILE_HEIGHT) * tiles_per_row +
+                  x / IMX6_GPU_RENDER_TS_TILE_WIDTH;
+    offset = *tile_index / 4;
+    if ((uint64_t)status_base + offset >= UINT32_MAX + 1ULL) {
+        return false;
+    }
+    *status_address = (hwaddr)status_base + offset;
+    if (imx6_gpu_render_dma_rw(s, *status_address, MEMTXATTRS_UNSPECIFIED,
+                           status_byte, 1, false) != MEMTX_OK) {
+        return false;
+    }
+    shift = (*tile_index & 3) * 2;
+    *status = (*status_byte >> shift) & 3;
+    return true;
+}
+
+static bool imx6_gpu_render_ts_set_status(IMX6GPURendererState *s,
+                                      hwaddr status_address,
+                                      uint32_t tile_index,
+                                      uint8_t status_byte,
+                                      uint32_t status)
+{
+    uint32_t shift = (tile_index & 3) * 2;
+    uint8_t value = (status_byte & ~(3U << shift)) | (status << shift);
+
+    return imx6_gpu_render_dma_rw(s, status_address, MEMTXATTRS_UNSPECIFIED,
+                              &value, 1, true) == MEMTX_OK;
+}
+
+static bool imx6_gpu_render_ts_materialize_tile(IMX6GPURendererState *s,
+                                            uint32_t base,
+                                            uint32_t stride,
+                                            uint32_t width,
+                                            uint32_t x, uint32_t y,
+                                            bool supertiled,
+                                            uint32_t clear_value)
+{
+    uint32_t tile_x = x & ~(IMX6_GPU_RENDER_TS_TILE_WIDTH - 1);
+    uint32_t tile_y = y & ~(IMX6_GPU_RENDER_TS_TILE_HEIGHT - 1);
+    uint32_t row_pixels = MIN(tile_x + IMX6_GPU_RENDER_TS_TILE_WIDTH, width) -
+                          tile_x;
+    uint8_t row_data[IMX6_GPU_RENDER_TS_TILE_WIDTH * sizeof(uint32_t)];
+    uint32_t i, ty;
+
+    for (i = 0; i < IMX6_GPU_RENDER_TS_TILE_WIDTH; i++) {
+        stl_le_p(row_data + i * sizeof(uint32_t), clear_value);
+    }
+    for (ty = tile_y; ty < tile_y + IMX6_GPU_RENDER_TS_TILE_HEIGHT; ty++) {
+        hwaddr address;
+
+        if (!imx6_gpu_render_surface_address(base, stride, width, tile_x, ty,
+                                         sizeof(uint32_t), supertiled,
+                                         &address) ||
+            imx6_gpu_render_dma_rw(s, address, MEMTXATTRS_UNSPECIFIED,
+                               row_data, row_pixels * sizeof(uint32_t),
+                               true) != MEMTX_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_ts_prepare_color_write(IMX6GPURendererState *s,
+                                               uint32_t base,
+                                               uint32_t stride,
+                                               uint32_t width,
+                                               uint32_t x, uint32_t y,
+                                               bool supertiled)
+{
+    uint32_t status, tile_index;
+    uint32_t clear_value = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        IMX6_GPU_RENDER_TS_COLOR_CLEAR_VALUE)];
+    uint32_t status_base = s->state[IMX6_GPU_RENDER_STATE_INDEX(
+        IMX6_GPU_RENDER_TS_COLOR_STATUS_BASE)];
+    hwaddr status_address;
+    uint8_t status_byte;
+
+    if (!imx6_gpu_render_ts_color_enabled(s, base)) {
+        if (!s->draw_fragments) {
+            trace_imx6_gpu_render_ts_color(base, status_base, 0, x, y, 0);
+        }
+        return true;
+    }
+    if (!imx6_gpu_render_ts_status(s,
+            status_base,
+            width, x, y, &status, &tile_index,
+            &status_address, &status_byte)) {
+        return false;
+    }
+    if (!s->draw_fragments) {
+        trace_imx6_gpu_render_ts_color(base, status_base, 1, x, y, status);
+    }
+    if (status != IMX6_GPU_RENDER_TS_CLEAR_STATUS) {
+        return true;
+    }
+    if (!imx6_gpu_render_ts_materialize_tile(s, base, stride, width, x, y,
+                                         supertiled, clear_value)) {
+        return false;
+    }
+
+    return imx6_gpu_render_ts_set_status(s, status_address, tile_index,
+                                     status_byte,
+                                     IMX6_GPU_RENDER_TS_DIRTY_STATUS);
+}
+
+static bool imx6_gpu_render_ts_depth_enabled(IMX6GPURendererState *s,
+                                         uint32_t surface_base)
+{
+    return s->chip_model == 0x0880 && surface_base &&
+           (s->state[IMX6_GPU_RENDER_STATE_INDEX(
+                IMX6_GPU_RENDER_TS_MEM_CONFIG)] &
+            IMX6_GPU_RENDER_TS_DEPTH_FAST_CLEAR) &&
+           s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1664)] &&
+           s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1668)] == surface_base;
+}
+
+static float imx6_gpu_render_edge(float ax, float ay, float bx, float by,
+                              float px, float py)
+{
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+static bool imx6_gpu_render_interpolate_varying(const IMX6GPUVertex *v,
+                                             float w0, float w1, float w2,
+                                             IMX6GPUVector *varying)
+{
+    float reciprocal_w = w0 / v[0].w + w1 / v[1].w + w2 / v[2].w;
+    unsigned c;
+
+    if (!isfinite(reciprocal_w) || fabsf(reciprocal_w) < 1.0f / 1.0e20f) {
+        return false;
+    }
+    for (c = 0; c < ARRAY_SIZE(varying->c); c++) {
+        varying->c[c] = (w0 * v[0].varying[0].c[c] / v[0].w +
+                         w1 * v[1].varying[0].c[c] / v[1].w +
+                         w2 * v[2].varying[0].c[c] / v[2].w) / reciprocal_w;
+        if (!isfinite(varying->c[c])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_top_left_edge(const IMX6GPUVertex *a,
+                                      const IMX6GPUVertex *b, float area)
+{
+    float dx = area < 0.0f ? b->x - a->x : a->x - b->x;
+    float dy = area < 0.0f ? b->y - a->y : a->y - b->y;
+
+    /* Screen coordinates grow downwards; own top and left shared edges. */
+    return dy < 0.0f || (dy == 0.0f && dx > 0.0f);
+}
+
+static bool imx6_gpu_render_edge_covered(float weight, bool top_left)
+{
+    const float epsilon = 0.000001f;
+
+    return weight > epsilon || (weight >= -epsilon && top_left);
+}
+
+static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
+                                   uint32_t y, uint32_t width, float depth,
+                                   bool *write_depth, bool *depth_pass)
+{
+    uint32_t config = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1400)];
+    uint32_t address = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1410)];
+    uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1414)];
+    uint32_t compare = (config >> 8) & 7;
+    uint32_t ts_status = 0, ts_tile_index = 0;
+    uint32_t ts_status_base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1664)];
+    uint32_t ts_clear_value = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x166c)];
+    bool ts_enabled = imx6_gpu_render_ts_depth_enabled(s, address);
+    bool ts_clear = false;
+    float near_value, far_value, normalize;
+    uint32_t value, previous;
+    uint8_t data[sizeof(uint32_t)];
+    uint8_t ts_status_byte = 0;
+    hwaddr ts_status_address = 0;
+    hwaddr target;
+
+    *write_depth = false;
+    *depth_pass = false;
+    if ((config & 3) == 0 || (config & (1U << 24))) {
+        *depth_pass = true;
+        return true;
+    }
+    s->draw_depth_samples++;
+    if ((config & (1U << 4)) == 0 || !address ||
+        !imx6_gpu_render_surface_address(address, stride, width, x, y, 4,
+                                     config & (1U << 26), &target)) {
+        return false;
+    }
+    if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                           sizeof(data), false) != MEMTX_OK) {
+        return false;
+    }
+    previous = ldl_le_p(data) >> 8;
+    if (ts_enabled) {
+        if (!imx6_gpu_render_ts_status(s, ts_status_base, width, x, y,
+                                   &ts_status, &ts_tile_index,
+                                   &ts_status_address, &ts_status_byte)) {
+            return false;
+        }
+        ts_clear = ts_status == IMX6_GPU_RENDER_TS_CLEAR_STATUS;
+        if (ts_clear) {
+            previous = ts_clear_value >> 8;
+        }
+    }
+    near_value = imx6_gpu_render_state_float(s, 0x1404);
+    far_value = imx6_gpu_render_state_float(s, 0x1408);
+    normalize = imx6_gpu_render_state_float(s, 0x140c);
+    if (!isfinite(depth) || !isfinite(near_value) || !isfinite(far_value) ||
+        !isfinite(normalize)) {
+        return false;
+    }
+    {
+        float normalized = CLAMP(near_value +
+                                 depth * (far_value - near_value),
+                                 0.0f, 1.0f) * normalize;
+
+        if (!isfinite(normalized)) {
+            return false;
+        }
+        value = llroundf(CLAMP(normalized, 0.0f, 0x00ffffff));
+    }
+    if (!imx6_gpu_render_depth_compare_pass(compare, value, previous)) {
+        /* A failed comparison drops this fragment; it is not a FE fault. */
+        return true;
+    }
+    s->draw_depth_passes++;
+    *depth_pass = true;
+    *write_depth = config & (1U << 12);
+    if (*write_depth) {
+        if (ts_clear) {
+            if (!imx6_gpu_render_ts_materialize_tile(
+                    s, address, stride, width, x, y,
+                    config & (1U << 26), ts_clear_value)) {
+                return false;
+            }
+            if (!imx6_gpu_render_ts_set_status(s, ts_status_address,
+                                           ts_tile_index, ts_status_byte,
+                                           IMX6_GPU_RENDER_TS_DIRTY_STATUS)) {
+                return false;
+            }
+        }
+        stl_le_p(data, (value << 8) | (ldl_le_p(data) & 0xff));
+        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                               sizeof(data), true) != MEMTX_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
+                                    uint32_t y, uint32_t width,
+                                    const IMX6GPUVector *color)
+{
+    uint32_t config = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x142c)];
+    uint32_t format = (config & (1U << 4)) ? (config >> 24) & 0x7f :
+                                             config & 0xf;
+    uint32_t base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)];
+    uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)];
+    uint32_t blend = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1428)];
+    uint32_t mask = (config >> 8) & 0xf;
+    uint32_t source_alpha;
+    uint8_t data[sizeof(uint32_t)];
+    uint32_t old_pixel = 0, pixel;
+    float result[4];
+    float source[4];
+    float destination[4];
+    float blend_constant[4];
+    hwaddr target = 0;
+    unsigned i;
+
+    if ((format != 5 && format != 6) || stride < width * 4 || !base ||
+        !imx6_gpu_render_surface_address(base, stride, width, x, y, 4,
+                                     config & (1U << 20), &target)) {
+        trace_imx6_gpu_render_color_reject(1, x, y, config, base, stride,
+                                       blend, format, target);
+        return false;
+    }
+    if (!imx6_gpu_render_ts_prepare_color_write(s, base, stride, width, x, y,
+                                            config & (1U << 20))) {
+        trace_imx6_gpu_render_color_reject(6, x, y, config, base, stride,
+                                       blend, format, target);
+        return false;
+    }
+    for (i = 0; i < 4; i++) {
+        source[i] = result[i] = CLAMP(color->c[i], 0.0f, 1.0f);
+    }
+    source_alpha = lrintf(result[3] * 255.0f);
+    if (blend & 1) {
+        uint32_t src_func = (blend >> 4) & 0xf;
+        uint32_t dst_func = (blend >> 8) & 0xf;
+        uint32_t equation = (blend >> 12) & 7;
+        uint32_t src_alpha_func = (blend >> 20) & 0xf;
+        uint32_t dst_alpha_func = (blend >> 24) & 0xf;
+        uint32_t alpha_equation = (blend >> 28) & 7;
+        bool separate_alpha = blend & (1U << 16);
+        uint32_t constant = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1424)];
+
+        if (equation != 0 ||
+            (src_func != 1 && src_func != 13) ||
+            (dst_func != 3 && dst_func != 5) ||
+            (separate_alpha &&
+             (alpha_equation != 0 ||
+              (src_alpha_func != 1 && src_alpha_func != 13) ||
+              (dst_alpha_func != 3 && dst_alpha_func != 5)))) {
+            trace_imx6_gpu_render_color_reject(2, x, y, config, base, stride,
+                                           blend, format, target);
+            return false;
+        }
+        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                               sizeof(data), false) != MEMTX_OK) {
+            trace_imx6_gpu_render_color_reject(3, x, y, config, base, stride,
+                                           blend, format, target);
+            return false;
+        }
+        old_pixel = ldl_le_p(data);
+        if (format == 5) {
+            old_pixel |= 0xff000000;
+        }
+        destination[0] = ((old_pixel >> 16) & 0xff) / 255.0f;
+        destination[1] = ((old_pixel >> 8) & 0xff) / 255.0f;
+        destination[2] = (old_pixel & 0xff) / 255.0f;
+        destination[3] = ((old_pixel >> 24) & 0xff) / 255.0f;
+        blend_constant[0] = ((constant >> 16) & 0xff) / 255.0f;
+        blend_constant[1] = ((constant >> 8) & 0xff) / 255.0f;
+        blend_constant[2] = (constant & 0xff) / 255.0f;
+        blend_constant[3] = ((constant >> 24) & 0xff) / 255.0f;
+        for (i = 0; i < 4; i++) {
+            uint32_t src_factor = separate_alpha && i == 3 ?
+                                  src_alpha_func : src_func;
+            uint32_t dst_factor = separate_alpha && i == 3 ?
+                                  dst_alpha_func : dst_func;
+            float src_value = src_factor == 1 ? 1.0f : blend_constant[i];
+            float dst_value = dst_factor == 3 ? 1.0f - source[i] :
+                                               1.0f - source[3];
+
+            result[i] = source[i] * src_value +
+                        destination[i] * dst_value;
+        }
+    } else if (mask != 0xf) {
+        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                               sizeof(data), false) != MEMTX_OK) {
+            trace_imx6_gpu_render_color_reject(4, x, y, config, base, stride,
+                                           blend, format, target);
+            return false;
+        }
+        old_pixel = ldl_le_p(data);
+        if (format == 5) {
+            old_pixel |= 0xff000000;
+        }
+    }
+    for (i = 0; i < ARRAY_SIZE(result); i++) {
+        if (!isfinite(result[i])) {
+            return false;
+        }
+    }
+    pixel = ((uint32_t)(format == 5 ? 0xff :
+                        lrintf(CLAMP(result[3], 0.0f, 1.0f) * 255.0f))
+             << 24) |
+            ((uint32_t)lrintf(CLAMP(result[0], 0.0f, 1.0f) * 255.0f)
+             << 16) |
+            ((uint32_t)lrintf(CLAMP(result[1], 0.0f, 1.0f) * 255.0f)
+             << 8) |
+            (uint32_t)lrintf(CLAMP(result[2], 0.0f, 1.0f) * 255.0f);
+    if (!(mask & 8)) {
+        pixel = (pixel & 0x00ffffff) | (old_pixel & 0xff000000);
+    }
+    if (!(mask & 4)) {
+        pixel = (pixel & 0xff00ffff) | (old_pixel & 0x00ff0000);
+    }
+    if (!(mask & 2)) {
+        pixel = (pixel & 0xffff00ff) | (old_pixel & 0x0000ff00);
+    }
+    if (!(mask & 1)) {
+        pixel = (pixel & 0xffffff00) | (old_pixel & 0x000000ff);
+    }
+    stl_le_p(data, pixel);
+    if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                           sizeof(data), true) != MEMTX_OK) {
+        trace_imx6_gpu_render_color_reject(5, x, y, config, base, stride,
+                                       blend, format, target);
+        return false;
+    }
+    s->draw_fragments++;
+    s->draw_nonzero_source_alpha += source_alpha != 0;
+    s->draw_min_source_alpha = MIN(s->draw_min_source_alpha, source_alpha);
+    s->draw_max_source_alpha = MAX(s->draw_max_source_alpha, source_alpha);
+    s->draw_max_dest_alpha = MAX(s->draw_max_dest_alpha, pixel >> 24);
+    return true;
+}
+
+static bool imx6_gpu_render_raster_triangle(IMX6GPURendererState *s,
+                                        const IMX6GPUVertex *v)
+{
+    uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)];
+    uint32_t width = stride / 4;
+    uint32_t height;
+    float clip_right = imx6_gpu_render_state_fixed16(s, 0xc20);
+    float clip_bottom = imx6_gpu_render_state_fixed16(s, 0xc24);
+    float scissor_left = imx6_gpu_render_state_fixed16(s, 0xc00);
+    float scissor_top = imx6_gpu_render_state_fixed16(s, 0xc04);
+    float scissor_right = imx6_gpu_render_state_fixed16(s, 0xc08);
+    float scissor_bottom = imx6_gpu_render_state_fixed16(s, 0xc0c);
+    float area;
+    bool top_left0, top_left1, top_left2;
+    int32_t x0, y0, x1, y1, x, y;
+
+    if (!width || width > 4096 || !isfinite(clip_right) ||
+        !isfinite(clip_bottom) || !isfinite(scissor_left) ||
+        !isfinite(scissor_top) || !isfinite(scissor_right) ||
+        !isfinite(scissor_bottom)) {
+        trace_imx6_gpu_render_raster_reject(1, 0, 0, 0);
+        return false;
+    }
+    area = imx6_gpu_render_edge(v[0].x, v[0].y, v[1].x, v[1].y,
+                                v[2].x, v[2].y);
+    if (!isfinite(area)) {
+        trace_imx6_gpu_render_raster_reject(1, 0, 0, 0);
+        return false;
+    }
+    if (MIN(clip_bottom, scissor_bottom) <= 0.0f ||
+        MIN(clip_right, scissor_right) <= 0.0f) {
+        trace_imx6_gpu_render_raster_reject(2, 0, 0, 0);
+        return true;
+    }
+    /*
+     * Degenerate triangles have no covered pixels; the hardware rasterizer
+     * naturally discards them, including zero-area glyph/edge triangles.
+     */
+    if (fabsf(area) < 0.000000000001f) {
+        trace_imx6_gpu_render_raster_reject(3, 0, 0, 0);
+        return true;
+    }
+    top_left0 = imx6_gpu_render_top_left_edge(&v[1], &v[2], area);
+    top_left1 = imx6_gpu_render_top_left_edge(&v[2], &v[0], area);
+    top_left2 = imx6_gpu_render_top_left_edge(&v[0], &v[1], area);
+    height = MIN((uint32_t)ceilf(MIN(clip_bottom, scissor_bottom)), 4096);
+    x0 = floorf(CLAMP(MIN(v[0].x, MIN(v[1].x, v[2].x)),
+                      0.0f, (float)width - 1));
+    y0 = floorf(CLAMP(MIN(v[0].y, MIN(v[1].y, v[2].y)),
+                      0.0f, (float)height - 1));
+    x1 = ceilf(CLAMP(MAX(v[0].x, MAX(v[1].x, v[2].x)),
+                     0.0f, (float)width - 1));
+    y1 = ceilf(CLAMP(MAX(v[0].y, MAX(v[1].y, v[2].y)),
+                     0.0f, (float)height - 1));
+    clip_right = MIN(clip_right, scissor_right);
+    clip_bottom = MIN(clip_bottom, scissor_bottom);
+    if (clip_right <= 0.0f || clip_bottom <= 0.0f) {
+        return true;
+    }
+    x1 = MIN(x1, (int32_t)ceilf(clip_right) - 1);
+    y1 = MIN(y1, (int32_t)ceilf(clip_bottom) - 1);
+    x0 = MAX(x0, ceilf(MAX(0.0f, scissor_left)));
+    y0 = MAX(y0, ceilf(MAX(0.0f, scissor_top)));
+    if (x0 > x1 || y0 > y1) {
+        return true;
+    }
+    uint64_t raster_pixels = (uint64_t)(x1 - x0 + 1) * (y1 - y0 + 1);
+    if (raster_pixels > IMX6_GPU_RENDER_MAX_RASTER_PIXELS -
+                         s->draw_raster_pixels ||
+        raster_pixels > IMX6_GPU_RENDER_MAX_RASTER_PIXELS -
+                         s->core->render_submission_raster_pixels) {
+        trace_imx6_gpu_render_raster_reject(7, x0, y0, 0);
+        return false;
+    }
+    s->draw_raster_pixels += (uint64_t)(x1 - x0 + 1) * (y1 - y0 + 1);
+    s->core->render_submission_raster_pixels += raster_pixels;
+
+    for (y = y0; y <= y1; y++) {
+        for (x = x0; x <= x1; x++) {
+            float px = x + 0.5f;
+            float py = y + 0.5f;
+            float w0 = imx6_gpu_render_edge(v[1].x, v[1].y,
+                                        v[2].x, v[2].y, px, py) / area;
+            float w1 = imx6_gpu_render_edge(v[2].x, v[2].y,
+                                        v[0].x, v[0].y, px, py) / area;
+            float w2 = 1.0f - w0 - w1;
+            IMX6GPUVector temps[128] = { 0 };
+            IMX6GPUVector color;
+            bool write_depth;
+            bool depth_pass;
+            uint32_t output_reg;
+
+            if (!imx6_gpu_render_edge_covered(w0, top_left0) ||
+                !imx6_gpu_render_edge_covered(w1, top_left1) ||
+                !imx6_gpu_render_edge_covered(w2, top_left2)) {
+                continue;
+            }
+            if (!imx6_gpu_render_interpolate_varying(v, w0, w1, w2,
+                                                 &temps[1])) {
+                trace_imx6_gpu_render_raster_reject(6, x, y, 0);
+                return false;
+            }
+            s->draw_varying_alpha_samples++;
+            output_reg = lrintf(CLAMP(temps[1].c[3], 0.0f, 1.0f) * 255.0f);
+            s->draw_varying_min_alpha = MIN(s->draw_varying_min_alpha,
+                                            output_reg);
+            s->draw_varying_max_alpha = MAX(s->draw_varying_max_alpha,
+                                            output_reg);
+            if (!imx6_gpu_render_shader_run(s, true, temps)) {
+                trace_imx6_gpu_render_raster_reject(2, x, y,
+                    s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1004)]);
+                return false;
+            }
+            output_reg = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1004)];
+            if (output_reg >= ARRAY_SIZE(temps)) {
+                trace_imx6_gpu_render_raster_reject(3, x, y, output_reg);
+                return false;
+            }
+            color = temps[output_reg];
+            if (!imx6_gpu_render_depth_test(s, x, y, width,
+                                        w0 * v[0].z + w1 * v[1].z +
+                                        w2 * v[2].z, &write_depth,
+                                        &depth_pass)) {
+                trace_imx6_gpu_render_raster_reject(4, x, y, output_reg);
+                return false;
+            }
+            if (!depth_pass) {
+                continue;
+            }
+            if (!imx6_gpu_render_write_color(s, x, y, width, &color)) {
+                trace_imx6_gpu_render_raster_reject(5, x, y, output_reg);
+                return false;
+            }
+            (void)write_depth;
+        }
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_draw_instanced(IMX6GPURendererState *s,
+                                           hwaddr address, uint32_t header)
+{
+    uint32_t count, start, padding;
+    uint32_t vertex_count = 0, instance_count = 0;
+    uint32_t primitive = (header >> 16) & 0xf;
+    bool indexed = header & (1U << 20);
+    uint32_t index_type = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x648)] & 3;
+    uint32_t index_address = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x644)];
+    uint32_t input_count = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x808)] & 0xf;
+    uint32_t stream_mask = 0;
+    uint32_t last;
+    uint32_t raster_vertex_count;
+    uint32_t i;
+    uint32_t index_size;
+    uint32_t reject_stage = 0;
+    float min_x = INFINITY, min_y = INFINITY;
+    float max_x = -INFINITY, max_y = -INFINITY;
+    IMX6GPUVertex triangle[3];
+
+    trace_imx6_gpu_render_render_target(
+        address - 4 * sizeof(uint32_t),
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x142c)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1604)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1608)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x160c)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1610)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1614)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1620)]);
+
+    /* DRAW_INSTANCED is a four-word packet: header, counts, start, padding. */
+    reject_stage = 1;
+    if (!imx6_gpu_render_dma_read32(s, address, &count) ||
+        !imx6_gpu_render_dma_read32(s, address + 4, &start) ||
+        !imx6_gpu_render_dma_read32(s, address + 8, &padding)) {
+        trace_imx6_gpu_render_draw_reject(address - 4 * sizeof(uint32_t),
+                                      reject_stage, vertex_count,
+                                      input_count, index_address, indexed);
+        return false;
+    }
+    (void)padding;
+
+    vertex_count = count & 0x00ffffff;
+raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
+        vertex_count :
+        imx6_gpu_render_triangle_list_vertex_count(vertex_count);
+    instance_count = (header & 0xffff) | ((count >> 8) & 0x00ff0000);
+    if (s->chip_model != 0x0880 || !vertex_count ||
+        vertex_count > IMX6_GPU_RENDER_MAX_DRAW_VERTICES ||
+        instance_count != 1 ||
+        (primitive != IMX6_GPU_RENDER_PRIMITIVE_TRIANGLES &&
+         primitive != IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN) ||
+        (primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN &&
+         vertex_count < 3)) {
+        reject_stage = 2;
+        goto unsupported;
+    }
+
+    if (indexed) {
+        switch (index_type) {
+        case 0:
+            index_size = 1;
+            break;
+        case 1:
+            index_size = 2;
+            break;
+        case 2:
+            index_size = 4;
+            break;
+        default:
+            reject_stage = 3;
+            goto unsupported;
+        }
+        if (!index_address ||
+            (uint64_t)index_address +
+            ((uint64_t)start + vertex_count) * index_size >
+            UINT32_MAX + 1ULL) {
+            reject_stage = 4;
+            goto invalid;
+        }
+        index_address += start * index_size;
+        if (vertex_count == 114 || vertex_count == 546) {
+            hwaddr physical = 0;
+            bool translated = imx6_gpu_render_translate_address(
+                s, index_address, &physical);
+
+            trace_imx6_gpu_render_draw_index_capture(
+                address - 4 * sizeof(uint32_t), index_address, translated,
+                physical, index_size, vertex_count,
+                (uint64_t)vertex_count * index_size);
+        }
+        last = 0;
+        for (i = 0; i < vertex_count; i++) {
+            uint8_t index_data[sizeof(uint32_t)];
+            uint32_t value;
+
+            if (imx6_gpu_render_dma_rw(s,
+                                   (hwaddr)index_address + i * index_size,
+                                   MEMTXATTRS_UNSPECIFIED, index_data,
+                                   index_size, false) != MEMTX_OK) {
+                reject_stage = 5;
+                goto invalid;
+            }
+            switch (index_size) {
+            case 1:
+                value = index_data[0];
+                break;
+            case 2:
+                value = lduw_le_p(index_data);
+                break;
+            default:
+                value = ldl_le_p(index_data);
+                break;
+            }
+            last = MAX(last, value);
+        }
+    } else {
+        if (vertex_count - 1 > UINT32_MAX - start) {
+            reject_stage = 6;
+            goto invalid;
+        }
+        last = start + vertex_count - 1;
+    }
+
+    /* Collect the vertex streams used by the active FE input declarations. */
+    if (!input_count || input_count > 16) {
+        goto invalid;
+    }
+    for (i = 0; i < input_count; i++) {
+        uint32_t element = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x600) + i];
+        stream_mask |= 1U << ((element >> 8) & 7);
+    }
+
+    /* Validate each referenced stream's last vertex span. */
+    for (i = 0; i < 8; i++) {
+        uint32_t vertex_address, vertex_stride;
+
+        if (!(stream_mask & (1U << i))) {
+            continue;
+        }
+        vertex_address = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x680) + i];
+        vertex_stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x6a0) + i] & 0xff;
+        if (!vertex_stride || !vertex_address ||
+            (uint64_t)vertex_address + (uint64_t)last * vertex_stride +
+            vertex_stride > UINT32_MAX + 1ULL) {
+            reject_stage = 7;
+            goto invalid;
+        }
+    }
+
+    s->draw_fragments = 0;
+    s->draw_nonzero_source_alpha = 0;
+    s->draw_min_source_alpha = 255;
+    s->draw_max_source_alpha = 0;
+    s->draw_max_dest_alpha = 0;
+    s->draw_a8_texels = 0;
+    s->draw_a8_min_alpha = 255;
+    s->draw_a8_max_alpha = 0;
+    s->draw_varying_alpha_samples = 0;
+    s->draw_varying_min_alpha = 255;
+    s->draw_varying_max_alpha = 0;
+    s->draw_depth_samples = 0;
+    s->draw_depth_passes = 0;
+    s->draw_texture_alpha_samples = 0;
+    s->draw_texture_min_alpha = 255;
+    s->draw_texture_max_alpha = 0;
+    s->draw_raster_pixels = 0;
+    s->draw_shader_steps = 0;
+
+    if (vertex_count == 114 || vertex_count == 204 ||
+        vertex_count == 258 || vertex_count == 546) {
+        trace_imx6_gpu_render_draw_marker(address - 4 * sizeof(uint32_t), 0,
+                                      qemu_clock_get_ns(QEMU_CLOCK_REALTIME),
+                                      qemu_clock_get_ns(QEMU_CLOCK_HOST));
+        imx6_gpu_render_trace_text_shader(
+            s, address - 4 * sizeof(uint32_t), false);
+        imx6_gpu_render_trace_text_shader(
+            s, address - 4 * sizeof(uint32_t), true);
+    }
+
+    /* Fetch and execute the GC880 vertex shader for this draw's vertices. */
+    for (i = 0; i < vertex_count; i++) {
+        uint32_t vertex_index;
+        IMX6GPUVertex vertex;
+
+        if (indexed) {
+            uint8_t index_data[sizeof(uint32_t)];
+
+            if (imx6_gpu_render_dma_rw(s,
+                                   (hwaddr)index_address + i * index_size,
+                                   MEMTXATTRS_UNSPECIFIED, index_data,
+                                   index_size, false) != MEMTX_OK) {
+                reject_stage = 8;
+                goto invalid;
+            }
+            switch (index_size) {
+            case 1:
+                vertex_index = index_data[0];
+                break;
+            case 2:
+                vertex_index = lduw_le_p(index_data);
+                break;
+            default:
+                vertex_index = ldl_le_p(index_data);
+                break;
+            }
+        } else {
+            vertex_index = start + i;
+        }
+        reject_stage = 9;
+        if (!imx6_gpu_render_fetch_vertex(s, vertex_index, &vertex)) {
+            goto unsupported;
+        }
+        if (vertex_count == 114 || vertex_count == 204 ||
+            vertex_count == 258 || vertex_count == 546) {
+            uint32_t x, y, u, v;
+
+            memcpy(&x, &vertex.x, sizeof(x));
+            memcpy(&y, &vertex.y, sizeof(y));
+            memcpy(&u, &vertex.varying[0].c[0], sizeof(u));
+            memcpy(&v, &vertex.varying[0].c[1], sizeof(v));
+            trace_imx6_gpu_render_vertex_sample(
+                address - 4 * sizeof(uint32_t), vertex_index, x, y, u, v);
+        }
+        min_x = MIN(min_x, vertex.x);
+        min_y = MIN(min_y, vertex.y);
+        max_x = MAX(max_x, vertex.x);
+        max_y = MAX(max_y, vertex.y);
+        reject_stage = 10;
+        if (primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN) {
+            /* GL_TRIANGLE_FAN emits (v0, v[n - 1], vn) for n >= 2. */
+            if (i == 0) {
+                triangle[0] = vertex;
+            } else if (i == 1) {
+                triangle[1] = vertex;
+            } else {
+                triangle[2] = vertex;
+                if (!imx6_gpu_render_raster_triangle(s, triangle)) {
+                    goto unsupported;
+                }
+                triangle[1] = triangle[2];
+            }
+        } else {
+            triangle[i % 3] = vertex;
+            /* GL_TRIANGLES ignores an incomplete trailing group. */
+            if (i < raster_vertex_count && i % 3 == 2 &&
+                !imx6_gpu_render_raster_triangle(s, triangle)) {
+                goto unsupported;
+            }
+        }
+    }
+
+    if (vertex_count == 114 || vertex_count == 204 ||
+        vertex_count == 258 || vertex_count == 546) {
+        uint32_t input;
+        uint32_t traced_stream_mask = 0;
+
+        for (input = 0; input < input_count; input++) {
+            trace_imx6_gpu_render_draw_input(
+                address - 4 * sizeof(uint32_t), input,
+                s->state[IMX6_GPU_RENDER_STATE_INDEX(0x600) + input],
+                s->state[IMX6_GPU_RENDER_STATE_INDEX(0x820) + input / 4]);
+        }
+        for (input = 0; input < input_count; input++) {
+            uint32_t element, stream, stride;
+            uint32_t base;
+            hwaddr physical = 0;
+            bool translated;
+
+            element = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x600) + input];
+            stream = (element >> 8) & 7;
+            if (traced_stream_mask & (1U << stream)) {
+                continue;
+            }
+            traced_stream_mask |= 1U << stream;
+            stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x6a0) + stream] &
+                     0xff;
+            base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x680) + stream];
+            translated = imx6_gpu_render_translate_address(s, base, &physical);
+            trace_imx6_gpu_render_draw_stream_capture(
+                address - 4 * sizeof(uint32_t), input, stream, element,
+                s->state[IMX6_GPU_RENDER_STATE_INDEX(0x820) + input / 4],
+                base, translated, physical, stride,
+                (uint64_t)(last + 1) * stride);
+        }
+    }
+    trace_imx6_gpu_render_draw_bounds(
+        address - 4 * sizeof(uint32_t), vertex_count, input_count,
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1004)],
+        lrintf(CLAMP(min_x, -32768.0f, 32767.0f)),
+        lrintf(CLAMP(min_y, -32768.0f, 32767.0f)),
+        lrintf(CLAMP(max_x, -32768.0f, 32767.0f)),
+        lrintf(CLAMP(max_y, -32768.0f, 32767.0f)),
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)]);
+    if (vertex_count == 114 || vertex_count == 258 ||
+        vertex_count == 204 || vertex_count == 546 || vertex_count == 42) {
+        trace_imx6_gpu_render_draw_material(
+            s->chip_model, address - 4 * sizeof(uint32_t), vertex_count,
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x7000)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x7004)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x7008)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x700c)]);
+    }
+    {
+        uint32_t texture_address =
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x2400)];
+        hwaddr texture_physical = 0;
+        bool texture_translated = texture_address &&
+            imx6_gpu_render_translate_address(s, texture_address,
+                                          &texture_physical);
+
+        trace_imx6_gpu_render_draw_state(
+            address - 4 * sizeof(uint32_t),
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1428)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x101c)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x2000)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x21c0)],
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x2040)],
+            texture_address, texture_translated, texture_physical);
+        trace_imx6_gpu_render_draw_sampler(
+            address - 4 * sizeof(uint32_t),
+            s->state[IMX6_GPU_RENDER_STATE_INDEX(0x2c00)]);
+    }
+    trace_imx6_gpu_render_draw_coverage(
+        address - 4 * sizeof(uint32_t), s->draw_fragments,
+        s->draw_nonzero_source_alpha, s->draw_min_source_alpha,
+        s->draw_max_source_alpha, s->draw_max_dest_alpha,
+        s->draw_a8_texels, s->draw_a8_min_alpha, s->draw_a8_max_alpha);
+    trace_imx6_gpu_render_draw_depth(
+        address - 4 * sizeof(uint32_t),
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1400)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1410)],
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1414)],
+        s->draw_depth_samples, s->draw_depth_passes,
+        s->draw_depth_samples - s->draw_depth_passes);
+    trace_imx6_gpu_render_draw_shader_alpha(
+        address - 4 * sizeof(uint32_t), s->draw_varying_alpha_samples,
+        s->draw_varying_min_alpha, s->draw_varying_max_alpha,
+        s->draw_texture_alpha_samples, s->draw_texture_min_alpha,
+        s->draw_texture_max_alpha);
+    trace_imx6_gpu_render_draw_instanced(address - 4 * sizeof(uint32_t),
+                                     vertex_count, primitive, indexed);
+    trace_imx6_gpu_render_work_budget(address - 4 * sizeof(uint32_t),
+                                      s->draw_raster_pixels,
+                                      s->core->render_submission_raster_pixels,
+                                      s->core->render_submission_shader_steps);
+    if (vertex_count == 114 || vertex_count == 204 ||
+        vertex_count == 258 || vertex_count == 546) {
+        trace_imx6_gpu_render_draw_marker(address - 4 * sizeof(uint32_t), 1,
+                                      qemu_clock_get_ns(QEMU_CLOCK_REALTIME),
+                                      qemu_clock_get_ns(QEMU_CLOCK_HOST));
+    }
+    return true;
+
+unsupported:
+    trace_imx6_gpu_render_draw_reject(address - sizeof(uint32_t),
+                                  0x80000000 | reject_stage, vertex_count,
+                                  input_count, index_address, indexed);
+    qemu_log_mask(LOG_UNIMP,
+                  "vivante-gpu: unsupported DRAW_INSTANCED state at 0x%"
+                  HWADDR_PRIx " "
+                  "(primitive=%u, indexed=%u)\n",
+                  address - sizeof(uint32_t), primitive, indexed);
+    return false;
+
+invalid:
+    trace_imx6_gpu_render_draw_reject(address - sizeof(uint32_t), reject_stage,
+                                  vertex_count, input_count, index_address,
+                                  indexed);
+    qemu_log_mask(LOG_GUEST_ERROR,
+                  "vivante-gpu: invalid DRAW_INSTANCED packet at 0x%"
+                  HWADDR_PRIx "\n",
+                  address - sizeof(uint32_t));
+    return false;
+}
+
+static bool imx6_gpu_render_gc880_draw(IMX6GPUCore *core,
+                                      hwaddr packet_address,
+                                      uint32_t header)
+{
+    IMX6GPUState *s = core->parent;
+    g_autofree IMX6GPURendererState *renderer = g_new0(
+        IMX6GPURendererState, 1);
+
+    renderer->core = core;
+    renderer->chip_model = 0x0880;
+    memcpy(renderer->state, s->gc880_context_state,
+           sizeof(renderer->state));
+    memcpy(renderer->state, s->regs[core->index], IMX6_GPU_CORE_SIZE);
+    return imx6_gpu_render_draw_instanced(renderer, packet_address, header);
+}
+
 static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
 {
     IMX6GPUState *s = core->parent;
@@ -1289,6 +3259,9 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
     hwaddr wait_address = 0;
     bool wait_pending = false;
     hwaddr address;
+
+    core->render_submission_raster_pixels = 0;
+    core->render_submission_shader_steps = 0;
     uint64_t stream_end;
 
     address = s->regs[core->index][GPU_REG_FE_COMMAND_ADDRESS / 4];
@@ -1350,7 +3323,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 core->index,
                 s->regs[core->index][GPU_REG_FE_DMA_ADDRESS / 4]);
             return;
-        } else if (opcode == GPU_FE_OP_NOP) {
+        } else if (header == 0 || opcode == GPU_FE_OP_NOP) {
             if (header & 0x07ffffff) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: invalid GC880 NOP header\n");
@@ -1420,6 +3393,10 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             bool setup_fixed_2 =
                 state_offset == GPU_FE_3D_SETUP_FIXED_BASE_2 && count == 2 &&
                 (header & (1U << 26));
+            bool setup_fixed_capture =
+                (state_offset == GPU_FE_3D_SETUP_FIXED_BASE + 32 ||
+                 state_offset == GPU_FE_3D_SETUP_FIXED_BASE + 36) &&
+                count == 1 && (header & (1U << 26));
             bool pa_zero_setup_2 =
                 state_offset == GPU_FE_3D_PA_ZERO_SETUP_2 && count == 3;
             bool pa_zero_setup_3 =
@@ -1449,6 +3426,22 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                  state_offset == GPU_FE_3D_SHADER_CONTEXT_BASE +
                     GPU_FE_3D_SHADER_CONTEXT_COUNT * sizeof(uint32_t)) &&
                 count == GPU_FE_3D_SHADER_CONTEXT_COUNT;
+            bool uniform_context_setup =
+                ((state_offset >= 0x5000 && state_offset < 0x6000 &&
+                  count == 2) ||
+                 (state_offset >= 0x7000 && state_offset < 0x8000 &&
+                  (count == 1 || count == 4) &&
+                  state_offset + count * sizeof(uint32_t) <= 0x8000));
+            bool shader_context_setup =
+                state_offset >= GPU_FE_3D_SHADER_CONTEXT_BASE &&
+                state_offset < GPU_FE_3D_SHADER_CONTEXT_BASE +
+                    GPU_FE_3D_SHADER_CONTEXT_BLOCKS *
+                    GPU_FE_3D_SHADER_CONTEXT_COUNT * sizeof(uint32_t) &&
+                count <= GPU_FE_3D_SHADER_CONTEXT_COUNT &&
+                state_offset + count * sizeof(uint32_t) <=
+                    GPU_FE_3D_SHADER_CONTEXT_BASE +
+                    GPU_FE_3D_SHADER_CONTEXT_BLOCKS *
+                    GPU_FE_3D_SHADER_CONTEXT_COUNT * sizeof(uint32_t);
             bool vertex_uniform_setup =
                 state_offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
                 state_offset <= GPU_FE_3D_VERTEX_UNIFORMS_BASE +
@@ -1457,8 +3450,18 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                                 sizeof(uint32_t) &&
                 !((state_offset - GPU_FE_3D_VERTEX_UNIFORMS_BASE) & 0xf) &&
                 count == GPU_FE_3D_VERTEX_UNIFORMS_COUNT;
+            bool vertex_uniform_pair_setup =
+                state_offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
+                state_offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
+                               GPU_FE_3D_VERTEX_UNIFORMS_SIZE &&
+                count == 2;
             bool vertex_uniform_singleton =
-                state_offset == 0x5040 && count == 1;
+                (((state_offset >= 0x5000 && state_offset < 0x6000) ||
+                  (state_offset >= 0x7000 && state_offset < 0x8000)) &&
+                 count == 1);
+            bool captured_state_808 = state_offset == 0x0808 && count == 3;
+            bool captured_state_1008 = state_offset == 0x1008 && count == 3;
+            bool captured_state_c00 = state_offset == 0x0c00 && count == 4;
             bool vertex_uniform_bank =
                 state_offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
                 state_offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
@@ -1499,6 +3502,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_TILE_STATUS_BASE && count == 3;
             bool tile_depth_setup =
                 state_offset == GPU_FE_3D_TILE_DEPTH_BASE && count == 3;
+            bool blend_state_setup = state_offset == 0x1420 && count == 3;
+            bool blend_aux_setup = state_offset == 0x1418 && count == 2;
             uint32_t value;
 
             if ((delay_states ?
@@ -1520,6 +3525,11 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   !captured_context_setup &&
                   !thread_walker_setup &&
                   !context_1024_setup &&
+                  !uniform_context_setup &&
+                  !shader_context_setup &&
+                  !captured_state_808 &&
+                  !captured_state_1008 &&
+                  !captured_state_c00 &&
                   !vertex_uniform_setup &&
                   !pixel_engine_setup &&
                   !pixel_engine_setup_2 &&
@@ -1530,11 +3540,12 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   !resolve_setup && !resolve_setup_2 && !resolve_setup_3 &&
                   !tile_state_setup &&
                   !tile_status_setup && !tile_color_setup &&
-                  !tile_depth_setup &&
+                  !tile_depth_setup && !blend_state_setup &&
+                  !blend_aux_setup &&
                   count != 1)) ||
                 ((header & (1U << 26)) && !pa_fixed_setup &&
                  !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
-                 !setup_fixed_2) ||
+                 !setup_fixed_2 && !setup_fixed_capture) ||
                 (vertex_uniform_bank && count == 1 &&
                  !vertex_uniform_singleton) ||
                 count > words - consumed ||
@@ -1558,7 +3569,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 consumed++;
                 if (!imx6_gpu_gc880_load_state(
                         core, state_offset + i * sizeof(uint32_t), value,
-                        vertex_uniform_setup, vertex_uniform_singleton,
+                        vertex_uniform_setup || vertex_uniform_pair_setup,
+                        vertex_uniform_singleton,
                         context_180_captured_setup,
                         context_191_captured_setup,
                         context_1a0_captured_setup,
@@ -1591,7 +3603,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             }
             consumed++;
         } else if (opcode == GPU_FE_OP_DRAW_INSTANCED) {
-            uint32_t draw_count, start_index;
+            uint32_t draw_count, start_index, padding;
             uint32_t instances = header & 0xffff;
             uint32_t vertex_count;
 
@@ -1599,17 +3611,21 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                     (GPU_FE_DRAW_INSTANCED_INDEXED |
                      GPU_FE_DRAW_INSTANCED_TRIANGLES) ||
                 instances != 1 ||
-                consumed + 2 > words ||
+                consumed + 3 > words ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + consumed * sizeof(uint32_t),
                     &draw_count) ||
                 !imx6_gpu_gc880_fetch_word(
                     core, address + (consumed + 1) * sizeof(uint32_t),
-                    &start_index)) {
+                    &start_index) ||
+                !imx6_gpu_gc880_fetch_word(
+                    core, address + (consumed + 2) * sizeof(uint32_t),
+                    &padding)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: unsupported GC880 DRAW_INSTANCED header\n");
                 return;
             }
+            (void)padding;
             vertex_count = draw_count & 0x00ffffff;
             if ((draw_count & 0xff000000) || !vertex_count ||
                 vertex_count > GPU_FE_DRAW_INSTANCED_MAX_VERTICES ||
@@ -1618,7 +3634,12 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                               "imx6-gpu: unsupported GC880 DRAW_INSTANCED range\n");
                 return;
             }
-            consumed += 2;
+            if (!imx6_gpu_render_gc880_draw(
+                    core, address + consumed * sizeof(uint32_t), header)) {
+                qemu_log_mask(LOG_UNIMP,
+                              "imx6-gpu: GC880 draw was not rendered\n");
+            }
+            consumed += 3;
             trace_imx6_gpu_draw_instanced(core->index, instances,
                                           vertex_count, start_index);
         } else if (opcode == GPU_FE_OP_LINK) {

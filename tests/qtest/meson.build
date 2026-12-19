@@ -512,6 +512,10 @@ foreach dir : target_dirs
   qtest_env.set('PYTHON', python.full_path())
 
   foreach test : target_qtests
+    if test == 'came-xts7-test'
+      qtest_env.set('G_TEST_SRCDIR', meson.current_source_dir())
+      qtest_env.set('G_TEST_BUILDDIR', meson.current_build_dir())
+    endif
     # Executables are shared across targets, declare them only the first time we
     # encounter them
     if not qtest_executables.has_key(test)

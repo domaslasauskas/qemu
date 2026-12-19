@@ -1284,6 +1284,33 @@ one-word zero and four-word zero-restore paths, and rejection of a nonzero
 one-word write or adjacent start offset. The original firmware replay and QMP
 screenshot remain the acceptance check; no shader execution or pixel output is
 claimed.
+
+Round 271 implements a bounded GC880 indexed-triangle draw path in the existing
+GPU device. It executes the captured vertex and pixel shader subset, samples
+the captured A8 glyph atlas, clips against the captured 16.16 screen/scissor
+state, blends the glyph output, and writes it to the captured supertiled
+32-bit color surface. The qtest replays two draws from captured MegatronUI
+frame 695. The harness keeps the two text draws, replaces other indexed draws
+with NOP packets, seeds the tested ROI from the captured pre-draw image, and
+rewrites the color fast-clear bit in ``0x1654`` from ``0x63`` to ``0x61`` for
+the image comparison. A separate qtest enables ``0x63``, marks a touched tile
+clear, and verifies clear materialization and dirty-status update. The image
+test compares the resulting 360-by-160 pixel region against the captured
+post-draw image (2,498 changed pixels, maximum RGB channel error at most four).
+Vertex count, screen coordinates, raster pixel work and shader steps have
+explicit per-draw and per-submission bounds. Shader execution is capped at
+3.9 million steps per FE run; a 2,047-draw qtest submission crosses this limit,
+observes shader-budget rejection on subsequent draws, and reaches END. Malformed
+finite coordinates are rejected before integer conversion. Focused qtest also
+accepts the original firmware's captured ``0x0c0c=0x02581111`` and
+``0x0c24=0x0258ffff`` scissor values, ``0x1428=0x00100010`` disabled-blend
+state and opaque ``0x1460`` values ``0x2c600000`` and ``0x2c890000``, and
+verifies FE completion after those writes. This is a narrow captured path, not
+general GC880 shader or API support. The diagnostic boot now
+completes an initialization command and discovers the SITRONIX ``event0``
+device, but submits no 3D draw packets and its Qt homescreen remains black.
+Neither visible application rendering nor application-level touch delivery is
+established; both acceptance goals remain open.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
@@ -1291,7 +1318,7 @@ FE-to-PE STALL token ``0x705``. QEMU retains the semaphore state and accepts
 only this captured STALL header/token pair when the matching ``0x701`` state
 is present. The qtest verifies that this setup reaches the following event IRQ
 and that a mismatched STALL token does not complete the queue.
-The model still does not execute shaders; original Qt rendering and the
+The GC320 path does not execute shaders. Original Qt rendering and the
 homescreen remain unverified.
 Framebuffer scanout now presents the captured startup splash. EGLFS rendering
 and full 3D acceleration remain separate open goals.
