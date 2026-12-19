@@ -48,22 +48,21 @@
 - Defer unrelated AC5 work until the GPU milestone passes. Treat visible
   display output and full 3D acceleration as separate later goals.
 
-## QEMU process lifecycle
+## Task process lifecycle
 
+- Track every long-running process started for a task, including QEMU, qtest,
+  build, test, replay, and debugging commands, with its PID or process group
+  and purpose. Stop each task-owned process as soon as its work is complete or
+  it is no longer needed; do not leave idle jobs running for possible later
+  use. Relaunch them when needed.
 - At the start or resumption of a round, inspect its process and tool-session
-  records. Stop any task-owned QEMU or qtest process whose test, replay, or
-  debugging session has finished before starting another long run. Do not keep
-  idle emulators running for possible later use; relaunch them when needed.
-- Track every QEMU and qtest process started during a round, including its PID
-  or process group and purpose. Prefer QMP `quit` or the test harness's normal
-  shutdown path when work completes.
+  records. Reap completed tool sessions and verify task-owned processes have
+  exited before starting another long run or handing control back.
+- Prefer each program's normal shutdown path, such as QMP `quit` or the test
+  harness's cleanup. Also clean up task-owned processes on failures and
+  interruptions before leaving the round or handing control back.
 - Do not leave an emulator running after the inspection, test, or replay that
-  needed it has finished. Reap completed tool sessions and verify the
-  corresponding task-owned process is gone before starting another long run or
-  handing control back.
-- Stop task-owned QEMU processes as soon as their test, replay, or debugging
-  session is no longer needed. Also clean them up on failures and interruptions
-  before leaving the round or handing control back.
+  needed it has finished.
 - Treat GUI firmware boots and their display windows as temporary task-owned
   processes too. After the final visual inspection or screenshot, request a
   normal QMP or guest shutdown and verify the QEMU process has exited; do not
@@ -71,10 +70,11 @@
 - Verify that each task-owned process exited. If a process ignores graceful
   shutdown, escalate only for the recorded task-owned PID after checking its
   command line again.
-- Do not stop QEMU processes that belong to the user, Docker, another project,
-  or another active task. Identify ownership from the exact command line and
-  launch record before sending signals.
-- Before completing a round, account for every QEMU and qtest process launched
+- Never stop a process merely because it is idle or appears related. Do not
+  stop processes that belong to the user, Docker, another project, or another
+  active task. Identify ownership from the exact command line and launch record
+  before sending signals.
+- Before completing a round, account for every long-running process launched
   in that round and record that each exited; if one remains, state why and keep
   working on cleanup rather than treating the round as complete.
 
