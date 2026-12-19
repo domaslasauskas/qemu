@@ -1391,6 +1391,15 @@ advancing the command cursor. The original firmware replay passes both captured
 2 completions, no draw packets and a black QMP screenshot. This does not claim
 visible UI rendering, scanout, or touch.
 
+Round 279 accepts the original firmware's GC880 ``VIEWPORT_SCALE_Z`` value
+``0x3f800000`` at FE state offset ``0x0a08``, while retaining the existing
+zero initialization. A focused qtest verifies readback, FE DMA completion,
+the following command EVENT IRQ/acknowledgment, and rejection of adjacent
+``0x3f800001``. The field is documented as a floating-point viewport scale,
+but this slice does not apply a viewport transform or claim pixel effects.
+The latest firmware replay advances to ``0x0a18 = 0x3f000000`` with 36
+submissions, 1 completion, no draw packets, and a black QMP screenshot.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

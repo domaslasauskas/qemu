@@ -926,6 +926,11 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
+    case GPU_FE_3D_PA_ZERO_SETUP_1:
+        if (value != 0 && value != 0x3f800000) {
+            return false;
+        }
+        break;
     case GPU_FE_3D_MMU_CONFIGURATION:
         if (value & 0xfff) {
             return false;
@@ -1464,8 +1469,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
               offset <= GPU_FE_3D_VERTEX_SHADER_SETUP + 44) ||
              (offset >= GPU_FE_3D_PA_FIXED_SETUP &&
               offset <= GPU_FE_3D_PA_FIXED_SETUP + 4) ||
-             (offset >= GPU_FE_3D_PA_ZERO_SETUP_1 &&
-              offset <= GPU_FE_3D_PA_ZERO_SETUP_1 + 4) ||
+             offset == GPU_FE_3D_PA_ZERO_SETUP_1 + 4 ||
              (offset >= GPU_FE_3D_PA_FIXED_SETUP_2 &&
               offset <= GPU_FE_3D_PA_FIXED_SETUP_2 + 4) ||
              (offset >= GPU_FE_3D_PA_ZERO_SETUP_2 &&
