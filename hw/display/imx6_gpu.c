@@ -80,6 +80,7 @@
 #define GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT 3
 #define GPU_FE_3D_CONTEXT_STATE_191     0x0644
 #define GPU_FE_3D_CONTEXT_STATE_191_CAPTURED_COUNT 2
+#define GPU_FE_3D_CONTEXT_STATE_191_RESTORE_COUNT 4
 #define GPU_FE_3D_CONTEXT_STATE_1A0     0x0680
 #define GPU_FE_3D_CONTEXT_STATE_1A8     0x06a0
 #define GPU_FE_3D_AUTO_FLUSH            0x0670
@@ -785,6 +786,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       bool vertex_uniform_vector,
                                       bool vertex_uniform_scalar,
                                       bool context_180_captured_setup,
+                                      bool context_191_restore_setup,
                                       bool context_191_captured_setup,
                                       bool context_1a0_captured_setup,
                                       bool context_1a8_captured_setup)
@@ -878,6 +880,23 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         offset < GPU_FE_3D_CONTEXT_STATE_191 +
                  GPU_FE_3D_CONTEXT_STATE_191_CAPTURED_COUNT *
                  sizeof(uint32_t)) {
+        goto store;
+    }
+    if (context_191_restore_setup &&
+        offset >= GPU_FE_3D_CONTEXT_STATE_191 &&
+        offset < GPU_FE_3D_CONTEXT_STATE_191 +
+                 GPU_FE_3D_CONTEXT_STATE_191_RESTORE_COUNT *
+                 sizeof(uint32_t)) {
+        if ((offset == GPU_FE_3D_CONTEXT_STATE_191 && (value & 1)) ||
+            (offset == GPU_FE_3D_CONTEXT_STATE_191 + sizeof(uint32_t) &&
+             value != 1 &&
+             !(value == 0 &&
+               s->regs[core->index][GPU_FE_3D_CONTEXT_STATE_191 /
+                                     sizeof(uint32_t)] == 0)) ||
+            (offset >= GPU_FE_3D_CONTEXT_STATE_191 + 2 * sizeof(uint32_t) &&
+             value != 0)) {
+            return false;
+        }
         goto store;
     }
     if (context_1a0_captured_setup &&
@@ -3483,7 +3502,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_CONTEXT_STATE_180 &&
                 count == GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT;
             bool context_191_setup =
-                state_offset == GPU_FE_3D_CONTEXT_STATE_191 && count == 4;
+                state_offset == GPU_FE_3D_CONTEXT_STATE_191 &&
+                count == GPU_FE_3D_CONTEXT_STATE_191_RESTORE_COUNT;
             bool context_191_captured_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_191 &&
                 count == GPU_FE_3D_CONTEXT_STATE_191_CAPTURED_COUNT;
@@ -3693,6 +3713,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                         vertex_uniform_setup || vertex_uniform_pair_setup,
                         vertex_uniform_singleton,
                         context_180_captured_setup,
+                        context_191_setup,
                         context_191_captured_setup,
                         context_1a0_captured_setup,
                         context_1a8_captured_setup)) {

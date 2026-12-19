@@ -1424,6 +1424,23 @@ from one to three FE completions, then stops at index-buffer state
 ``0x644 = 0x2c88b460``; its QMP screenshot remains black, so the Qt homescreen
 and scanout are still open.
 
+Round 282 adds the GC880 four-word restore form at ``0x644`` for indexed
+draws. It retains the index-buffer address and captured 16-bit index type
+``1`` for nonzero addresses, retains the all-zero startup restore, and requires
+the two following restore words to be zero. The
+``gpu-frame695-render`` qtest expands the captured two-word index state into
+this restore form, then runs the captured indexed triangle stream through the
+existing bounded vertex fetch, shader, raster and guest-memory paths. It
+checks 2,498 changed pixels, the color and depth decoys, framebuffer bounds,
+and FE EVENT completion/IRQ. A separate qtest checks restore readback,
+completion, IRQ acknowledgement and rejection of unaligned addresses,
+uncaptured index types and nonzero trailing words. The final original-firmware
+replay consumed the zero restore and completed five instanced draws, then
+rejected a GC880 LINK header ``0x4000098d`` targeting ``0xffe3a018``.
+MegatronUI remained sleeping with ``fb0``, ``galcore`` and input devices open,
+and the QMP screenshot remained black. The restore and indexed draw support
+do not establish the Qt homescreen, scanout or touch.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
