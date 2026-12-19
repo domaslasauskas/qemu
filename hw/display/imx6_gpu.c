@@ -862,6 +862,18 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     return true;
 }
 
+static bool imx6_gpu_gc880_vertex_stream_value_valid(hwaddr offset,
+                                                      uint32_t value)
+{
+    if (offset >= GPU_FE_3D_CONTEXT_STATE_1A0 &&
+        offset < GPU_FE_3D_CONTEXT_STATE_1A8) {
+        return !(value & 3);
+    }
+    return offset >= GPU_FE_3D_CONTEXT_STATE_1A8 &&
+           offset < GPU_FE_3D_CONTEXT_STATE_1A8 + 8 * sizeof(uint32_t) &&
+           !(value & ~0xffU);
+}
+
 static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       uint32_t value,
                                       bool vertex_uniform_vector,
@@ -869,6 +881,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       bool context_180_captured_setup,
                                       bool context_191_restore_setup,
                                       bool context_191_captured_setup,
+                                      bool vertex_stream_setup,
                                       bool context_1a0_captured_setup,
                                       bool context_1a8_captured_setup)
 {
@@ -976,6 +989,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                      sizeof(uint32_t)] == 0)) ||
             (offset >= GPU_FE_3D_CONTEXT_STATE_191 + 2 * sizeof(uint32_t) &&
              value != 0)) {
+            return false;
+        }
+        goto store;
+    }
+    if (vertex_stream_setup &&
+        offset >= GPU_FE_3D_CONTEXT_STATE_1A0 &&
+        offset < GPU_FE_3D_CONTEXT_STATE_1A8 + 8 * sizeof(uint32_t)) {
+        if (!imx6_gpu_gc880_vertex_stream_value_valid(offset, value)) {
             return false;
         }
         goto store;
@@ -3780,6 +3801,25 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                               state_offset, count, consumed, words, header);
                 return;
             }
+            if (context_1a0_setup) {
+                for (uint32_t i = 0; i < count; i++) {
+                    hwaddr data_address = address +
+                        (consumed + i) * sizeof(uint32_t);
+                    hwaddr data_offset = state_offset +
+                        i * sizeof(uint32_t);
+
+                    if (!imx6_gpu_gc880_fetch_word(core, data_address,
+                                                   &value) ||
+                        !imx6_gpu_gc880_vertex_stream_value_valid(
+                            data_offset, value)) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: invalid GC880 vertex stream "
+                                      "state at 0x%" HWADDR_PRIx "\n",
+                                      data_offset);
+                        return;
+                    }
+                }
+            }
             for (uint32_t i = 0; i < count; i++) {
                 if (i && !imx6_gpu_gc880_fetch_word(
                              core, address + consumed * sizeof(uint32_t),
@@ -3796,6 +3836,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                         context_180_captured_setup,
                         context_191_setup,
                         context_191_captured_setup,
+                        context_1a0_setup,
                         context_1a0_captured_setup,
                         context_1a8_captured_setup)) {
                     qemu_log_mask(LOG_GUEST_ERROR,

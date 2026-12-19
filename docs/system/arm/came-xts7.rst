@@ -1311,9 +1311,10 @@ test compares the resulting 360-by-160 pixel region against the captured
 post-draw image (2,498 changed pixels, maximum RGB channel error at most four).
 Vertex count, screen coordinates, raster pixel work and shader steps have
 explicit per-draw and per-submission bounds. Shader execution is capped at
-3.9 million steps per FE run; a 2,047-draw qtest submission crosses this limit,
-observes shader-budget rejection on subsequent draws, and reaches END. Malformed
-finite coordinates are rejected before integer conversion. Focused qtest also
+3.9 million steps per FE run. The captured-frame qtest also submits repeated
+draw packets beyond the available vertex span and checks that the FE rejects
+them before DMA, then reaches END. Malformed finite coordinates are rejected
+before integer conversion. Focused qtest also
 accepts the original firmware's captured ``0x0c0c=0x02581111`` and
 ``0x0c24=0x0258ffff`` scissor values, ``0x1428=0x00100010`` disabled-blend
 state and opaque ``0x1460`` values ``0x2c600000`` and ``0x2c890000``, and
@@ -1466,6 +1467,27 @@ link-rejection qtest checks both the 4,096-unit per-segment limit and the
 completes ten instanced draws, then stops at GC880 state ``0x680`` with value
 ``0x2c88b0a0``. MegatronUI remains sleeping and QMP output remains black; this
 does not establish the Qt homescreen, scanout or touch.
+
+Round 284 implements the captured GC880 1024x600 supertiled-to-linear resolve
+path for the recorded format, strides, channel swap and extra configuration.
+The ``gpu-frame695-render`` qtest compares every resolved pixel, source and
+decoy memory, and destination guards. Other tile layouts and resolve modes
+remain unsupported.
+
+Round 285 accepts the captured 16-word GC880 vertex-stream state block at
+``0x680``: eight aligned stream bases followed by eight stride-only control
+words. The model validates the entire block before applying any entries;
+nonzero divisor and reserved control bits remain unsupported. The
+``gpu-frame695-render`` test expands the two captured two-word packets into
+this full block and exercises it through the indexed draw, supertiled surface
+writes, tiled resolve, FE completion and EVENT IRQ. The expected ROI still has
+2,498 changed pixels with maximum RGB error at most four, and source, decoy and
+destination guard checks pass. A focused test checks full-block FE completion,
+IRQ acknowledgment and rejection without advancing the FE cursor for a bad
+divisor. The 2,047-draw stress case currently exercises vertex-span rejection;
+it no longer proves the shader-budget trip point. General vertex divisors,
+arbitrary stream layouts, the full Qt homescreen, scanout, touch and AC5 remain
+open.
 
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
