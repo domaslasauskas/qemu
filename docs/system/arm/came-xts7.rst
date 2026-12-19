@@ -1305,6 +1305,15 @@ Round 266 accepts the captured one-word ``VS_INPUT[0]`` value at byte offset
 migration and rejection of unsupported values and offsets. This stores the
 captured input-routing word but does not fetch vertex attributes or execute a
 shader; no pixels are produced and the Qt homescreen remains unverified.
+Round 290 also accepts the original firmware's two-word FE context packet at
+``0x600`` (``0x08002088``/``0x08002188``) and its captured
+``VS_INPUT[0]=1`` value. The frame695 qtest submits this context and route in
+the command stream before an indexed draw, checks the guest color/depth memory
+effects and guard surfaces, then verifies FE completion and EVENT IRQ/ack.
+Original firmware now passes the ``0x820`` write and reaches a later
+unsupported context value at ``0x6a0`` (``0x8``). Its screenshot shows UI
+chrome around a black main panel; the full Qt homescreen, scanout and touch
+remain unverified.
 Round 267 accepts the captured two-word GC880 FE context packet at byte offset
 ``0x680`` and retains its guest words in the existing register state. The
 captured HAL allocates an eight-word zero-default context block there; the

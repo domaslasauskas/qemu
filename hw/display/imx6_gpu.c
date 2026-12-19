@@ -96,6 +96,7 @@
 #define GPU_FE_3D_VERTEX_SHADER_SETUP   0x0804
 #define GPU_FE_3D_VERTEX_INPUT_0        0x0820
 #define GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE 0x00020001
+#define GPU_FE_3D_VERTEX_INPUT_0_UI_VALUE 0x00000001
 #define GPU_FE_3D_PA_FIXED_SETUP        0x0a00
 #define GPU_FE_3D_PA_ZERO_SETUP_1       0x0a08
 #define GPU_FE_3D_PA_FIXED_SETUP_2      0x0a0c
@@ -1160,7 +1161,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case GPU_FE_3D_VERTEX_INPUT_0:
         if (value != 0 && value != GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE &&
-            value != 0x00020100) {
+            value != 0x00020100 &&
+            value != GPU_FE_3D_VERTEX_INPUT_0_UI_VALUE) {
             return false;
         }
         break;
@@ -3703,7 +3705,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_CONTEXT_STATE_180 && count == 16;
             bool context_180_captured_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_180 &&
-                count == GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT;
+                (count == 2 ||
+                 count == GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT);
             bool context_191_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_191 &&
                 count == GPU_FE_3D_CONTEXT_STATE_191_RESTORE_COUNT;
