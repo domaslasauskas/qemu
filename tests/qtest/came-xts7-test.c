@@ -16070,6 +16070,90 @@ static void test_came_xts7_gpu_3d_resolve_captured_clear(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_3d_fe_large_link_resolve(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    const uint64_t command_address = RAM_BASE + 0x2000;
+    const uint64_t continuation_address = RAM_BASE + 0x8000;
+    const uint64_t dest_address = RAM_BASE + 0x20000;
+    const uint32_t event_irq = 1U << 29;
+    const uint32_t event = (1U << 5) | 29;
+    const uint32_t config = 0x20000686;
+    const uint32_t dest_addr = dest_address;
+    const uint32_t dest_stride = 0x200;
+    const uint32_t window_size = (20U << 16) | 128U;
+    const uint32_t clear_control = 0x0001ffff;
+    const uint32_t extra_config = 0x00100000;
+    const uint32_t fill = 0x55555555;
+    const uint32_t kicker = 0xbadabeeb;
+    const uint32_t target_prefetch = 2445;
+    const uint32_t preceding_prefetch = 2992;
+    uint8_t link[8];
+    uint8_t commands[160] = { 0 };
+    uint8_t dest[128 * 20 * 4 + 32];
+    size_t command_size = 0;
+
+    memset(dest, 0xaa, sizeof(dest));
+    qtest_memwrite(qts, dest_address, dest, sizeof(dest));
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1604 / 4, 1, false,
+                                                &config);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1610 / 4, 1, false,
+                                                &dest_addr);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1614 / 4, 1, false,
+                                                &dest_stride);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1620 / 4, 1, false,
+                                                &window_size);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x163c / 4, 1, false,
+                                                &clear_control);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1640 / 4, 1, false, &fill);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x16a0 / 4, 1, false,
+                                                &extra_config);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1600 / 4, 1, false,
+                                                &kicker);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x0e01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+
+    /* Captured XTS7 link header and aggregate segment sizes. */
+    stl_le_p(link, (8U << 27) | target_prefetch);
+    stl_le_p(link + 4, continuation_address);
+    qtest_memwrite(qts, command_address, link, sizeof(link));
+    qtest_memwrite(qts, continuation_address, commands, command_size);
+
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, event_irq);
+    qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, command_address);
+    qtest_writel(qts, GPU3D_FE_CONTROL,
+                 (1U << 16) | preceding_prefetch);
+
+    qtest_memread(qts, dest_address, dest, sizeof(dest));
+    for (unsigned int i = 0; i < 128 * 20 * 4; i++) {
+        g_assert_cmphex(dest[i], ==, 0x55);
+    }
+    for (unsigned int i = 128 * 20 * 4; i < sizeof(dest); i++) {
+        g_assert_cmphex(dest[i], ==, 0xaa);
+    }
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    continuation_address + command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_irq);
+    g_assert_false(qtest_get_irq(qts, 9));
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
 static size_t gpu_build_pixel_event(uint8_t *commands, uint32_t event,
                                     uint32_t delay_state_value)
 {
@@ -18969,11 +19053,12 @@ static void test_came_xts7_gpu_3d_fe_link_reject(void)
     const struct {
         uint32_t header;
         uint32_t target;
+        uint32_t initial_prefetch;
     } invalid[] = {
-        { 8U << 27, RAM_BASE + 0x2000 },       /* zero prefetch */
-        { (8U << 27) | (1U << 16) | 1, RAM_BASE + 0x2000 }, /* reserved */
-        { (8U << 27) | 1, RAM_BASE + 0x2004 }, /* unaligned target */
-        { (8U << 27) | 2, RAM_BASE + 0x2000 }, /* aggregate bound */
+        { 8U << 27, RAM_BASE + 0x2000, 1 }, /* zero prefetch */
+        { (8U << 27) | (1U << 16) | 1, RAM_BASE + 0x2000, 1 },
+        { (8U << 27) | 1, RAM_BASE + 0x2004, 1 }, /* unaligned target */
+        { (8U << 27) | 4097, RAM_BASE + 0x2000, 1 }, /* segment bound */
     };
 
     stl_le_p(end, 2U << 27);
@@ -18995,10 +19080,22 @@ static void test_came_xts7_gpu_3d_fe_link_reject(void)
         qtest_memwrite(qts, command_address, link, sizeof(link));
         qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, command_address);
         qtest_writel(qts, GPU3D_FE_CONTROL,
-                     (1U << 16) | (i == 3 ? 4095 : 1));
+                     (1U << 16) | invalid[i].initial_prefetch);
         g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
                         completion);
     }
+
+    /* Two individually valid segments exceed the 8,192-unit chain bound. */
+    qtest_system_reset(qts);
+    stl_le_p(link, (8U << 27) | 4096);
+    stl_le_p(link + 4, RAM_BASE + 0x2000);
+    qtest_memwrite(qts, command_address, link, sizeof(link));
+    stl_le_p(link, (8U << 27) | 2);
+    stl_le_p(link + 4, RAM_BASE + 0x3000);
+    qtest_memwrite(qts, RAM_BASE + 0x2000, link, sizeof(link));
+    qtest_writel(qts, GPU3D_FE_COMMAND_ADDRESS, command_address);
+    qtest_writel(qts, GPU3D_FE_CONTROL, (1U << 16) | 4095);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
     qtest_quit(qts);
 }
 
@@ -20047,6 +20144,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_resolve_clear);
     qtest_add_func("came-xts7/gpu-3d-resolve-captured-clear",
                    test_came_xts7_gpu_3d_resolve_captured_clear);
+    qtest_add_func("came-xts7/gpu-3d-fe-large-link-resolve",
+                   test_came_xts7_gpu_3d_fe_large_link_resolve);
     qtest_add_func("came-xts7/gpu-3d-draw-instanced-fe",
                    test_came_xts7_gpu_3d_draw_instanced_fe);
     qtest_add_func("came-xts7/gpu-frame695-render",

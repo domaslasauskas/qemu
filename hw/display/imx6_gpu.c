@@ -42,6 +42,8 @@
 #define GPU_FE_CONTROL_ENABLE      (1U << 16)
 #define GPU_FE_CONTROL_PREFETCH_MASK 0xffff
 #define GPU_FE_MAX_PREFETCH         4096
+/* The captured GC880 queue links 2445 units after a 2992-unit segment. */
+#define GPU_FE_MAX_GC880_CHAIN_PREFETCH 8192
 #define GPU_FE_POLL_INTERVAL_NS     1000000
 #define GPU_FE_OP_SHIFT             27
 #define GPU_FE_OP_MASK              0x1f
@@ -3793,7 +3795,9 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                     core, address + consumed * sizeof(uint32_t), &target);
 
             if ((header & 0x07ff0000) || !next_prefetch ||
-                next_prefetch > GPU_FE_MAX_PREFETCH - total_prefetch ||
+                next_prefetch > GPU_FE_MAX_PREFETCH ||
+                next_prefetch > GPU_FE_MAX_GC880_CHAIN_PREFETCH -
+                                total_prefetch ||
                 !target_fetched || (target & 7)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: invalid GC880 LINK command "

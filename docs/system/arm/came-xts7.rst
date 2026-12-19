@@ -1441,6 +1441,20 @@ MegatronUI remained sleeping with ``fb0``, ``galcore`` and input devices open,
 and the QMP screenshot remained black. The restore and indexed draw support
 do not establish the Qt homescreen, scanout or touch.
 
+Round 283 raises the GC880 aggregate linked-prefetch bound to 8,192 units.
+The captured target queue requests a 2,445-unit LINK after 2,992 prefetched
+units, for a combined request of 5,437. The per-segment 4,096-unit bound and
+GC320 chain bound are unchanged. The
+``gpu-3d-fe-large-link-resolve`` qtest uses the captured LINK header and
+prefetch size followed by a constructed bounded resolve clear; it checks all
+output and guard bytes, then verifies FE END and EVENT IRQ completion. This
+constructed clear is not claimed as captured target behavior. The
+link-rejection qtest checks both the 4,096-unit per-segment limit and the
+8,192-unit aggregate limit. An original-firmware replay passes the LINK and
+completes ten instanced draws, then stops at GC880 state ``0x680`` with value
+``0x2c88b0a0``. MegatronUI remains sleeping and QMP output remains black; this
+does not establish the Qt homescreen, scanout or touch.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
