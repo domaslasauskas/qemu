@@ -48,6 +48,21 @@
 - Defer unrelated AC5 work until the GPU milestone passes. Treat visible
   display output and full 3D acceleration as separate later goals.
 
+## QEMU process lifecycle
+
+- Track every QEMU and qtest process started during a round, including its PID
+  or process group and purpose. Prefer QMP `quit` or the test harness's normal
+  shutdown path when work completes.
+- Stop task-owned QEMU processes as soon as their test, replay, or debugging
+  session is no longer needed. Also clean them up on failures and interruptions
+  before leaving the round or handing control back.
+- Verify that each task-owned process exited. If a process ignores graceful
+  shutdown, escalate only for the recorded task-owned PID after checking its
+  command line again.
+- Do not stop QEMU processes that belong to the user, Docker, another project,
+  or another active task. Identify ownership from the exact command line and
+  launch record before sending signals.
+
 ## Target identity and evidence
 
 - Treat the target as i.MX6Solo with one configured CPU. Preserve the captured
