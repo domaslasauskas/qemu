@@ -1236,7 +1236,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case 0x14a4:
         if (value != 0x000e400c && value != 0x000e406c &&
-            value != 0xfffffbff) {
+            value != 0xfffffbff && value != 0xfffffc7f &&
+            value != 0x000e430c && value != 0x000e400f) {
             return false;
         }
         {
@@ -2583,6 +2584,47 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
     return true;
 }
 
+static uint32_t imx6_gpu_render_logic_op(uint32_t op, uint32_t src,
+                                         uint32_t dst)
+{
+    switch (op) {
+    case 0:  /* CLEAR */
+        return 0;
+    case 1:  /* NOR */
+        return ~(src | dst);
+    case 2:  /* AND_INVERTED */
+        return ~src & dst;
+    case 3:  /* COPY_INVERTED */
+        return ~src;
+    case 4:  /* AND_REVERSE */
+        return src & ~dst;
+    case 5:  /* INVERT */
+        return ~dst;
+    case 6:  /* XOR */
+        return src ^ dst;
+    case 7:  /* NAND */
+        return ~(src & dst);
+    case 8:  /* AND */
+        return src & dst;
+    case 9:  /* EQUIV */
+        return ~(src ^ dst);
+    case 10: /* NOOP */
+        return dst;
+    case 11: /* OR_INVERTED */
+        return ~src | dst;
+    case 12: /* COPY */
+        return src;
+    case 13: /* OR_REVERSE */
+        return src | ~dst;
+    case 14: /* OR */
+        return src | dst;
+    case 15: /* SET */
+        return UINT32_MAX;
+    default:
+        g_assert_not_reached();
+    }
+}
+
 static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
                                     uint32_t y, uint32_t width,
                                     const IMX6GPUVector *color)
@@ -2593,6 +2635,8 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
     uint32_t base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)];
     uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)];
     uint32_t blend = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1428)];
+    uint32_t logic_op_state = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x14a4)];
+    uint32_t logic_op = logic_op_state ? logic_op_state & 0xf : 12;
     uint32_t mask = (config >> 8) & 0xf;
     uint32_t source_alpha;
     uint8_t data[sizeof(uint32_t)];
@@ -2609,6 +2653,11 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
                                      config & (1U << 20), &target)) {
         trace_imx6_gpu_render_color_reject(1, x, y, config, base, stride,
                                        blend, format, target);
+        return false;
+    }
+    if ((blend & 1) && logic_op != 12) {
+        trace_imx6_gpu_render_color_reject(7, x, y, config, base, stride,
+                                           blend, format, target);
         return false;
     }
     if (!imx6_gpu_render_ts_prepare_color_write(s, base, stride, width, x, y,
@@ -2672,7 +2721,7 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
             result[i] = source[i] * src_value +
                         destination[i] * dst_value;
         }
-    } else if (mask != 0xf) {
+    } else if (mask != 0xf || logic_op != 12) {
         if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
                                sizeof(data), false) != MEMTX_OK) {
             trace_imx6_gpu_render_color_reject(4, x, y, config, base, stride,
@@ -2697,6 +2746,7 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
             ((uint32_t)lrintf(CLAMP(result[1], 0.0f, 1.0f) * 255.0f)
              << 8) |
             (uint32_t)lrintf(CLAMP(result[2], 0.0f, 1.0f) * 255.0f);
+    pixel = imx6_gpu_render_logic_op(logic_op, pixel, old_pixel);
     if (!(mask & 8)) {
         pixel = (pixel & 0x00ffffff) | (old_pixel & 0xff000000);
     }

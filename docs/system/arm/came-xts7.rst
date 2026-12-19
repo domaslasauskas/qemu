@@ -1322,6 +1322,19 @@ test rejects an unaligned target before FE DMA completion. This does not
 establish a visible original MegatronUI frame; the normal-init replay remains
 the check for subsequent FE progress, and the homescreen and app-level touch
 acceptance remain open.
+Round 273 models the captured GC880 ``PE_LOGIC_OP`` state at ``0x14a4``.
+The captured ``0xfffffc7f`` FE write preserves the operation field and clears
+the single-buffer field; a qtest reads back operation COPY (``0xc``). The
+bounded renderer applies the 32-bit COPY and SET logic operations to covered
+color samples. Its frame695 qtest verifies the captured COPY output, a guest
+SET submission writing ``0xffffffff`` to a covered pixel, an untouched pixel
+outside the draw, and FE completion. The migration qtest checks register
+retention. Other operation values and combinations with blending have no
+captured target workload evidence. This does not establish full Qt rendering
+or touch delivery.
+The original firmware replay remains the check for subsequent FE progress;
+the MegatronUI homescreen and application-level touch acceptance remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
