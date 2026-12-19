@@ -1400,6 +1400,15 @@ but this slice does not apply a viewport transform or claim pixel effects.
 The latest firmware replay advances to ``0x0a18 = 0x3f000000`` with 36
 submissions, 1 completion, no draw packets, and a black QMP screenshot.
 
+Round 280 accepts the captured GC880 ``LINE_WIDTH`` value ``0x3f000000`` at
+FE state offset ``0x0a18`` while retaining zero initialization. A focused
+qtest checks readback, FE command completion, EVENT IRQ acknowledgment and
+rejection of adjacent ``0x3f000001``. The register file describes this value
+as half a line width in pixels; this change does not add line rasterization
+or claim pixel effects. The original firmware replay advances to
+``0x0a38 = 0x3f000000`` with 39 submissions, 1 completion, no draw packets
+and a black QMP screenshot.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

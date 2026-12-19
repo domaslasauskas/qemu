@@ -96,6 +96,7 @@
 #define GPU_FE_3D_PA_ZERO_SETUP_1       0x0a08
 #define GPU_FE_3D_PA_FIXED_SETUP_2      0x0a0c
 #define GPU_FE_3D_PA_ZERO_SETUP_2       0x0a14
+#define GPU_FE_3D_PA_LINE_WIDTH         0x0a18
 #define GPU_FE_3D_PA_ZERO_SETUP_3       0x0a28
 #define GPU_FE_3D_PA_ZERO_SETUP_4       0x0a34
 #define GPU_FE_3D_PA_ZERO_SETUP_5       0x0a40
@@ -928,6 +929,11 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case GPU_FE_3D_PA_ZERO_SETUP_1:
         if (value != 0 && value != 0x3f800000) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_PA_LINE_WIDTH:
+        if (value != 0 && value != 0x3f000000) {
             return false;
         }
         break;
