@@ -1204,8 +1204,20 @@ GC880/revision but does not expose CHIP_SPECS0. The original firmware clear
 stream writes only ``FILL_VALUE[0]`` at ``0x1640``. A qtest
 uses that single write and verifies fill pixels, preserved stride padding,
 completion, IRQ and reset. Other formats, format
-conversion, downsampling, tiled surfaces, alternate clear modes and tile-status
-processing remain unsupported. The accepted fields are the documented
+conversion, downsampling, other tiled surfaces, alternate clear modes and
+tile-status processing remain unsupported. The captured XTS7 resolve path is
+also modeled for a 1024x600 supertiled A8R8G8B8 source to a linear A8R8G8B8
+destination. It accepts ``CONFIG=0x20000686``, ``SOURCE_STRIDE=0x80004000``,
+``DEST_STRIDE=0x1000``, and the captured R/B swap bit; it reuses the renderer's
+64x64 supertile address mapping, snapshots the tiled source before writing,
+accepts the captured ``EXTRA_CONFIG=0x00100000``, and applies the channel swap
+while producing linear pixels. A focused qtest
+feeds the frame695 rendered surface through that setup, compares all 614,400
+pixels, checks source and destination guards and decoy memory, then verifies
+the FE END pointer and EVENT IRQ. It also rejects an uncaptured zero extra
+configuration. Other dimensions, stride encodings, alternate extra
+configurations, multi-pipe layouts, tiled destinations, and tile-status effects remain
+unsupported. The accepted fields are the documented
 Vivante ``RS_CONFIG``, source/destination address and stride, ``WINDOW_SIZE``,
 ``CLEAR_CONTROL``, ``FILL_VALUE``, captured ``RS_EXTRA_CONFIG``, and zero
 resolve-pipe offset state. A bit-0-clear kicker is consumed without starting a

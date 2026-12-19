@@ -161,7 +161,14 @@
 #define GPU_FE_3D_RESOLVE_KICKER        0x1600
 #define GPU_FE_3D_RESOLVE_BASE         0x1604
 #define GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 0x00000606
-#define GPU_FE_3D_RESOLVE_CONFIG_CAPTURED_CLEAR  0x20000686
+#define GPU_FE_3D_RESOLVE_SOURCE_TILED           (1U << 7)
+#define GPU_FE_3D_RESOLVE_SWAP_RB                (1U << 29)
+#define GPU_FE_3D_RESOLVE_CONFIG_CAPTURED \
+    (GPU_FE_3D_RESOLVE_SWAP_RB | (6U << 8) | \
+     GPU_FE_3D_RESOLVE_SOURCE_TILED | 6U)
+#define GPU_FE_3D_RESOLVE_STRIDE_TILING          (1U << 31)
+#define GPU_FE_3D_RESOLVE_STRIDE_MULTI           (1U << 30)
+#define GPU_FE_3D_RESOLVE_SUPERTILE_BYTES        0x4000
 #define GPU_FE_3D_RESOLVE_COUNT        5
 #define GPU_FE_3D_RESOLVE_BASE_2       0x1630
 #define GPU_FE_3D_RESOLVE_COUNT_2      2
@@ -697,6 +704,13 @@ static bool imx6_gpu_gc880_resolve_dma(IMX6GPUCore *core, uint32_t address,
     return true;
 }
 
+static bool imx6_gpu_render_surface_address(uint32_t base, uint32_t stride,
+                                            uint32_t width, uint32_t x,
+                                            uint32_t y,
+                                            uint32_t bytes_per_pixel,
+                                            bool supertiled,
+                                            hwaddr *address);
+
 static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
 {
     IMX6GPUState *s = core->parent;
@@ -716,30 +730,55 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     uint32_t width = size & 0xffff;
     uint32_t height = size >> 16;
     uint64_t row_bytes = (uint64_t)width * 4;
-    uint64_t last_source, last_dest;
+    uint64_t source_bytes = 0, last_source, last_dest;
+    bool tiled_source = config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED &&
+                        clear_mode == 0 &&
+                        source_stride == (GPU_FE_3D_RESOLVE_STRIDE_TILING |
+                                          GPU_FE_3D_RESOLVE_SUPERTILE_BYTES);
+    bool linear_source = config ==
+                         GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8;
+    bool captured_clear = config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED &&
+                          clear_mode == 1;
     g_autofree uint8_t *row = NULL;
     g_autofree uint8_t *source_image = NULL;
+    g_autofree uint8_t *tiled_image = NULL;
 
-    /* The captured 0x20000686 setup clears a linear A8R8G8B8 target. */
-    if ((config != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 &&
-         !(config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED_CLEAR &&
-           clear_mode == 1)) || !width || !height ||
+    if ((!linear_source && !tiled_source && !captured_clear) ||
+        !width || !height ||
         (uint64_t)width * height > (1U << 20) ||
         (extra_config != 0 && extra_config != 0x00100000) ||
+        (tiled_source && extra_config != 0x00100000) ||
         (extra_config & (GPU_FE_3D_RESOLVE_EXTRA_AA_MASK |
                          GPU_FE_3D_RESOLVE_EXTRA_ENDIAN_MASK)) ||
         row_bytes > UINT32_MAX || dest_stride < row_bytes || (dest & 3) ||
+        (dest_stride & (GPU_FE_3D_RESOLVE_STRIDE_TILING |
+                        GPU_FE_3D_RESOLVE_STRIDE_MULTI)) ||
         (clear_mode == 0 && clear_control != 0) ||
-        (clear_mode == 0 &&
-         (source_stride < row_bytes || (source & 3))) ||
+        (linear_source && clear_mode == 0 &&
+         (source_stride < row_bytes ||
+          (source_stride & (GPU_FE_3D_RESOLVE_STRIDE_TILING |
+                            GPU_FE_3D_RESOLVE_STRIDE_MULTI)) ||
+          (source & 3))) ||
+        (tiled_source && (source & 3 || width != 1024 || height != 600)) ||
         (clear_mode != 0 &&
-         (clear_mode != 1 || clear_mask != 0xffff))) {
+         ((!linear_source && !captured_clear) || clear_mask != 0xffff))) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "imx6-gpu: unsupported GC880 resolve setup\n");
+                      "imx6-gpu: unsupported GC880 resolve setup "
+                      "config=0x%08x source=0x%08x source-stride=0x%08x "
+                      "dest=0x%08x dest-stride=0x%08x size=0x%08x "
+                      "clear=0x%08x extra=0x%08x\n",
+                      config, source, source_stride, dest, dest_stride,
+                      size, clear_control, extra_config);
         return false;
     }
-    last_source = (uint64_t)source + (uint64_t)(height - 1) *
-                  source_stride + row_bytes;
+    if (linear_source && clear_mode == 0) {
+        source_bytes = (uint64_t)(height - 1) * source_stride + row_bytes;
+    } else if (tiled_source) {
+        source_bytes = (uint64_t)DIV_ROUND_UP(width, 64) *
+                       DIV_ROUND_UP(height, 64) *
+                       GPU_FE_3D_RESOLVE_SUPERTILE_BYTES;
+    }
+    last_source = (uint64_t)source + source_bytes;
     last_dest = (uint64_t)dest + (uint64_t)(height - 1) *
                 dest_stride + row_bytes;
     if ((clear_mode == 0 && last_source > (uint64_t)UINT32_MAX + 1) ||
@@ -749,17 +788,57 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
         return false;
     }
     if (clear_mode == 0) {
-        /* Snapshot before writes so virtual or physical aliases are safe. */
+        /* Snapshot source data before writes so aliases remain safe. */
         source_image = g_malloc(row_bytes * height);
-        for (uint32_t y = 0; y < height; y++) {
-            uint32_t source_row = source + y * source_stride;
-
-            if (!imx6_gpu_gc880_resolve_dma(core, source_row,
-                                             source_image + y * row_bytes,
-                                             row_bytes, false)) {
+        if (tiled_source) {
+            tiled_image = g_malloc(source_bytes);
+            if (!imx6_gpu_gc880_resolve_dma(core, source, tiled_image,
+                                             source_bytes, false)) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: GC880 resolve source DMA failed\n");
                 return false;
+            }
+            for (uint32_t y = 0; y < height; y++) {
+                for (uint32_t x = 0; x < width; x++) {
+                    hwaddr pixel_address;
+                    uint64_t source_offset;
+                    uint8_t *pixel = source_image +
+                                     ((uint64_t)y * width + x) * 4;
+
+                    if (!imx6_gpu_render_surface_address(
+                            source, GPU_FE_3D_RESOLVE_SUPERTILE_BYTES,
+                            width, x, y, 4, true, &pixel_address)) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: invalid GC880 tiled source\n");
+                        return false;
+                    }
+                    source_offset = pixel_address - source;
+                    if (source_offset + 4 > source_bytes) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: GC880 tiled source exceeds surface\n");
+                        return false;
+                    }
+                    if (config & GPU_FE_3D_RESOLVE_SWAP_RB) {
+                        pixel[0] = tiled_image[source_offset + 2];
+                        pixel[1] = tiled_image[source_offset + 1];
+                        pixel[2] = tiled_image[source_offset];
+                        pixel[3] = tiled_image[source_offset + 3];
+                    } else {
+                        memcpy(pixel, tiled_image + source_offset, 4);
+                    }
+                }
+            }
+        } else {
+            for (uint32_t y = 0; y < height; y++) {
+                uint32_t source_row = source + y * source_stride;
+
+                if (!imx6_gpu_gc880_resolve_dma(core, source_row,
+                                                 source_image + y * row_bytes,
+                                                 row_bytes, false)) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC880 resolve source DMA failed\n");
+                    return false;
+                }
             }
         }
     } else {
@@ -1367,7 +1446,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case GPU_FE_3D_RESOLVE_BASE:
         if (value != 0 &&
             value != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 &&
-            value != GPU_FE_3D_RESOLVE_CONFIG_CAPTURED_CLEAR) {
+            value != GPU_FE_3D_RESOLVE_CONFIG_CAPTURED) {
             return false;
         }
         break;
