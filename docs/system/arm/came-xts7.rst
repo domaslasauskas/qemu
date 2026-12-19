@@ -1275,8 +1275,9 @@ retains the captured 0.1 value. Etnaviv names this register
 ``W_CLIP_LIMIT`` but its public description does not define the field
 semantics; interpreting the captured float as a positive minimum-W plane is a
 bounded implementation assumption, not a claim of full Vivante clipping
-equivalence. A replay of the original Qt firmware passes the prior ``0x0a2c``
-rejection and records 213 instanced draws, but its screenshot still shows only
+equivalence. The original Qt firmware replay passes the prior ``0x0a2c``
+rejection, then records 157 instanced draws before the FE rejects a two-word LOAD_STATE at
+byte offset ``0x600`` (header ``0x08020180``). The QMP screenshot shows only
 status/navigation chrome around a black main panel. The MegatronUI homescreen,
 display scanout and touch remain unverified.
 The GC880 FE now consumes the captured indexed-triangle ``DRAW_INSTANCED``
