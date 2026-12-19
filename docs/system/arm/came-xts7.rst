@@ -1380,6 +1380,17 @@ unsupported value. The original firmware advances to ``0xe20 = 0x1000`` with
 38 submissions, 2 completions, and no draw packets; its QMP screenshot remains
 black. This does not establish visible UI rendering, scanout, or touch.
 
+Round 278 accepts the captured GC880 rasterizer ``HDEPTH_CONTROL`` value
+``0x1000`` at FE state offset ``0xe20``. The local RNND state description
+identifies bits 14:12 as the compare field; this slice retains only the exact
+captured word and does not claim hierarchical depth execution. A focused
+qtest verifies that the FE consumes this state followed by an EVENT, raises
+and clears the event IRQ, and rejects the neighboring value ``0x1001`` without
+advancing the command cursor. The original firmware replay passes both captured
+``0xe20`` values and next stops at ``0xa08 = 0x3f800000`` with 40 submissions,
+2 completions, no draw packets and a black QMP screenshot. This does not claim
+visible UI rendering, scanout, or touch.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

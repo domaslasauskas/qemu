@@ -13888,6 +13888,46 @@ static void test_came_xts7_gpu_captured_logic_depth_mask(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_captured_hdepth_control(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint32_t event_mask = 1U << 29;
+    const uint32_t event = (1U << 5) | 29;
+    uint32_t hdepth_control = 0x00001000;
+    uint8_t commands[40] = { 0 };
+    size_t command_size = 0;
+
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, event_mask);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x0e20 / 4, 1, false,
+                                                &hdepth_control);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x0e01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0e20), ==,
+                    hdepth_control);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_CONTROL) & (1U << 16), ==, 0);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_mask);
+    g_assert_false(qtest_get_irq(qts, 9));
+
+    qtest_system_reset(qts);
+    hdepth_control = 0x00001001;
+    command_size = gpu_append_gc880_load_state(commands, 0, 0x0e20 / 4,
+                                                1, false, &hdepth_control);
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 9));
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_3d_color_auto_disable_count(void)
 {
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -19604,6 +19644,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_fe_terminal_state);
     qtest_add_func("came-xts7/gpu-captured-logic-depth-mask",
                    test_came_xts7_gpu_captured_logic_depth_mask);
+    qtest_add_func("came-xts7/gpu-captured-hdepth-control",
+                   test_came_xts7_gpu_captured_hdepth_control);
     qtest_add_func("came-xts7/gpu-3d-color-auto-disable-count",
                    test_came_xts7_gpu_3d_color_auto_disable_count);
     qtest_add_func("came-xts7/gpu-3d-resolve-copy",
