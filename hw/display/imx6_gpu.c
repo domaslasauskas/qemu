@@ -140,7 +140,7 @@
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT   4
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_2  0x1414
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT_2 7
-#define GPU_FE_3D_PIXEL_ENGINE_EXTRA   0x1434
+#define GPU_FE_3D_COLOR_TARGET_STRIDE  0x1434
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_3  0x1454
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT_3 3
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_4  0x1580
@@ -149,6 +149,7 @@
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT_5 4
 #define GPU_FE_3D_PIXEL_ENGINE_BASE_6  0x1460
 #define GPU_FE_3D_PIXEL_ENGINE_COUNT_6 8
+#define GPU_FE_3D_COLOR_TARGET_BASE     0x1430
 #define GPU_FE_3D_RESOLVE_KICKER        0x1600
 #define GPU_FE_3D_RESOLVE_BASE         0x1604
 #define GPU_FE_3D_RESOLVE_COUNT        5
@@ -880,8 +881,9 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             goto store;
         }
     }
-    if (offset == GPU_FE_3D_PIXEL_ENGINE_EXTRA) {
-        if (value) {
+    if (offset == GPU_FE_3D_COLOR_TARGET_STRIDE) {
+        /* Zero clears the context field; active strides are 16-byte aligned. */
+        if (value && (value & 0xf)) {
             return false;
         }
         goto store;
@@ -1160,7 +1162,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x14b4:
     case 0x14b8:
     case 0x3008:
-    case 0x1430:
     case 0x1410:
     case 0x1480:
     case 0x1500:
@@ -1195,6 +1196,12 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x1778:
     case 0x177c:
         if (value != 0) {
+            return false;
+        }
+        break;
+    case GPU_FE_3D_COLOR_TARGET_BASE:
+        /* GC880 color-target base addresses are 64-byte aligned. */
+        if (value & 0x3f) {
             return false;
         }
         break;

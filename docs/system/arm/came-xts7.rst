@@ -1311,6 +1311,17 @@ completes an initialization command and discovers the SITRONIX ``event0``
 device, but submits no 3D draw packets and its Qt homescreen remains black.
 Neither visible application rendering nor application-level touch delivery is
 established; both acceptance goals remain open.
+
+Round 272 adds GC880 FE writes for the captured color-target base and stride at
+``0x1430`` and ``0x1434``. The normal-init command trace reaches
+``0x1430 = 0x2c600000`` and previously stopped at that state. QEMU accepts a
+64-byte-aligned target base and a zero or 16-byte-aligned stride; the bounded
+frame695 qtest configures both through guest LOAD_STATE packets and checks that
+its captured glyph draw changes the guest color surface and reaches END. The
+test rejects an unaligned target before FE DMA completion. This does not
+establish a visible original MegatronUI frame; the normal-init replay remains
+the check for subsequent FE progress, and the homescreen and app-level touch
+acceptance remain open.
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

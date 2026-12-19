@@ -14092,8 +14092,6 @@ static void test_came_xts7_gpu_frame695_replay(void)
                        size);
         g_free(data);
     }
-    qtest_writel(qts, IMX6_GPU_3D_BASE + 0x1430, 0x2c600000);
-    qtest_writel(qts, IMX6_GPU_3D_BASE + 0x1434, 0x00001000);
     g_assert_true(g_file_get_contents(command_path, &commands,
                                       &command_size, NULL));
     g_assert_cmpuint(command_size, ==, 1386 * sizeof(uint32_t));
@@ -14124,9 +14122,28 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     0x60140001);
     g_assert_cmphex(ldl_le_p((uint8_t *)commands + 1382 * 4), ==,
                     0x60140001);
+    /* Configure the captured render target through the guest FE stream. */
+    {
+        const uint32_t color_base = 0x2c600000;
+        const uint32_t color_stride = 0x00001000;
+        size_t insert_offset = draws[0] * sizeof(uint32_t);
+        size_t state_size = 0;
+
+        commands = g_realloc(commands, command_size + 16);
+        memmove(commands + insert_offset + 16, commands + insert_offset,
+                command_size - insert_offset);
+        state_size = gpu_append_gc880_load_state(
+            (uint8_t *)commands + insert_offset, state_size,
+            0x1430 / 4, 1, false, &color_base);
+        state_size = gpu_append_gc880_load_state(
+            (uint8_t *)commands + insert_offset, state_size,
+            0x1434 / 4, 1, false, &color_stride);
+        g_assert_cmpuint(state_size, ==, 16);
+        command_size += state_size;
+    }
     commands = g_realloc(commands, command_size + 8);
-    stl_le_p((uint8_t *)commands + 1386 * 4, 2U << 27);
-    stl_le_p((uint8_t *)commands + 1387 * 4, 0);
+    stl_le_p((uint8_t *)commands + command_size, 2U << 27);
+    stl_le_p((uint8_t *)commands + command_size + 4, 0);
     command_size += 8;
     qtest_memwrite(qts, command_address, (const uint8_t *)commands,
                    command_size);
@@ -14138,6 +14155,10 @@ static void test_came_xts7_gpu_frame695_replay(void)
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x664), ==,
                     command_address + command_size);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1654), ==, 0x61);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1430), ==,
+                    0x2c600000);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1434), ==,
+                    0x00001000);
     qtest_memread(qts, 0x2c600000, (uint8_t *)target,
                   TARGET_WORDS * sizeof(*target));
     for (uint32_t y = 0; y < ROI_HEIGHT; y++) {
@@ -14181,7 +14202,8 @@ static void test_came_xts7_gpu_frame695_replay(void)
         for (size_t i = 0; i < BUDGET_DRAWS; i++) {
             memcpy(budget_commands + budget_size +
                    i * DRAW_WORDS * sizeof(uint32_t),
-                   (uint8_t *)commands + draws[0] * sizeof(uint32_t),
+                   (uint8_t *)commands + (draws[0] + 4) *
+                   sizeof(uint32_t),
                    DRAW_WORDS * sizeof(uint32_t));
         }
         budget_size += BUDGET_DRAWS * DRAW_WORDS * sizeof(uint32_t);
@@ -14356,7 +14378,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
             malformed, 0, 0xa0c / 4, 1, false, &bad_scale);
 
         memcpy(malformed + malformed_size,
-               (uint8_t *)commands + draws[0] * sizeof(uint32_t),
+               (uint8_t *)commands + (draws[0] + 4) * sizeof(uint32_t),
                4 * sizeof(uint32_t));
         malformed_size += 4 * sizeof(uint32_t);
         stl_le_p(malformed + malformed_size, 2U << 27);
@@ -14368,6 +14390,24 @@ static void test_came_xts7_gpu_frame695_replay(void)
                      0x00010000 | (malformed_size / 8));
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0xa0c), ==,
                         bad_scale);
+    }
+    /* Reject a misaligned guest render target before consuming the queue. */
+    {
+        uint8_t invalid_target[16] = { 0 };
+        uint32_t unaligned_base = 0x2c600001;
+        size_t invalid_size = 0;
+
+        qtest_system_reset(qts);
+        invalid_size = gpu_append_gc880_load_state(
+            invalid_target, invalid_size, 0x1430 / 4, 1, false,
+            &unaligned_base);
+        stl_le_p(invalid_target + invalid_size, 2U << 27);
+        invalid_size += 8;
+        gpu_submit_gc880_commands(qts, command_address, invalid_target,
+                                  invalid_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1430), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 9));
     }
     g_free(target);
     g_free(before);
