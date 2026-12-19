@@ -806,7 +806,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         value && !blend_state && !aligned_depth_stride) {
         return false;
     }
-    if (((offset == 0x1410 || offset == 0x1480) && (value & 0x3f)) ||
+    if (((offset == 0x1410 || offset == 0x1460 || offset == 0x1480) &&
+         (value & 0x3f)) ||
         (offset == 0x1414 && (value & 0xf))) {
         return false;
     }
@@ -1301,9 +1302,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6:
-        if (value != 0 && value != 0x2c600000 && value != 0x2c890000) {
-            return false;
-        }
         break;
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 4:
     case GPU_FE_3D_PIXEL_ENGINE_BASE_6 + 8:
@@ -2652,6 +2650,14 @@ static uint32_t imx6_gpu_render_logic_op(uint32_t op, uint32_t src,
     }
 }
 
+static uint32_t imx6_gpu_render_color_base(IMX6GPURendererState *s)
+{
+    uint32_t pipe_base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1460)];
+
+    return pipe_base ? pipe_base :
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)];
+}
+
 static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
                                     uint32_t y, uint32_t width,
                                     const IMX6GPUVector *color)
@@ -2659,7 +2665,7 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
     uint32_t config = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x142c)];
     uint32_t format = (config & (1U << 4)) ? (config >> 24) & 0x7f :
                                              config & 0xf;
-    uint32_t base = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)];
+    uint32_t base = imx6_gpu_render_color_base(s);
     uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)];
     uint32_t blend = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1428)];
     uint32_t logic_op_state = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x14a4)];
@@ -2963,7 +2969,7 @@ static bool imx6_gpu_render_draw_instanced(IMX6GPURendererState *s,
     trace_imx6_gpu_render_render_target(
         address - 4 * sizeof(uint32_t),
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x142c)],
-        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)],
+        imx6_gpu_render_color_base(s),
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)],
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1604)],
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1608)],
@@ -3235,7 +3241,7 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
         lrintf(CLAMP(min_y, -32768.0f, 32767.0f)),
         lrintf(CLAMP(max_x, -32768.0f, 32767.0f)),
         lrintf(CLAMP(max_y, -32768.0f, 32767.0f)),
-        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1430)],
+        imx6_gpu_render_color_base(s),
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x1434)]);
     if (vertex_count == 114 || vertex_count == 258 ||
         vertex_count == 204 || vertex_count == 546 || vertex_count == 42) {

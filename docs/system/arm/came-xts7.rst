@@ -1357,6 +1357,20 @@ The captured ``0x1480 = 0x2c895000`` address has not yet demonstrated an
 original-app draw; this slice does not claim the MegatronUI home screen or
 application-level touch.
 
+Round 276 accepts the captured GC880 pipe-0 color target at ``0x1460`` and
+uses it for bounded color writes when it is nonzero, retaining ``0x1430`` as
+the zero-value fallback. The frame695 qtest configures ``0x1460 =
+0x2c880000`` and a separate ``0x1430 = 0x2c600000`` decoy, then checks 2,498
+changed pixels against the captured post-draw image (maximum RGB channel
+error 2), preserved decoy/outside sentinels, bounded depth effects, and FE
+completion plus event IRQ acknowledgment. The migration test retains the
+pipe-color address. The earlier replay stopped at ``0x1460 = 0x2c880000``,
+the captured value used by the qtest. In the latest replay, the original
+firmware writes ``0x1460 = 0x2c600000`` and reaches ``0x14a4 = 0xff4fffff``
+with 39 submissions, 4 completions, and no draw packets. Its QMP screenshot
+remains unchanged black; this guest-memory render slice does not establish
+panel scanout, the MegatronUI home screen, or touch acceptance.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
