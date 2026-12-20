@@ -1594,6 +1594,26 @@ passes ``0x38089113`` and reaches the next viewport-derived value
 captured state acceptance and the tested draw path; the full Qt homescreen,
 scanout and touch remain open. AC5 stays open.
 
+Round 296 applies the captured GC880 scissor rectangle at ``0x0c00`` and
+accepts its paired viewport clip limits at ``0x0c20`` in the existing indexed-
+triangle path. Bounds are interpreted as nonnegative 16.16 screen coordinates,
+limited to the renderer's 4096-pixel extent; the captured ``0x45000000``
+scissor sentinel remains accepted for an unbounded edge. The renderer currently
+uses pixel centers for fractional edges, but the captured traces do not
+establish the GC880's fractional edge rule; treat that convention as an
+unverified implementation hypothesis. Five frame695 qtest variants submit
+scissor and clip values. One matches the 1024x600 packet in the retained
+firmware trace; the 394x254, 394x600, 679x600 and 922x600 cases are additional
+range-stress inputs, not claims that those values were captured from the
+device. The tests compare color and depth memory, check resolved output and
+guard regions, and cover completion, reset and migration.
+These tests establish the model's scissor output; the paired viewport clip
+registers are read back, but their independent raster effect is not verified.
+The original firmware replay passes the captured packets and reaches the
+subsequent unsupported ``0x0a80 = 0x37ea1d45`` state with 79 queue submissions,
+three completions and 101 instanced draws. The Qt homescreen and touch remain
+unverified; this does not establish complete screen rendering. AC5 stays open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

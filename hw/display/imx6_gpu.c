@@ -111,6 +111,8 @@
 #define GPU_FE_3D_PA_FIXED_SETUP_3      0x0a84
 #define GPU_FE_3D_PA_ZERO_SETUP_7       0x0a88
 #define GPU_FE_3D_SETUP_FIXED_BASE      0x0c00
+#define GPU_FE_3D_SCISSOR_MAX_BOUND     0x10000000
+#define GPU_FE_3D_SCISSOR_UNBOUNDED     0x45000000
 #define GPU_FE_3D_SETUP_FLOAT_BASE      0x0c10
 #define GPU_FE_3D_SETUP_FIXED_BASE_2    0x0c20
 #define GPU_FE_3D_RASTER_STATE         0x0e00
@@ -876,6 +878,16 @@ static bool imx6_gpu_gc880_vertex_stream_value_valid(hwaddr offset,
            !(value & ~0xffU);
 }
 
+static bool imx6_gpu_gc880_clip_bound_valid(uint32_t value,
+                                            bool allow_unbounded)
+{
+    if (!value || (allow_unbounded &&
+                   value == GPU_FE_3D_SCISSOR_UNBOUNDED)) {
+        return true;
+    }
+    return !(value & 0x80000000) && value <= GPU_FE_3D_SCISSOR_MAX_BOUND;
+}
+
 static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
                                       uint32_t value,
                                       bool vertex_uniform_vector,
@@ -1244,6 +1256,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         case 0x38801003:
         case 0x3829d53c:
         case 0x38089113:
+        case 0x38669cd5:
+        case 0x37c518a5:
             break;
         default:
             return false;
@@ -1282,11 +1296,6 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case 0x100c:
     case 0x1010:
         if (value != 0 && value != 2) {
-            return false;
-        }
-        break;
-    case 0x0c04:
-        if (value != 0 && value != 0x003c0000) {
             return false;
         }
         break;
@@ -1566,24 +1575,21 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
-    case GPU_FE_3D_SETUP_FIXED_BASE + 8:
-        if (value != 0 && value != 0x45000000 && value != 0x04001119) {
+    case GPU_FE_3D_SETUP_FIXED_BASE:
+    case GPU_FE_3D_SETUP_FIXED_BASE + 4:
+        if (!imx6_gpu_gc880_clip_bound_valid(value, false)) {
             return false;
         }
         break;
+    case GPU_FE_3D_SETUP_FIXED_BASE + 8:
     case GPU_FE_3D_SETUP_FIXED_BASE + 12:
-        if (value != 0 && value != 0x45000000 && value != 0x020d1111 &&
-            value != 0x02581111) {
+        if (!imx6_gpu_gc880_clip_bound_valid(value, true)) {
             return false;
         }
         break;
     case GPU_FE_3D_SETUP_FIXED_BASE + 32:
-        if (value != 0 && value != 0x0400ffff) {
-            return false;
-        }
-        break;
     case GPU_FE_3D_SETUP_FIXED_BASE + 36:
-        if (value != 0 && value != 0x020dffff && value != 0x0258ffff) {
+        if (!imx6_gpu_gc880_clip_bound_valid(value, false)) {
             return false;
         }
         break;
@@ -3062,10 +3068,14 @@ static bool imx6_gpu_render_raster_triangle_projected(
     if (clip_right <= 0.0f || clip_bottom <= 0.0f) {
         return true;
     }
-    x1 = MIN(x1, (int32_t)ceilf(clip_right) - 1);
-    y1 = MIN(y1, (int32_t)ceilf(clip_bottom) - 1);
-    x0 = MAX(x0, ceilf(MAX(0.0f, scissor_left)));
-    y0 = MAX(y0, ceilf(MAX(0.0f, scissor_top)));
+    /*
+     * Captures suggest 16.16 endpoints; fractional GC880 edge coverage is
+     * unverified. The current renderer treats pixel centers as samples.
+     */
+    x1 = MIN(x1, (int32_t)floorf(clip_right - 0.5f));
+    y1 = MIN(y1, (int32_t)floorf(clip_bottom - 0.5f));
+    x0 = MAX(x0, (int32_t)ceilf(MAX(0.0f, scissor_left) - 0.5f));
+    y0 = MAX(y0, (int32_t)ceilf(MAX(0.0f, scissor_top) - 0.5f));
     if (x0 > x1 || y0 > y1) {
         return true;
     }
