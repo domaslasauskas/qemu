@@ -1581,6 +1581,19 @@ to unsupported state ``0x0a80 = 0x3829d53c``. Its screen still shows the
 background and controls around a blank center; the Qt homescreen and touch
 remain unverified. AC5 stays open.
 
+Round 295 accepts the three captured GC880 ``PA_ZERO_SETUP_6`` values at
+``0x0a80`` (``0x38801003``, ``0x3829d53c`` and ``0x38089113``) seen with
+viewport widths 1024, 679 and 546. The reverse-engineered register description
+identifies the value as width-dependent but does not establish its independent
+raster effect. The frame695 qtest submits each captured value before the
+indexed draw and checks the existing color/depth hashes, resolve, FE cursor,
+END and EVENT IRQ/ack; migration and reset are covered. The original firmware
+passes ``0x38089113`` and reaches the next viewport-derived value
+``0x38669cd5`` (width 922). It has 97 queue submissions, five completions and
+164 instanced draws, but the central panel remains blank. This only establishes
+captured state acceptance and the tested draw path; the full Qt homescreen,
+scanout and touch remain open. AC5 stays open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
