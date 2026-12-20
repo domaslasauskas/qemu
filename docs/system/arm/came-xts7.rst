@@ -1665,6 +1665,19 @@ physical device could not be queried during this round, and the synthetic
 frame695 replay is not a full capture of that firmware frame. Full shader and
 surface coverage, displayed home-screen parity, touch and AC5 remain open.
 
+Round 300 accepts the captured GC880 ``DEPTH_CONFIG=0x01010710`` state. Its
+depth mode is ``NONE`` and ``DISABLE_ZS`` is set, so the renderer completes the
+color draw without reading or writing the configured depth surface. The
+``gpu-frame695-linear-color-depth-disabled-render`` qtest replays the captured
+frame's shader, texture, vertex and indexed-draw inputs with this depth state
+and the captured linear color target. It verifies changed color pixels, an
+unchanged depth surface, the resolved output pixels, FE completion and EVENT
+IRQ acknowledgement. The original-firmware trace now passes this state; later
+firmware commands may still stop on unsupported GC880 behavior, and home-screen
+rendering and touch remain unverified. Other depth configurations remain
+outside the model's bounded subset; their rejection here does not claim that
+the physical GC880 rejects them.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
