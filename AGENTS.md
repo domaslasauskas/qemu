@@ -63,6 +63,10 @@
 - At the start or resumption of a round, inspect its process and tool-session
   records. Reap completed tool sessions and verify task-owned processes have
   exited before starting another long run or handing control back.
+- Before any user-facing pause, response, or task switch, stop task-owned
+  processes that are no longer actively needed. Do not leave completed builds,
+  tests, replays, or debugging jobs running in the background. If a task-owned
+  process must remain active, record its PID, purpose, and reason.
 - Prefer each program's normal shutdown path, such as QMP `quit` or the test
   harness's cleanup. Also clean up task-owned processes on failures and
   interruptions before leaving the round or handing control back.
