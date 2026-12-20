@@ -1559,6 +1559,17 @@ and stops at unsupported GC880 state ``0x0a04 = 0x00368000``. This does not
 establish the Qt homescreen, application-level touch or full 3D support. AC5
 remains open.
 
+Round 293 accepts the captured GC880 ``VIEWPORT_SCALE_X/Y`` pair at
+``0x0a00`` as signed 16.16 values. The frame695 qtest submits the captured
+``0x01b98000``/``0x00368000`` pair through the existing indexed draw path and
+checks 319 changed color samples, 973 depth samples, every resolved pixel
+against the rendered target, and the target's full-buffer hash, plus FE
+completion and EVENT IRQ/ack. Reset clears both scales. The
+original firmware replay advances past this pair and next stops at
+``0x0a10 = 0x007f8000`` (the viewport Y offset); the screenshot still has a
+blank central panel. This is a renderer-path capability test, not evidence
+that the full Qt homescreen or touch works. AC5 remains open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

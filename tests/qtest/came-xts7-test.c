@@ -14291,6 +14291,7 @@ static size_t gpu_build_pixel_event(uint8_t *commands, uint32_t event,
 
 static bool gpu_frame695_stride8_mode;
 static bool gpu_frame695_captured_depth_mode;
+static bool gpu_frame695_captured_viewport_xy_mode;
 
 static void test_came_xts7_gpu_frame695_replay(void)
 {
@@ -14322,6 +14323,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
     uint32_t *depth_decoy = g_new(uint32_t, DEPTH_WORDS);
     g_autofree uint8_t *resolved = g_malloc(RESOLVE_BYTES);
     size_t draws[] = { 1244, 1384 };
+    size_t inserted_state_words = INSERTED_STATE_WORDS;
     size_t changed = 0, changed_depth_samples = 0, error_sum = 0;
     size_t budget_events = 0;
     size_t budget_draw_rejections = 0;
@@ -14571,10 +14573,15 @@ static void test_came_xts7_gpu_frame695_replay(void)
         const uint32_t depth_stride = 0x1000;
         const uint32_t color_tile_state[] = { 0x2dc00000, 0x2c880000, 0 };
         const uint32_t w_clip_limit = 0x3dcccccd;
+        const uint32_t viewport_scale_xy[] = { 0x01b98000, 0x00368000 };
+        size_t state_bytes = 128;
 
-        commands = g_realloc(commands, command_size + 128);
-        memmove(commands + insert_offset + 128, commands + insert_offset,
-                command_size - insert_offset);
+        if (gpu_frame695_captured_viewport_xy_mode) {
+            state_bytes += 16;
+        }
+        commands = g_realloc(commands, command_size + state_bytes);
+        memmove(commands + insert_offset + state_bytes,
+                commands + insert_offset, command_size - insert_offset);
         state_size = gpu_append_gc880_load_state(
             (uint8_t *)commands + insert_offset, state_size,
             0x1430 / 4, 1, false, &color_base);
@@ -14620,7 +14627,13 @@ static void test_came_xts7_gpu_frame695_replay(void)
         state_size = gpu_append_gc880_load_state(
             (uint8_t *)commands + insert_offset, state_size,
             0x1658 / 4, 3, false, color_tile_state);
-        g_assert_cmpuint(state_size, ==, 128);
+        if (gpu_frame695_captured_viewport_xy_mode) {
+            state_size = gpu_append_gc880_load_state(
+                (uint8_t *)commands + insert_offset, state_size,
+                0x0a00 / 4, 2, true, viewport_scale_xy);
+            inserted_state_words += 4;
+        }
+        g_assert_cmpuint(state_size, ==, state_bytes);
         command_size += state_size;
     }
     {
@@ -14647,6 +14660,12 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     gpu_frame695_stride8_mode ? 8 : 0xc);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x6a4), ==,
                     gpu_frame695_stride8_mode ? 8 : 4);
+    if (gpu_frame695_captured_viewport_xy_mode) {
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0a00), ==,
+                        0x01b98000);
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0a04), ==,
+                        0x00368000);
+    }
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1654), ==, 0x61);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1430), ==,
                     0x2c600000);
@@ -14739,12 +14758,26 @@ static void test_came_xts7_gpu_frame695_replay(void)
             }
         }
     }
-    if (gpu_frame695_captured_depth_mode) {
-        g_test_message("captured LESS depth draw color target=%08x "
-                       "changed=%zu depth samples=%zu", 0x2c880000,
-                       changed, changed_depth_samples);
-        g_assert_cmpuint(changed, >, 0);
-        g_assert_cmpuint(changed_depth_samples, >, 0);
+    if (gpu_frame695_captured_depth_mode ||
+        gpu_frame695_captured_viewport_xy_mode) {
+        g_autofree gchar *surface_sha256 = g_compute_checksum_for_data(
+            G_CHECKSUM_SHA256, (const guchar *)target,
+            TARGET_WORDS * sizeof(*target));
+
+        g_test_message("captured viewport/depth color target=%08x "
+                       "changed=%zu depth=%zu surface_sha256=%s",
+                       0x2c880000, changed, changed_depth_samples,
+                       surface_sha256);
+        if (gpu_frame695_captured_viewport_xy_mode) {
+            g_assert_cmpuint(changed, ==, 319);
+            g_assert_cmpuint(changed_depth_samples, ==, 973);
+            g_assert_cmpstr(surface_sha256, ==,
+                            "4499111b5c3aad191de0e9784240893d"
+                            "983f9107d78102721733737247da1f12");
+        } else {
+            g_assert_cmpuint(changed, >, 0);
+            g_assert_cmpuint(changed_depth_samples, >, 0);
+        }
     }
     if (!gpu_frame695_captured_depth_mode && gpu_frame695_stride8_mode) {
         g_autofree gchar *surface_sha256 = g_compute_checksum_for_data(
@@ -14995,7 +15028,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
             ldl_le_p((uint8_t *)target + pixel_offset * sizeof(*target)) :
             UINT32_MAX;
         uint32_t outside_before = target[0], outside_after;
-        size_t blend_offset = (draws[0] + INSERTED_STATE_WORDS) *
+        size_t blend_offset = (draws[0] + inserted_state_words) *
                               sizeof(uint32_t);
 
         /* SET is tested with the captured blend stage disabled. */
@@ -15046,7 +15079,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
         for (size_t i = 0; i < BUDGET_DRAWS; i++) {
             memcpy(budget_commands + budget_size +
                    i * DRAW_WORDS * sizeof(uint32_t),
-                   (uint8_t *)commands + (draws[0] + INSERTED_STATE_WORDS) *
+                   (uint8_t *)commands + (draws[0] + inserted_state_words) *
                    sizeof(uint32_t),
                    DRAW_WORDS * sizeof(uint32_t));
         }
@@ -15103,6 +15136,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
                         command_address + state_size);
     }
 
+    if (gpu_frame695_captured_viewport_xy_mode) {
+        goto after_fast_clear_variants;
+    }
     /* Isolate a captured color-fast-clear tile and test materialization. */
     {
         uint32_t clear_x = 0, clear_y = 0, clear_neighbor_x = 0;
@@ -15224,7 +15260,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
          * uploaded fixture. End the supported first draw with the captured
          * pixel-event packet so this submission proves draw completion too.
          */
-        fast_clear_size = (draws[1] + INSERTED_STATE_WORDS) *
+        fast_clear_size = (draws[1] + inserted_state_words) *
                           sizeof(uint32_t);
         g_assert_cmpuint(fast_clear_size, <, command_size);
         fast_clear = g_realloc(fast_clear,
@@ -15296,13 +15332,16 @@ static void test_came_xts7_gpu_frame695_replay(void)
                                          depth_neighbor_pixel *
                                          sizeof(*depth_target));
         size_t changed_status_bytes = 0;
+        uint32_t expected_tile_status =
+            gpu_frame695_captured_viewport_xy_mode ? 1 : 0;
         for (size_t i = 0; i < 8192; i++) {
             changed_status_bytes += status_map[i] != 0x55;
         }
         g_test_message("fast-clear tile=%u status=%u changed-status-bytes=%zu",
                        tile_index, (status_map[tile_index / 4] >> shift) & 3,
                        changed_status_bytes);
-        g_assert_cmphex(status_map[tile_index / 4] >> shift & 3, ==, 0);
+        g_assert_cmphex(status_map[tile_index / 4] >> shift & 3, ==,
+                        expected_tile_status);
         depth_tile_index = (clear_y / 4) * (0x1000 / 16) + clear_x / 4;
         depth_shift = (depth_tile_index & 3) * 2;
         g_test_message("TS depth state status=%08x surface=%08x clear=%08x "
@@ -15339,7 +15378,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
                             pixel * sizeof(*target)), ==, 0);
         }
         status = qtest_readb(qts, 0x2dc00000 + tile_index / 4);
-        g_assert_cmphex((status >> shift) & 3, ==, 0);
+        g_assert_cmphex((status >> shift) & 3, ==, expected_tile_status);
         (void)clear_x;
         (void)clear_y;
 
@@ -15528,6 +15567,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
         }
     }
 
+after_fast_clear_variants:
     /* Exercise rejection before any guest-controlled float-to-int cast. */
     {
         uint8_t malformed[8 * sizeof(uint32_t)] = { 0 };
@@ -15537,7 +15577,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
 
         memcpy(malformed + malformed_size,
                (uint8_t *)commands +
-               (draws[0] + INSERTED_STATE_WORDS) * sizeof(uint32_t),
+               (draws[0] + inserted_state_words) * sizeof(uint32_t),
                4 * sizeof(uint32_t));
         malformed_size += 4 * sizeof(uint32_t);
         stl_le_p(malformed + malformed_size, 2U << 27);
@@ -15620,6 +15660,8 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_false(qtest_get_irq(qts, 9));
     }
     qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0a00), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0a04), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1600), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1604), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x16a0), ==, 0);
@@ -15660,8 +15702,13 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_true(stream1_stride);
     }
     g_assert_nonnull(strstr(trace, "imx6_gpu_render_ts_color"));
-    g_assert_nonnull(strstr(trace, "enabled=1"));
-    g_assert_nonnull(strstr(trace, "status=1"));
+    if (gpu_frame695_captured_viewport_xy_mode) {
+        g_assert_nonnull(strstr(trace, "enabled=0"));
+        g_assert_nonnull(strstr(trace, "status=0"));
+    } else {
+        g_assert_nonnull(strstr(trace, "enabled=1"));
+        g_assert_nonnull(strstr(trace, "status=1"));
+    }
     g_assert_nonnull(strstr(trace, "imx6_gpu_render_draw_reject"));
     g_assert_nonnull(strstr(trace, rejected_stage));
     for (char *cursor = trace;
@@ -15692,6 +15739,15 @@ static void test_came_xts7_gpu_frame695_captured_depth_replay(void)
 {
     gpu_frame695_captured_depth_mode = true;
     test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_captured_depth_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_captured_viewport_xy_replay(void)
+{
+    gpu_frame695_captured_depth_mode = true;
+    gpu_frame695_captured_viewport_xy_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_captured_viewport_xy_mode = false;
     gpu_frame695_captured_depth_mode = false;
 }
 
@@ -20959,6 +21015,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_stride8_replay);
     qtest_add_func("came-xts7/gpu-frame695-captured-depth-render",
                    test_came_xts7_gpu_frame695_captured_depth_replay);
+    qtest_add_func("came-xts7/gpu-frame695-captured-viewport-xy-render",
+                   test_came_xts7_gpu_frame695_captured_viewport_xy_replay);
     qtest_add_func("came-xts7/gpu-3d-vs-uniform-fe",
                    test_came_xts7_gpu_3d_vs_uniform_fe);
     qtest_add_func("came-xts7/gpu-3d-fe-to-vs-state",

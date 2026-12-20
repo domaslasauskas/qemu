@@ -1233,9 +1233,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         /* The signed 16.16 screen scale is consumed by GC880 draws. */
         break;
     case GPU_FE_3D_PA_FIXED_SETUP + 4:
-        if (value != 0 && value != 0xfed40000) {
-            return false;
-        }
+        /* The signed 16.16 Y scale follows the X scale in this pair. */
         break;
     case GPU_FE_3D_PA_FIXED_SETUP_2 + 4:
         if (value != 0 && value != 0x012c0000) {
