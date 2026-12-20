@@ -142,9 +142,9 @@ The machine-specific connections are:
   effects, decoys, guards, FE completion and EVENT IRQ/ack. A later original
   firmware replay reaches a linked wait with 83 queue submissions, 8 FE
   completions and 108 instanced draw bounds, but does not reproduce the exact
-  ``(8,8)`` packet in that capture. The QMP screen still shows a black main
-  panel; this does not establish a Qt homescreen, display scanout, or touch
-  response. Larger shader, texture, later-draw and scanout behavior remain
+  ``(8,8)`` packet in that capture. At that stage the QMP screen still showed
+  a black main panel. Round 292 fixes the captured GC880 Z transform described
+  below. Larger shader, texture, later-draw and scanout behavior remain
   unsupported. Round 270 adds the exact
   captured global state write ``0x381c=4`` to the bounded FE state path. The
   captured HAL initializes this word to zero but gives it no symbolic meaning;
@@ -1543,6 +1543,21 @@ divisor. The 2,047-draw stress case currently exercises vertex-span rejection;
 it no longer proves the shader-budget trip point. General vertex divisors,
 arbitrary stream layouts, the full Qt homescreen, scanout, touch and AC5 remain
 open.
+
+Round 292 applies the captured GC880 ``VIEWPORT_SCALE_Z`` and
+``VIEWPORT_OFFSET_Z`` as IEEE floating-point values during vertex projection.
+The earlier renderer interpreted ``0x0a08 = 0x3f800000`` (1.0) as 16.16,
+clamped positive fragment depths to the far plane, and rejected the captured
+``LESS`` depth test against fast-clear depth 1.0. The frame695 qtest now uses
+the captured ``0x04011111`` depth configuration, Z scale 1.0 and offset zero;
+it verifies 2,227 changed color pixels, 5,604 guest depth samples, resolve and
+tile-status effects, FE completion and EVENT IRQ/ack. The original firmware
+replay passes all 614,400 depth tests on its full-screen draws and shows the
+background with top and bottom controls. MegatronUI remains sleeping and the
+central panel remains blank; the latest replay reports 172 sleeping threads
+and stops at unsupported GC880 state ``0x0a04 = 0x00368000``. This does not
+establish the Qt homescreen, application-level touch or full 3D support. AC5
+remains open.
 
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware

@@ -2992,8 +2992,8 @@ static bool imx6_gpu_render_project_vertex(IMX6GPURendererState *s,
                 imx6_gpu_render_state_fixed16(s, 0xa04) +
                 imx6_gpu_render_state_fixed16(s, 0xa10);
     vertex->z = vertex->position.c[2] / w *
-                imx6_gpu_render_state_fixed16(s, 0xa08) +
-                imx6_gpu_render_state_fixed16(s, 0xa14);
+                imx6_gpu_render_state_float(s, 0xa08) +
+                imx6_gpu_render_state_float(s, 0xa14);
     return isfinite(vertex->x) && isfinite(vertex->y) &&
            isfinite(vertex->z) &&
            fabsf(vertex->x) <= IMX6_GPU_RENDER_MAX_SCREEN_COORD &&
