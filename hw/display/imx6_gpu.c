@@ -1236,9 +1236,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         /* The signed 16.16 Y scale follows the X scale in this pair. */
         break;
     case GPU_FE_3D_PA_FIXED_SETUP_2 + 4:
-        if (value != 0 && value != 0x012c0000) {
-            return false;
-        }
+        /* The signed 16.16 Y offset follows the X offset in this pair. */
         break;
     case GPU_FE_3D_PA_ZERO_SETUP_6:
         if (value != 0 && value != 0x38801003) {

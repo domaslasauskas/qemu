@@ -1570,6 +1570,17 @@ original firmware replay advances past this pair and next stops at
 blank central panel. This is a renderer-path capability test, not evidence
 that the full Qt homescreen or touch works. AC5 remains open.
 
+Round 294 accepts the captured GC880 ``VIEWPORT_OFFSET_X/Y`` pair at
+``0x0a0c`` as signed 16.16 values ``0x00c50000``/``0x007f8000``. Its
+preceding firmware packet sets ``VIEWPORT_SCALE_X/Y`` to the same pair. The
+frame695 test submits both captured packets through the indexed draw, checks
+5,490 changed color words and 845 depth samples, verifies
+full-buffer surface/depth hashes and every resolved pixel, then checks FE
+completion, EVENT IRQ/ack, reset and migration. The firmware replay advances
+to unsupported state ``0x0a80 = 0x3829d53c``. Its screen still shows the
+background and controls around a blank center; the Qt homescreen and touch
+remain unverified. AC5 stays open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
