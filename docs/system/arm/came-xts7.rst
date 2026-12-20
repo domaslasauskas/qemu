@@ -133,10 +133,19 @@ The machine-specific connections are:
   the startup block advances through the context batches to an event, completes
   the command buffer, and raises the expected IRQ. These state writes enable
   command-stream progress only; they do not implement shader execution or
-  establish that MegatronUI rendered. The normal-firmware diagnostic still
-  has zero GC880 draws and an unchanged black QMP screenshot; more context and
-  draw behavior remains to be modeled. This is evidence of a guest GPU path
-  blocker rather than a CPU throughput problem. Round 270 adds the exact
+  establish that MegatronUI rendered. Round 291 adds the target-traced
+  two-word vertex-control pair ``0x6a0=8``/``0x6a4=8`` to the bounded FE path,
+  retaining the older captured ``(16,4)`` and ``(12,4)`` pairs. Its
+  ``gpu-frame695-stride8-render`` qtest places this pair before the indexed
+  draw, verifies both stream fetches at stride 8, checks the resulting 3,919
+  changed color pixels and stable surface hash, and checks depth/resolve
+  effects, decoys, guards, FE completion and EVENT IRQ/ack. A later original
+  firmware replay reaches a linked wait with 83 queue submissions, 8 FE
+  completions and 108 instanced draw bounds, but does not reproduce the exact
+  ``(8,8)`` packet in that capture. The QMP screen still shows a black main
+  panel; this does not establish a Qt homescreen, display scanout, or touch
+  response. Larger shader, texture, later-draw and scanout behavior remain
+  unsupported. Round 270 adds the exact
   captured global state write ``0x381c=4`` to the bounded FE state path. The
   captured HAL initializes this word to zero but gives it no symbolic meaning;
   the model treats the value as opaque. A qtest checks FE advancement, state

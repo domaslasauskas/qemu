@@ -1011,8 +1011,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     if (context_1a8_captured_setup &&
         offset >= GPU_FE_3D_CONTEXT_STATE_1A8 &&
         offset < GPU_FE_3D_CONTEXT_STATE_1A8 + 2 * sizeof(uint32_t)) {
-        if (offset == GPU_FE_3D_CONTEXT_STATE_1A8 ?
-            (value != 0x10 && value != 0xc) : value != 0x4) {
+        uint32_t first = s->regs[core->index]
+            [GPU_FE_3D_CONTEXT_STATE_1A8 / sizeof(uint32_t)];
+        bool valid_first = value == 0x10 || value == 0xc || value == 0x8;
+        bool valid_second = (first == 0x8 && value == 0x8) ||
+                            ((first == 0x10 || first == 0xc) && value == 0x4);
+
+        if (offset == GPU_FE_3D_CONTEXT_STATE_1A8 ? !valid_first :
+                                                    !valid_second) {
             return false;
         }
         goto store;
