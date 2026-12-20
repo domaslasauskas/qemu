@@ -1614,6 +1614,26 @@ subsequent unsupported ``0x0a80 = 0x37ea1d45`` state with 79 queue submissions,
 three completions and 101 instanced draws. The Qt homescreen and touch remain
 unverified; this does not establish complete screen rendering. AC5 stays open.
 
+Round 297 extends the existing bounded GC880 renderer to consume a
+four-vertex ``DRAW_INSTANCED`` triangle-fan packet (mode 6, one instance,
+zero start index), using the existing vertex fetch, shader subset, raster,
+color write and FE completion paths. The frame695 qtest reuses its captured
+state and input data, changing the draw topology to exercise the fan path. It
+uses captured ``COLOR_FORMAT=0x06100f10`` and ``PA_ZERO_SETUP_6`` values
+``0x38801003``/``0x37f49e96`` with the reset depth configuration. The first
+Round297 replay stopped at ``0x0a80=0x37f49e96``; after accepting that exact
+captured value, the replay reaches five indexed 60-vertex draws and advances
+to unsupported pixel-shader uniform state ``0x7000=0x3f7f667a``.
+The focused qtest submits this state with a four-vertex fan, observes 5,180
+changed guest color words, verifies the decoy and guard memory, and checks
+EVENT IRQ acknowledgement and FE completion. This packet test demonstrates
+QEMU memory effects; the original firmware replay is a separate integration
+check and continues to use indexed triangles. MegatronUI remains alive at the
+serial marker, but this replay has no screenshot proving a visible home screen.
+Fan output
+on the physical GC880, the pixel-shader uniform path, full Qt rendering,
+scanout parity, touch and AC5 remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

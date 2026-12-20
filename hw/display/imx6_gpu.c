@@ -186,6 +186,7 @@
 #define GPU_FE_3D_TILE_DEPTH_BASE     0x1664
 #define GPU_FE_DRAW_INSTANCED_INDEXED (1U << 20)
 #define GPU_FE_DRAW_INSTANCED_TRIANGLES (4U << 16)
+#define GPU_FE_DRAW_INSTANCED_TRIANGLE_FAN (6U << 16)
 #define GPU_FE_DRAW_INSTANCED_MAX_VERTICES 4096
 #define GPU_FE_3D_PA_W_CLIP_LIMIT      0x0a2c
 #define GPU_FE_3D_MMU_V0_FE_PAGE_TABLE 0x0400
@@ -1257,6 +1258,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         case 0x3829d53c:
         case 0x38089113:
         case 0x38669cd5:
+        case 0x37f49e96:
         case 0x37c518a5:
             break;
         default:
@@ -3992,10 +3994,13 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             uint32_t draw_count, start_index, padding;
             uint32_t instances = header & 0xffff;
             uint32_t vertex_count;
+            uint32_t draw_mode = header & 0x07ff0000;
+            bool triangle_fan =
+                draw_mode == GPU_FE_DRAW_INSTANCED_TRIANGLE_FAN;
 
-            if ((header & 0x07ff0000) !=
-                    (GPU_FE_DRAW_INSTANCED_INDEXED |
-                     GPU_FE_DRAW_INSTANCED_TRIANGLES) ||
+            if ((draw_mode != (GPU_FE_DRAW_INSTANCED_INDEXED |
+                               GPU_FE_DRAW_INSTANCED_TRIANGLES) &&
+                 !triangle_fan) ||
                 instances != 1 ||
                 consumed + 3 > words ||
                 !imx6_gpu_gc880_fetch_word(
@@ -4015,7 +4020,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             vertex_count = draw_count & 0x00ffffff;
             if ((draw_count & 0xff000000) || !vertex_count ||
                 vertex_count > GPU_FE_DRAW_INSTANCED_MAX_VERTICES ||
-                vertex_count % 3 || start_index) {
+                (triangle_fan ? vertex_count < 3 : vertex_count % 3) ||
+                start_index) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: unsupported GC880 DRAW_INSTANCED range\n");
                 return;
