@@ -1649,6 +1649,22 @@ SIGTERM shutdown timeouts and was killed; no screenshot was captured, so this
 does not establish that the Qt homescreen rendered. Physical pixel parity,
 complete shader behavior, touch and AC5 remain open.
 
+Round 299 accepts the captured GC880 ``PA_ZERO_SETUP_6`` values as the
+width-derived viewport parameter described by the Vivante register reference,
+bounded to finite integral viewport widths from 1 through 1024. It also accepts
+the captured linear color-target format ``0x06010f10`` alongside the previously
+used tiled formats. The frame695 qtest submits the complete vertex, shader,
+texture and draw sequence with that target format, verifies the changed guest
+surface against the captured center reference, resolves the linear surface to
+guest memory, checks every output pixel and guard bytes, and observes FE
+completion with EVENT IRQ acknowledgement. A rejected out-of-range viewport
+sample leaves FE state and IRQ unchanged. The original firmware diagnostic boot
+reaches the ``MegatronUI`` launch marker without a GPU guest-error diagnostic;
+this headless run does not establish that the Qt home screen rendered. The
+physical device could not be queried during this round, and the synthetic
+frame695 replay is not a full capture of that firmware frame. Full shader and
+surface coverage, displayed home-screen parity, touch and AC5 remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

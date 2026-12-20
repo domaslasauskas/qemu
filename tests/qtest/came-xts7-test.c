@@ -14301,6 +14301,7 @@ static uint32_t gpu_frame695_test_clip_bottom;
 static uint32_t gpu_frame695_pa_zero_setup_6_value;
 static bool gpu_frame695_triangle_fan_mode;
 static bool gpu_frame695_pixel_uniform_mode;
+static bool gpu_frame695_linear_color_target_mode;
 
 static void test_came_xts7_gpu_frame695_replay(void)
 {
@@ -14405,8 +14406,10 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     ((lx & 4) << 2) | ((lx & 8) << 2) |
                     ((ly & 4) << 4) | ((ly & 8) << 4);
                 size_t supertile = (size_t)(ty >> 6) * 16 + (tx >> 6);
-                size_t pixel = supertile * 4096 + tile * 16 +
-                               (ty & 3) * 4 + (tx & 3);
+                size_t pixel = gpu_frame695_linear_color_target_mode ?
+                    (size_t)ty * 1024 + tx :
+                    supertile * 4096 + tile * 16 +
+                    (ty & 3) * 4 + (tx & 3);
                 stl_le_p((uint8_t *)target + pixel * sizeof(*target),
                          0xff000000 |
                     ((uint32_t)(uint8_t)before[rgb] << 16) |
@@ -14457,6 +14460,12 @@ static void test_came_xts7_gpu_frame695_replay(void)
     for (size_t word = 0; word < command_size / sizeof(uint32_t); word++) {
         uint8_t *data = (uint8_t *)commands + word * sizeof(uint32_t);
         uint32_t value = ldl_le_p(data);
+
+        if (gpu_frame695_linear_color_target_mode &&
+            (value == 0x06110f10 || value == 0x06100f10)) {
+            stl_le_p(data, 0x06010f10);
+            value = 0x06010f10;
+        }
 
         for (size_t i = 0; i < ARRAY_SIZE(fixtures); i++) {
             if (value >= fixtures[i].captured_address &&
@@ -14831,6 +14840,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     gpu_frame695_triangle_fan_mode ? 0 : 0x2c880000);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1434), ==,
                     0x00001000);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x142c), ==,
+                    gpu_frame695_linear_color_target_mode ?
+                    0x06010f10 : 0x06100f10);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x14a4), ==, 0xc);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1480), ==,
                     0x2d000000);
@@ -15019,8 +15031,10 @@ static void test_came_xts7_gpu_frame695_replay(void)
                 ((lx & 4) << 2) | ((lx & 8) << 2) |
                 ((ly & 4) << 4) | ((ly & 8) << 4);
             size_t supertile = (size_t)(ty >> 6) * 16 + (tx >> 6);
-            size_t pixel = supertile * 4096 + tile * 16 +
-                           (ty & 3) * 4 + (tx & 3);
+            size_t pixel = gpu_frame695_linear_color_target_mode ?
+                (size_t)ty * 1024 + tx :
+                supertile * 4096 + tile * 16 +
+                (ty & 3) * 4 + (tx & 3);
             uint32_t value = ldl_le_p((uint8_t *)target +
                                       pixel * sizeof(*target));
             uint8_t actual[] = { value >> 16, value >> 8, value };
@@ -15148,14 +15162,20 @@ static void test_came_xts7_gpu_frame695_replay(void)
                        "expected=%u", 0x2c880000, 0x2c600000, changed,
                        error_sum, max_error, max_error_x, max_error_y,
                        max_error_channel, max_error_actual, max_error_expected);
-        g_assert_cmpuint(changed, ==, 2318);
+        if (gpu_frame695_linear_color_target_mode) {
+            g_assert_cmpuint(changed, >, 0);
+        } else {
+            g_assert_cmpuint(changed, ==, 2318);
+        }
         g_assert_cmpuint(error_sum, <=, ROI_RGB_BYTES / 20);
         g_assert_cmpuint(max_error, <=, 4);
     }
     {
-        const uint32_t config = 0x20000686;
+        const uint32_t config = gpu_frame695_linear_color_target_mode ?
+                                0x00000606 : 0x20000686;
         const uint32_t source = 0x2c880000;
-        const uint32_t source_stride = 0x80004000;
+        const uint32_t source_stride = gpu_frame695_linear_color_target_mode ?
+                                       0x1000 : 0x80004000;
         const uint32_t dest = resolve_dest;
         const uint32_t dest_stride = 0x1000;
         const uint32_t window_size = (RESOLVE_HEIGHT << 16) |
@@ -15246,13 +15266,16 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     ((lx & 4) << 2) | ((lx & 8) << 2) |
                     ((ly & 4) << 4) | ((ly & 8) << 4);
                 size_t supertile = (size_t)(y >> 6) * 16 + (x >> 6);
-                size_t source_pixel = supertile * 4096 + tile * 16 +
-                                      (y & 3) * 4 + (x & 3);
+                size_t source_pixel = gpu_frame695_linear_color_target_mode ?
+                    (size_t)y * RESOLVE_WIDTH + x :
+                    supertile * 4096 + tile * 16 + (y & 3) * 4 + (x & 3);
                 uint32_t input = ldl_le_p((uint8_t *)target +
                                           source_pixel * sizeof(*target));
-                uint32_t expected = (input & 0xff00ff00) |
-                                    ((input & 0x00ff0000) >> 16) |
-                                    ((input & 0x000000ff) << 16);
+                uint32_t expected = gpu_frame695_linear_color_target_mode ?
+                    input :
+                    (input & 0xff00ff00) |
+                    ((input & 0x00ff0000) >> 16) |
+                    ((input & 0x000000ff) << 16);
                 uint32_t output = ldl_le_p(resolved +
                                   ((size_t)y * RESOLVE_WIDTH + x) * 4);
 
@@ -15286,7 +15309,8 @@ static void test_came_xts7_gpu_frame695_replay(void)
         }
 
         {
-            const uint32_t bad_source_stride = 0x80004004;
+            const uint32_t bad_source_stride =
+                gpu_frame695_linear_color_target_mode ? 0x0ffc : 0x80004004;
             uint8_t rejected[32] = { 0 };
             uint32_t dma_before = qtest_readl(qts, GPU3D_FE_DMA_ADDRESS);
             size_t rejected_size = gpu_append_gc880_load_state(
@@ -15306,7 +15330,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
             g_assert_cmphex(qtest_readl(qts, dest), ==,
                             ldl_le_p(resolved));
         }
-        {
+        if (!gpu_frame695_linear_color_target_mode) {
             const uint32_t uncaptured_extra_config = 0;
             uint8_t rejected[32] = { 0 };
             uint32_t dma_before = qtest_readl(qts, GPU3D_FE_DMA_ADDRESS);
@@ -15331,6 +15355,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
             g_assert_cmphex(qtest_readl(qts, dest), ==,
                             ldl_le_p(resolved));
         }
+    }
+    if (gpu_frame695_linear_color_target_mode) {
+        goto frame695_cleanup;
     }
     if (!gpu_frame695_scissor_test_mode) {
         size_t changed_depth = 0;
@@ -15369,8 +15396,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
             ((lx & 4) << 2) | ((lx & 8) << 2) |
             ((ly & 4) << 4) | ((ly & 8) << 4);
         size_t supertile = (size_t)(ty >> 6) * 16 + (tx >> 6);
-        size_t pixel_offset = supertile * 4096 + tile * 16 +
-                              (ty & 3) * 4 + (tx & 3);
+        size_t pixel_offset = gpu_frame695_linear_color_target_mode ?
+            (size_t)ty * 1024 + tx :
+            supertile * 4096 + tile * 16 + (ty & 3) * 4 + (tx & 3);
         uint32_t sample;
         uint32_t expected_sample =
             gpu_frame695_captured_depth_mode ?
@@ -16024,6 +16052,22 @@ after_fast_clear_variants:
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1600), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1604), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x16a0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x142c), ==, 0);
+    {
+        uint8_t invalid_pa_viewport[16] = { 0 };
+        uint32_t beyond_capture_limit = 0x38801004;
+        size_t invalid_size = gpu_append_gc880_load_state(
+            invalid_pa_viewport, 0, 0x0a80 / 4, 1, false,
+            &beyond_capture_limit);
+
+        stl_le_p(invalid_pa_viewport + invalid_size, 2U << 27);
+        invalid_size += 8;
+        gpu_submit_gc880_commands(qts, command_address,
+                                  invalid_pa_viewport, invalid_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0a80), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 9));
+    }
     {
         uint8_t invalid_scissor[16] = { 0 };
         uint32_t right = 0x10800000;
@@ -16038,6 +16082,7 @@ after_fast_clear_variants:
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0c08), ==, 0);
         g_assert_false(qtest_get_irq(qts, 9));
     }
+frame695_cleanup:
     g_free(target);
     g_free(color_decoy);
     g_free(depth_target);
@@ -16051,6 +16096,11 @@ after_fast_clear_variants:
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1664), ==, 0);
     qtest_quit(qts);
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    if (gpu_frame695_linear_color_target_mode) {
+        g_free(trace);
+        unlink(trace_path);
+        return;
+    }
     rejected_stage = gpu_frame695_stride8_mode ?
                      "stage=0x80000009" : "stage=0x7";
     {
@@ -16166,6 +16216,7 @@ static void test_came_xts7_gpu_frame695_pa_viewport_setup(void)
 {
     static const uint32_t values[] = {
         0x38801003, 0x3829d53c, 0x38089113, 0x37f49e96,
+        0x38669cd5, 0x37c518a5, 0x385e9bd5, 0x3805d0bb,
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(values); i++) {
@@ -16179,6 +16230,15 @@ static void test_came_xts7_gpu_frame695_pa_viewport_setup(void)
     gpu_frame695_captured_viewport_xy_offset_mode = false;
     gpu_frame695_captured_viewport_xy_mode = false;
     gpu_frame695_captured_depth_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_linear_color_target(void)
+{
+    gpu_frame695_linear_color_target_mode = true;
+    gpu_frame695_pa_zero_setup_6_value = 0x3805d0bb;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_pa_zero_setup_6_value = 0;
+    gpu_frame695_linear_color_target_mode = false;
 }
 
 static void test_came_xts7_gpu_frame695_captured_scissor(void)
@@ -21527,6 +21587,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_viewport_offset);
     qtest_add_func("came-xts7/gpu-frame695-pa-viewport-setup-render",
                    test_came_xts7_gpu_frame695_pa_viewport_setup);
+    qtest_add_func("came-xts7/gpu-frame695-linear-color-target-render",
+                   test_came_xts7_gpu_frame695_linear_color_target);
     qtest_add_func("came-xts7/gpu-frame695-captured-scissor-render",
                    test_came_xts7_gpu_frame695_captured_scissor);
     qtest_add_func("came-xts7/gpu-3d-vs-uniform-fe",

@@ -879,6 +879,25 @@ static bool imx6_gpu_gc880_vertex_stream_value_valid(hwaddr offset,
            !(value & ~0xffU);
 }
 
+static bool imx6_gpu_gc880_pa_viewport_width_valid(uint32_t value)
+{
+    float parameter;
+    double viewport_width;
+
+    if (!value) {
+        return true;
+    }
+    memcpy(&parameter, &value, sizeof(parameter));
+    if (!isfinite(parameter) || parameter <= 0.0f) {
+        return false;
+    }
+
+    /* Captured GC880 state scales with viewport width. */
+    viewport_width = parameter * (100000000.0 / 5.96337734375);
+    return viewport_width >= 1.0 && viewport_width <= 1024.0 &&
+           fabs(viewport_width - round(viewport_width)) < 0.01;
+}
+
 static bool imx6_gpu_gc880_clip_bound_valid(uint32_t value,
                                             bool allow_unbounded)
 {
@@ -1246,16 +1265,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         /* The signed 16.16 Y offset follows the X offset in this pair. */
         break;
     case GPU_FE_3D_PA_ZERO_SETUP_6:
-        switch (value) {
-        case 0:
-        case 0x38801003:
-        case 0x3829d53c:
-        case 0x38089113:
-        case 0x38669cd5:
-        case 0x37f49e96:
-        case 0x37c518a5:
-            break;
-        default:
+        if (!imx6_gpu_gc880_pa_viewport_width_valid(value)) {
             return false;
         }
         break;
@@ -1324,7 +1334,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case 0x142c:
-        if (value != 0 && value != 0x06110f10 && value != 0x06100f10) {
+        if (value != 0 && value != 0x06110f10 && value != 0x06100f10 &&
+            value != 0x06010f10) {
             return false;
         }
         break;
