@@ -50,6 +50,11 @@
 
 ## Task process lifecycle
 
+- At task start and whenever resuming work, check the recorded process state for
+  QEMU instances left by earlier turns or rounds. If an instance belongs to this
+  task and is no longer needed, shut it down through QMP or its normal cleanup
+  path and verify that it exited before starting another long run. Do not leave
+  stale task-owned QEMU processes running between rounds or at handoff.
 - Track every long-running process started for a task, including QEMU, qtest,
   build, test, replay, and debugging commands, with its PID or process group
   and purpose. Stop each task-owned process as soon as its work is complete or
