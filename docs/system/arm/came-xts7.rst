@@ -1630,9 +1630,24 @@ EVENT IRQ acknowledgement and FE completion. This packet test demonstrates
 QEMU memory effects; the original firmware replay is a separate integration
 check and continues to use indexed triangles. MegatronUI remains alive at the
 serial marker, but this replay has no screenshot proving a visible home screen.
-Fan output
-on the physical GC880, the pixel-shader uniform path, full Qt rendering,
-scanout parity, touch and AC5 remain open.
+Fan output on the physical GC880, full shader ISA, full Qt rendering, scanout
+parity, touch and AC5 remain open.
+
+Round 298 generalizes one-word FE scalar writes across the captured GC880
+pixel-shader uniform bank at ``0x7000``–``0x7fff``. The vendor driver places
+fragment uniforms at ``0x7000``; the model stores them in the existing GC880
+context array, which is reset and migrated with the GPU. The frame695 qtest
+loads a four-component uniform vector, applies captured scalar ``0x3f7f667a``
+to its first component, and uses a synthetic pixel-shader MOV to write
+``0xfffe8040`` to 5,604 newly changed guest pixels. It checks FE completion,
+EVENT IRQ acknowledgement, guard memory and reset-visible state. The shader
+program and remaining vector components are test inputs, not captured firmware
+state. The existing migration qtest loads this scalar before migration, but
+does not yet prove it with a post-migration draw. The headless firmware run
+reached the MegatronUI startup message. QEMU did not exit within the QMP and
+SIGTERM shutdown timeouts and was killed; no screenshot was captured, so this
+does not establish that the Qt homescreen rendered. Physical pixel parity,
+complete shader behavior, touch and AC5 remain open.
 
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware

@@ -952,21 +952,15 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
             offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
                      GPU_FE_3D_VERTEX_UNIFORMS_SIZE;
+        bool pixel_uniform_scalar = vertex_uniform_scalar &&
+            offset >= 0x7000 && offset < 0x8000;
         bool captured_uniform_scalar = vertex_uniform_scalar &&
-            ((offset >= 0x5040 && offset < 0x5050) ||
-             (offset == 0x7000 && value == 0x3e99999a) ||
-             (offset == 0x7010 &&
-              (value == 0x3edb22d1 || value == 0x3ea8b0c6 ||
-               value == 0x3ea3d70a)) ||
-             (offset == 0x7014 &&
-              (value == 0x40de38e1 || value == 0x403ba781 ||
-               value == 0x4031c71c)) ||
-             (offset == 0x7018 && value == 0x40400000));
+            offset >= 0x5040 && offset < 0x5050;
 
         if ((!shader_context && !uniform_context) ||
             (!shader_context && !vertex_uniform &&
              !(uniform_context && !vertex_uniform_scalar) && value != 0 &&
-             !captured_uniform_scalar)) {
+             !captured_uniform_scalar && !pixel_uniform_scalar)) {
             return false;
         }
         s->gc880_context_state[offset / sizeof(uint32_t)] = value;
