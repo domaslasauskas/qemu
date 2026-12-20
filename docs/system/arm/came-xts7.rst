@@ -1678,6 +1678,18 @@ rendering and touch remain unverified. Other depth configurations remain
 outside the model's bounded subset; their rejection here does not claim that
 the physical GC880 rejects them.
 
+Round 301 also consumes the captured ``HDEPTH_CONTROL=0x7000`` word at FE
+state offset ``0x0e20``. The new
+``gpu-frame695-captured-hdepth-linear-color`` qtest includes this word in the
+frame695-derived indexed draw with the depth-disabled color configuration. It
+verifies the captured state readback, pixel output, unchanged depth memory,
+resolve and FE EVENT completion/IRQ. The register XML identifies the compare
+field, but the available evidence does not establish hierarchical-Z memory or
+acceleration effects; none are claimed. Other ``0x0e20`` values remain outside
+the bounded model: QEMU accepts only the captured values ``0``, ``0x1000`` and
+``0x7000``. Rejection of other values is a model policy, not a claim about
+silicon validity.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

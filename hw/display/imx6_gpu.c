@@ -1084,7 +1084,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_RASTER_ZERO_STATE_20:
-        if (value != 0 && value != 0x00001000) {
+        if (value != 0 && value != 0x00001000 &&
+            value != 0x00007000) {
             return false;
         }
         break;
