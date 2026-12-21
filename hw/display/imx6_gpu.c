@@ -1834,9 +1834,16 @@ store:
 #define IMX6_GPU_RENDER_MAX_SCREEN_COORD (1U << 14)
 #define IMX6_GPU_RENDER_MAX_RASTER_PIXELS (4U * 1024 * 1024)
 #define IMX6_GPU_RENDER_MAX_SHADER_STEPS (3900U * 1000)
+#define IMX6_GPU_RENDER_TEXTURE_CACHE_LINES 64
 typedef struct IMX6GPUVector {
     float c[4];
 } IMX6GPUVector;
+typedef struct IMX6GPUTextureCacheLine {
+    hwaddr address;
+    uint32_t bytes_per_pixel;
+    bool valid;
+    uint8_t data[4 * 4 * sizeof(uint32_t)];
+} IMX6GPUTextureCacheLine;
 typedef struct IMX6GPUVertex {
     IMX6GPUVector position;
     IMX6GPUVector varying[16];
@@ -1855,6 +1862,9 @@ typedef struct IMX6GPURendererState {
     uint32_t draw_texture_max_alpha;
     uint64_t draw_raster_pixels;
     uint64_t draw_shader_steps;
+    uint64_t draw_texture_cache_hits;
+    uint64_t draw_texture_cache_misses;
+    IMX6GPUTextureCacheLine texture_cache[IMX6_GPU_RENDER_TEXTURE_CACHE_LINES];
     uint32_t chip_model;
 } IMX6GPURendererState;
 static bool imx6_gpu_render_translate_address(IMX6GPURendererState *s,
@@ -2069,7 +2079,10 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
     uint32_t format = (config >> 13) & 0x1f;
     uint32_t bytes_per_pixel;
     uint64_t offset;
-    uint8_t pixel[4] = { 0 };
+    uint64_t tile_offset, tile_address;
+    uint32_t tile_x, tile_y, row;
+    uint8_t *pixel;
+    IMX6GPUTextureCacheLine *line;
 
     if (sampler || (config & 7) != 2 || !width || !height ||
         x >= width || y >= height) {
@@ -2088,15 +2101,48 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
     }
 
     if (!imx6_gpu_render_texture_offset(width, x, y, bytes_per_pixel, halign,
-                                    &offset)) {
+                                        &offset)) {
         return false;
     }
-    if ((uint64_t)address + offset + bytes_per_pixel > UINT32_MAX + 1ULL ||
-        imx6_gpu_render_dma_rw(s, (hwaddr)address + offset,
-                           MEMTXATTRS_UNSPECIFIED, pixel, bytes_per_pixel,
-                           false) != MEMTX_OK) {
+    tile_offset = offset - ((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
+    if ((uint64_t)address + offset + bytes_per_pixel > UINT32_MAX + 1ULL) {
         return false;
     }
+    tile_address = (hwaddr)address + tile_offset;
+    line = &s->texture_cache[(tile_address / (16 * bytes_per_pixel)) %
+                             IMX6_GPU_RENDER_TEXTURE_CACHE_LINES];
+    if (line->valid && line->address == tile_address &&
+        line->bytes_per_pixel == bytes_per_pixel) {
+        s->draw_texture_cache_hits++;
+    } else {
+        uint32_t tile_width, tile_height;
+
+        memset(line->data, 0, sizeof(line->data));
+        tile_x = x & ~3U;
+        tile_y = y & ~3U;
+        tile_width = MIN(4U, width - tile_x);
+        tile_height = MIN(4U, height - tile_y);
+        for (row = 0; row < tile_height; row++) {
+            hwaddr row_address = tile_address +
+                                 row * 4 * bytes_per_pixel;
+
+            if ((uint64_t)row_address + tile_width * bytes_per_pixel >
+                    UINT32_MAX + 1ULL ||
+                imx6_gpu_render_dma_rw(s, row_address,
+                                       MEMTXATTRS_UNSPECIFIED,
+                                       line->data + row * 4 * bytes_per_pixel,
+                                       tile_width * bytes_per_pixel,
+                                       false) != MEMTX_OK) {
+                line->valid = false;
+                return false;
+            }
+        }
+        line->address = tile_address;
+        line->bytes_per_pixel = bytes_per_pixel;
+        line->valid = true;
+        s->draw_texture_cache_misses++;
+    }
+    pixel = line->data + ((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
 
     if (format == 1) {
         s->draw_a8_texels++;
@@ -3464,7 +3510,8 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
             goto invalid;
         }
         index_address += start * index_size;
-        if (vertex_count == 114 || vertex_count == 546) {
+        if (vertex_count == 108 || vertex_count == 114 ||
+            vertex_count == 546) {
             hwaddr physical = 0;
             bool translated = imx6_gpu_render_translate_address(
                 s, index_address, &physical);
@@ -3571,8 +3618,10 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
     s->draw_texture_max_alpha = 0;
     s->draw_raster_pixels = 0;
     s->draw_shader_steps = 0;
+    s->draw_texture_cache_hits = 0;
+    s->draw_texture_cache_misses = 0;
 
-    if (vertex_count == 114 || vertex_count == 204 ||
+    if (vertex_count == 108 || vertex_count == 114 || vertex_count == 204 ||
         vertex_count == 258 || vertex_count == 546) {
         trace_imx6_gpu_render_draw_marker(address - 4 * sizeof(uint32_t), 0,
                                       qemu_clock_get_ns(QEMU_CLOCK_REALTIME),
@@ -3616,7 +3665,7 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
         if (!imx6_gpu_render_fetch_vertex(s, vertex_index, &vertex)) {
             goto unsupported;
         }
-        if (vertex_count == 114 || vertex_count == 204 ||
+        if (vertex_count == 108 || vertex_count == 114 || vertex_count == 204 ||
             vertex_count == 258 || vertex_count == 546) {
             uint32_t x, y, u, v;
 
@@ -3671,7 +3720,7 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
             fan_reuse_hits, fan_anchor_fetches);
     }
 
-    if (vertex_count == 114 || vertex_count == 204 ||
+    if (vertex_count == 108 || vertex_count == 114 || vertex_count == 204 ||
         vertex_count == 258 || vertex_count == 546) {
         uint32_t input;
         uint32_t traced_stream_mask = 0;
@@ -3762,13 +3811,17 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
         s->draw_varying_min_alpha, s->draw_varying_max_alpha,
         s->draw_texture_alpha_samples, s->draw_texture_min_alpha,
         s->draw_texture_max_alpha);
+    trace_imx6_gpu_render_texture_cache(
+        address - 4 * sizeof(uint32_t),
+        (s->state[IMX6_GPU_RENDER_STATE_INDEX(0x2000)] >> 13) & 0x1f,
+        s->draw_texture_cache_hits, s->draw_texture_cache_misses);
     trace_imx6_gpu_render_draw_instanced(address - 4 * sizeof(uint32_t),
                                      vertex_count, primitive, indexed);
     trace_imx6_gpu_render_work_budget(address - 4 * sizeof(uint32_t),
                                       s->draw_raster_pixels,
                                       s->core->render_submission_raster_pixels,
                                       s->core->render_submission_shader_steps);
-    if (vertex_count == 114 || vertex_count == 204 ||
+    if (vertex_count == 108 || vertex_count == 114 || vertex_count == 204 ||
         vertex_count == 258 || vertex_count == 546) {
         trace_imx6_gpu_render_draw_marker(address - 4 * sizeof(uint32_t), 1,
                                       qemu_clock_get_ns(QEMU_CLOCK_REALTIME),

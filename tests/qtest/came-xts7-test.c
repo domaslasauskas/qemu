@@ -14215,7 +14215,7 @@ static void test_came_xts7_gpu_3d_draw_instanced_fe(void)
                                     0xffffff00 };
     const uint32_t color_mem_config = 0x22;
     const uint32_t depth_mem_config = 0x63;
-    uint8_t commands[96] = { 0 };
+    uint8_t commands[128] = { 0 };
     size_t command_size;
     QTestState *qts;
     int fd;
@@ -14348,6 +14348,7 @@ static bool gpu_frame695_captured_strided_input_invalid_mode;
 static bool gpu_frame695_captured_strided_input_nop_mode;
 static bool gpu_frame695_captured_vs_range_mode;
 static bool gpu_frame695_captured_vs_uniform_component_mode;
+static bool gpu_frame695_texture_cache_mode;
 static bool gpu_frame695_vs_uniform_effect_compare;
 static uint32_t gpu_frame695_captured_vs_uniform_component_value;
 static gchar *gpu_frame695_vs_uniform_surface_hash;
@@ -14418,6 +14419,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
                       "-trace enable=imx6_gpu_render_draw_stream_capture "
                       "-trace enable=imx6_gpu_render_draw_shader_range "
                       "-trace enable=imx6_gpu_render_draw_shader_uniform "
+                      "-trace enable=imx6_gpu_render_texture_cache "
                       "-trace enable=imx6_gpu_render_vertex_reuse "
                       "-trace file=%s", trace_path);
     qtest_writel(qts, ANATOP_PLL_USB1,
@@ -16528,6 +16530,28 @@ frame695_cleanup:
     }
     qtest_quit(qts);
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
+    if (gpu_frame695_texture_cache_mode) {
+        bool a8_cache_reused = false;
+        gchar **lines = g_strsplit(trace, "\n", -1);
+
+        for (size_t i = 0; lines[i]; i++) {
+            unsigned format;
+            uint64_t hits, misses;
+
+            if (sscanf(lines[i],
+                       "imx6_gpu_render_texture_cache address=%*x format=%u "
+                       "hits=%" SCNu64 " misses=%" SCNu64,
+                       &format, &hits, &misses) == 3 && format == 1) {
+                g_test_message("A8 tiled texture cache hits=%" PRIu64
+                               " misses=%" PRIu64, hits, misses);
+                g_assert_cmpuint(hits, >, misses);
+                g_assert_cmpuint(misses, >, 0);
+                a8_cache_reused = true;
+            }
+        }
+        g_strfreev(lines);
+        g_assert_true(a8_cache_reused);
+    }
     if (gpu_frame695_captured_vs_range_mode) {
         g_assert_nonnull(strstr(trace,
                                 "stage=0 range=0x00390000 instructions=58"));
@@ -16757,6 +16781,13 @@ static void test_came_xts7_gpu_frame695_pa_viewport_setup(void)
     gpu_frame695_captured_viewport_xy_offset_mode = false;
     gpu_frame695_captured_viewport_xy_mode = false;
     gpu_frame695_captured_depth_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_texture_cache(void)
+{
+    gpu_frame695_texture_cache_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_texture_cache_mode = false;
 }
 
 static void test_came_xts7_gpu_frame695_linear_color_target(void)
@@ -22761,6 +22792,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_viewport_offset);
     qtest_add_func("came-xts7/gpu-frame695-pa-viewport-setup-render",
                    test_came_xts7_gpu_frame695_pa_viewport_setup);
+    qtest_add_func("came-xts7/gpu-frame695-texture-cache-render",
+                   test_came_xts7_gpu_frame695_texture_cache);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-target-render",
                    test_came_xts7_gpu_frame695_linear_color_target);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-depth-disabled-render",
