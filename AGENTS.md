@@ -55,6 +55,10 @@
   any earlier QEMU or other task process that no longer serves active work,
   and verify it exited. Close GUI QEMU after the last boot or visual check that
   needs it; do not keep an unused process open for convenience.
+- At the end of every turn, stop all task-owned processes that no longer serve
+  active work and verify their exit before responding. Keep a process alive only
+  while it is directly needed for the current test, replay, build, or requested
+  visual inspection, and record its PID and purpose in the process ledger.
 - Never leave a task-started process running when it is no longer actively
   needed. Stop it through its normal shutdown path and verify exit before
   ending a turn, switching tasks, or handing control back; do not keep idle
