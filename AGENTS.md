@@ -54,6 +54,9 @@
   needed. Stop it through its normal shutdown path and verify exit before
   ending a turn, switching tasks, or handing control back; do not keep idle
   QEMU windows, builds, tests, replays, or debugging jobs for possible reuse.
+- Close each task-owned QEMU instance as soon as the boot, test, replay, or
+  requested visual inspection that needs it has finished. Do not keep a QEMU
+  window open while working on an unrelated task or waiting for the next step.
 - At task start and whenever resuming work, check the recorded process state for
   QEMU instances left by earlier turns or rounds. If an instance belongs to this
   task and is no longer needed, shut it down through QMP or its normal cleanup
