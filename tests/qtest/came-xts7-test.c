@@ -14319,6 +14319,7 @@ static void test_came_xts7_gpu_3d_draw_instanced_fe(void)
     command_size += 8;
     gpu_submit_gc880_commands(qts, command_address, commands, command_size);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 0);
     g_assert_false(qtest_get_irq(qts, 9));
 
     memset(commands, 0, sizeof(commands));
@@ -14369,6 +14370,7 @@ static bool gpu_frame695_captured_temp_count_mode;
 static bool gpu_frame695_captured_vertex_elements_mode;
 static bool gpu_frame695_captured_vs_input_route_mode;
 static bool gpu_frame695_captured_strided_input_mode;
+static bool gpu_frame695_singleton_stream_mode;
 static bool gpu_frame695_captured_strided_input_invalid_mode;
 static bool gpu_frame695_captured_strided_input_nop_mode;
 static bool gpu_frame695_captured_vs_range_mode;
@@ -15006,12 +15008,27 @@ static void test_came_xts7_gpu_frame695_replay(void)
                                            source_stream1_base };
                 const uint32_t strides[] = { 0x14, 0x4 };
 
-                state_size = gpu_append_gc880_load_state(
-                    (uint8_t *)commands + insert_offset, state_size,
-                    0x680 / 4, ARRAY_SIZE(bases), false, bases);
-                state_size = gpu_append_gc880_load_state(
-                    (uint8_t *)commands + insert_offset, state_size,
-                    0x6a0 / 4, ARRAY_SIZE(strides), false, strides);
+                if (gpu_frame695_singleton_stream_mode) {
+                    for (size_t stream = 0;
+                         stream < ARRAY_SIZE(bases); stream++) {
+                        state_size = gpu_append_gc880_load_state(
+                            (uint8_t *)commands + insert_offset, state_size,
+                            0x680 / 4 + stream, 1, false, &bases[stream]);
+                    }
+                    for (size_t stream = 0;
+                         stream < ARRAY_SIZE(strides); stream++) {
+                        state_size = gpu_append_gc880_load_state(
+                            (uint8_t *)commands + insert_offset, state_size,
+                            0x6a0 / 4 + stream, 1, false, &strides[stream]);
+                    }
+                } else {
+                    state_size = gpu_append_gc880_load_state(
+                        (uint8_t *)commands + insert_offset, state_size,
+                        0x680 / 4, ARRAY_SIZE(bases), false, bases);
+                    state_size = gpu_append_gc880_load_state(
+                        (uint8_t *)commands + insert_offset, state_size,
+                        0x6a0 / 4, ARRAY_SIZE(strides), false, strides);
+                }
             }
             inserted_state_words +=
                 (state_size - route_state_start) / sizeof(uint32_t);
@@ -17444,6 +17461,7 @@ static void test_came_xts7_gpu_frame695_clear_modes(void)
     gpu_frame695_captured_vertex_elements_mode = false;
     gpu_frame695_captured_vs_input_route_mode = false;
     gpu_frame695_captured_strided_input_mode = false;
+    gpu_frame695_singleton_stream_mode = false;
     gpu_frame695_captured_strided_input_invalid_mode = false;
     gpu_frame695_captured_strided_input_nop_mode = false;
     gpu_frame695_captured_vs_range_mode = false;
@@ -17461,6 +17479,27 @@ static void test_came_xts7_gpu_frame695_captured_strided_input(void)
     gpu_frame695_pa_zero_setup_6_value = 0x3805d0bb;
     test_came_xts7_gpu_frame695_replay();
     gpu_frame695_pa_zero_setup_6_value = 0;
+    gpu_frame695_captured_strided_input_mode = false;
+    gpu_frame695_captured_vs_input_route_mode = false;
+    gpu_frame695_captured_hdepth_control_mode = false;
+    gpu_frame695_depth_disabled_mode = false;
+    gpu_frame695_linear_color_target_mode = false;
+    test_came_xts7_gpu_frame695_clear_modes();
+}
+
+static void test_came_xts7_gpu_frame695_singleton_stream_updates(void)
+{
+    test_came_xts7_gpu_frame695_clear_modes();
+    gpu_frame695_linear_color_target_mode = true;
+    gpu_frame695_depth_disabled_mode = true;
+    gpu_frame695_captured_hdepth_control_mode = true;
+    gpu_frame695_captured_vs_input_route_mode = true;
+    gpu_frame695_captured_strided_input_mode = true;
+    gpu_frame695_singleton_stream_mode = true;
+    gpu_frame695_pa_zero_setup_6_value = 0x3805d0bb;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_pa_zero_setup_6_value = 0;
+    gpu_frame695_singleton_stream_mode = false;
     gpu_frame695_captured_strided_input_mode = false;
     gpu_frame695_captured_vs_input_route_mode = false;
     gpu_frame695_captured_hdepth_control_mode = false;
@@ -18092,7 +18131,6 @@ static void test_came_xts7_gpu_3d_context_1a0_state(void)
     g_assert_true(qtest_get_irq(qts, 9));
     g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_mask);
     g_assert_false(qtest_get_irq(qts, 9));
-
     memset(commands, 0, sizeof(commands));
     command_size = gpu_append_gc880_load_state(commands, 0, 0x680 / 4, 16,
                                                 false, captured_streams);
@@ -18133,17 +18171,36 @@ static void test_came_xts7_gpu_3d_context_1a0_state(void)
     command_size += 8;
     gpu_submit_gc880_commands(qts, command_address + 0x300, commands,
                               command_size);
-    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, completed_dma);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + 0x300 + command_size);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x680), ==,
+                    captured_context[0]);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_mask);
     g_assert_false(qtest_get_irq(qts, 9));
+    completed_dma = command_address + 0x300 + command_size;
 
     memset(commands, 0, sizeof(commands));
-    command_size = gpu_append_gc880_load_state(commands, 0, 0x684 / 4, 2,
-                                                false, captured_context);
+    const uint32_t invalid_base = captured_context[0] | 1;
+    command_size = gpu_append_gc880_load_state(commands, 0, 0x684 / 4, 1,
+                                                false, &invalid_base);
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0xe01, 1, false, &event);
     stl_le_p(commands + command_size, 2U << 27);
     command_size += 8;
     gpu_submit_gc880_commands(qts, command_address + 0x400, commands,
+                              command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, completed_dma);
+    g_assert_false(qtest_get_irq(qts, 9));
+    memset(commands, 0, sizeof(commands));
+    const uint32_t invalid_control = 0x100;
+    command_size = gpu_append_gc880_load_state(commands, 0, 0x6a0 / 4, 1,
+                                                false, &invalid_control);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0xe01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address + 0x500, commands,
                               command_size);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, completed_dma);
     g_assert_false(qtest_get_irq(qts, 9));
@@ -18289,7 +18346,12 @@ static void test_came_xts7_gpu_3d_context_1a8_state(void)
     stl_le_p(commands + command_size, 2U << 27);
     command_size += 8;
     gpu_submit_gc880_commands(qts, command_address, commands, command_size);
-    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x6a0), ==,
+                    captured_context[0]);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_mask);
     g_assert_false(qtest_get_irq(qts, 9));
 
     qtest_quit(qts);
@@ -22522,12 +22584,14 @@ static void test_came_xts7_gpu_migration(void)
     gc880_command_size = gpu_append_gc880_load_state(
         gc880_commands, gc880_command_size, 0x820 / 4, 1, false,
         &gc880_vs_input);
-    gc880_command_size = gpu_append_gc880_load_state(
-        gc880_commands, gc880_command_size, 0x680 / 4,
-        ARRAY_SIZE(gc880_context_1a0), false, gc880_context_1a0);
-    gc880_command_size = gpu_append_gc880_load_state(
-        gc880_commands, gc880_command_size, 0x6a0 / 4,
-        ARRAY_SIZE(gc880_context_1a8), false, gc880_context_1a8);
+    for (size_t stream = 0; stream < ARRAY_SIZE(gc880_context_1a0); stream++) {
+        gc880_command_size = gpu_append_gc880_load_state(
+            gc880_commands, gc880_command_size, 0x680 / 4 + stream, 1,
+            false, &gc880_context_1a0[stream]);
+        gc880_command_size = gpu_append_gc880_load_state(
+            gc880_commands, gc880_command_size, 0x6a0 / 4 + stream, 1,
+            false, &gc880_context_1a8[stream]);
+    }
     gc880_command_size = gpu_append_gc880_load_state(
         gc880_commands, gc880_command_size, 0x644 / 4,
         ARRAY_SIZE(gc880_context_191), false, gc880_context_191);
@@ -23341,6 +23405,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_captured_vs_input_route);
     qtest_add_func("came-xts7/gpu-frame695-captured-strided-input",
                    test_came_xts7_gpu_frame695_captured_strided_input);
+    qtest_add_func("came-xts7/gpu-frame695-singleton-stream-updates",
+                   test_came_xts7_gpu_frame695_singleton_stream_updates);
     qtest_add_func("came-xts7/gpu-frame695-captured-four-input",
                    test_came_xts7_gpu_frame695_captured_four_input);
     qtest_add_func("came-xts7/gpu-frame695-captured-vs-range",

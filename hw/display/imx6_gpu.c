@@ -4193,6 +4193,15 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_CONTEXT_STATE_1A0 && count == 2;
             bool context_1a8_captured_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_1A8 && count == 2;
+            /* The driver can update a single base or stride word at a time. */
+            bool vertex_stream_singleton_setup =
+                count == 1 &&
+                ((state_offset >= GPU_FE_3D_CONTEXT_STATE_1A0 &&
+                  state_offset < GPU_FE_3D_CONTEXT_STATE_1A0 +
+                                 8 * sizeof(uint32_t)) ||
+                 (state_offset >= GPU_FE_3D_CONTEXT_STATE_1A8 &&
+                  state_offset < GPU_FE_3D_CONTEXT_STATE_1A8 +
+                                 8 * sizeof(uint32_t)));
             bool context_19e_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_19E && count == 2;
             bool context_generic_setup =
@@ -4353,6 +4362,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   !context_191_captured_setup && !context_1a0_setup &&
                   !context_1a0_captured_setup &&
                   !context_1a8_captured_setup && !context_19e_setup &&
+                  !vertex_stream_singleton_setup &&
                   !context_generic_setup && !vertex_shader_setup &&
                   !pa_fixed_setup &&
                   !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
@@ -4431,7 +4441,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                         context_180_captured_setup,
                         context_191_setup,
                         context_191_captured_setup,
-                        context_1a0_setup,
+                        context_1a0_setup || vertex_stream_singleton_setup,
                         context_1a0_captured_setup,
                         context_1a8_captured_setup)) {
                     qemu_log_mask(LOG_GUEST_ERROR,

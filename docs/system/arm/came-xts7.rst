@@ -1893,6 +1893,27 @@ loading view. It does not show the Qt homescreen or establish physical pixel
 parity. The meaning of ``0x3838`` and exact UI text rendering remain open, as do
 touch consumption, the rest of GC880 and AC5.
 
+Round 319 accepts single-word GC880 ``LOAD_STATE`` writes to the eight
+``VERTEX_STREAMS`` base slots at ``0x680`` through ``0x69c`` and their eight
+control slots at ``0x6a0`` through ``0x6bc``. This matches the Etnaviv state
+database's stream register layout and the original firmware's one-word update
+at ``0x680=0x2c88abc8``. Base values must be four-byte aligned; the modeled
+control values retain only a nonzero low-byte stride, with divisor and other
+bits remaining unsupported. The frame695-derived qtest replaces its two packed
+base/control writes with four single-word writes, then runs the indexed draw
+and resolve. It checks the resulting guest surface, untouched guards, FE
+completion and EVENT IRQ. Focused state tests check reset, valid individual
+base/stride updates, and malformed alignment or reserved bits. The same stream
+state uses the existing migrated GC880 context array. An original-firmware
+replay with this update passes the prior ``0x680`` stop and QMP captures the
+complete Qt home screen after 240 instanced draws. This confirms visible output
+from the emulated workload, not physical pixel parity. The later trace still
+stops on unsupported state ``0x3824=0x2d1a8200``. A QMP tap on the visible My
+Entry Panels icon produces the complete ST1633I press/release reports and IRQ
+transitions, but the before/after screenshots are identical; application
+navigation is not verified. Full GC880 behavior, verified application touch
+response and AC5 remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
