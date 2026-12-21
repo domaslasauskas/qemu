@@ -2004,7 +2004,8 @@ FE completion, and no-effect rejection for either reversed range. This is the
 documented mode composition implemented in QEMU; it is not evidence that the
 target submitted a combined-key command.
 Round 323 adds a bounded GC320 ``STRETCH_BLT`` source-copy path for linear
-A8R8G8B8 surfaces with exact integer 15.16 source steps. It applies the
+A8R8G8B8 surfaces with exact integer 15.0 source steps, represented by
+whole-pixel values in the 15.16 stretch-factor registers. It applies the
 per-rectangle source origin, destination clipping, and step to select source
 pixels, checks source-row and 32-bit address bounds before reading pixels, and
 buffers the selected source pixels before destination writeback. Fractional
@@ -2018,7 +2019,22 @@ rejection for fractional factors and an out-of-stride source span. The fixture
 is self-contained and does not require Etnaviv or firmware at test time. This
 is source-derived protocol evidence; the available board uses the vendor
 ``galcore`` driver, so no physical Etnaviv command capture or target
-``STRETCH_BLT`` submission is claimed. Full GC320 behavior and AC5 remain open.
+``STRETCH_BLT`` submission is claimed. Round 324 adds a bounded GC320
+horizontal ``HOR_FILTER_BLT`` pass for linear A8R8G8B8 surfaces. It uses the
+15.16 horizontal factor, source and target windows, and stored phases 0–16 of
+the nine-tap 1.14 coefficient table. The synchronous pass checks every source tap before
+writing destination pixels, then signals completion through FE EVENT 5. Its
+deterministic Etnaviv-derived fixture compares every output pixel and guard
+byte for a phase-8 asymmetric kernel, checks FE completion and IRQ
+acknowledgement, migrates and reuses the programmed coefficient table, retains
+framebuffer contents across reset, and
+rejects a source window too small for the taps before output or event
+completion. Mirrored phases 17–31 are rejected because the available sources
+do not establish their tap anchoring. Vertical and one-pass filtering, YUV
+conversion, other formats, tiling, rotation, blending, asynchronous execution,
+and XTS proprietary stream compatibility remain unsupported. This is
+source-derived protocol evidence; it does not demonstrate that the target
+submitted this filter command. Full GC320 behavior and AC5 remain open.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

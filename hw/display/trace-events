@@ -21,6 +21,7 @@ imx6_gpu_vertex_uniforms(uint32_t core, uint32_t count, uint32_t offset) "GPU co
 imx6_gpu_draw_2d(uint32_t core, uint32_t address, uint32_t rectangles, uint64_t pixels, uint32_t color) "GPU core %u DRAW_2D destination 0x%08x rectangles %u pixels %" PRIu64 " color 0x%08x"
 imx6_gpu_bitblt(uint32_t core, uint32_t source, uint32_t destination, uint32_t rectangles, uint64_t pixels) "GPU core %u BIT_BLT source 0x%08x destination 0x%08x rectangles %u pixels %" PRIu64
 imx6_gpu_stretchblt(uint32_t core, uint32_t source, uint32_t destination, uint32_t rectangles, uint64_t pixels, uint32_t x_step, uint32_t y_step) "GPU core %u STRETCH_BLT source 0x%08x destination 0x%08x rectangles %u pixels %" PRIu64 " step %ux%u"
+imx6_gpu_horizontal_filter(uint32_t core, uint32_t source, uint32_t destination, uint32_t factor, uint64_t pixels) "GPU core %u HOR_FILTER_BLT source 0x%08x destination 0x%08x factor 0x%08x pixels %" PRIu64
 imx6_gpu_event(uint32_t core, uint32_t event, uint32_t destination) "GPU core %u EVENT %u destination 0x%x"
 imx6_gpu_irq(uint32_t core, uint32_t status, uint32_t enable, bool level) "GPU core %u irq status 0x%08x enable 0x%08x level %d"
 imx6_gpu_power_state(bool powered) "GPU/VPU domain powered %d"
