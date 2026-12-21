@@ -16661,6 +16661,7 @@ static void test_came_xts7_gpu_frame695_pa_viewport_setup(void)
     static const uint32_t values[] = {
         0x38801003, 0x3829d53c, 0x38089113, 0x37f49e96,
         0x38669cd5, 0x37c518a5, 0x385e9bd5, 0x3805d0bb,
+        0x388570af,
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(values); i++) {
@@ -21695,7 +21696,7 @@ static void test_came_xts7_gpu_migration(void)
     const uint32_t gc880_context_191[] = { 0x12345678, 0x9abcdef0 };
     const uint32_t gc880_captured_global_state[] = { 0x11, 0, 4, 0 };
     const uint32_t gc880_w_clip_limit = 0x3dcccccd;
-    const uint32_t gc880_pa_zero_setup_6 = 0x38089113;
+    const uint32_t gc880_pa_zero_setup_6 = 0x388570af;
     const uint32_t gc880_hdepth_control = 0x00007000;
     uint8_t source[2 * sizeof(uint32_t)];
     const uint64_t command_address = RAM_BASE + 0x1000;

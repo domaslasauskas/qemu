@@ -177,6 +177,16 @@ The machine-specific connections are:
   This proves the modeled input fetch path can consume that layout; it does not
   reproduce the captured application's vertex data or establish a visible Qt
   home screen, physical pixel parity, or general GC880 vertex support.
+  Round 309's original-firmware trace captured the ``PA`` state word
+  ``0x0a80=0x388570af`` as the stop after its earlier draw sequence. Round 310
+  exercises that previously captured word in the frame695-derived indexed draw,
+  through resolve, EVENT completion and reset. The Etnaviv map labels
+  ``0x0a80`` ``PA_VIEWPORT_UNK00A80``; QEMU retains the captured word as opaque
+  state and assigns it no viewport or raster meaning. This test demonstrates
+  command progress and guest surface writes with the state present, not
+  physical-GPU pixel parity.
+  See `Etnaviv's GC state map
+  <https://github.com/prothesman/VivanteGPU/blob/master/rnndb/state_3d.xml>`_.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
   at state index ``0xE01`` for command-destination events. Both cores also
   accept the pixel-destination EVENT used by the captured driver to signal
