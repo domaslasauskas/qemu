@@ -71,6 +71,10 @@
 - At the start or resumption of a round, inspect its process and tool-session
   records. Reap completed tool sessions and verify task-owned processes have
   exited before starting another long run or handing control back.
+- At every round boundary and before handoff, stop and verify exit for every
+  task-owned process that is no longer actively serving a test, replay, build,
+  or requested user-visible inspection. In particular, do not keep an idle QEMU
+  instance or window open for possible later use.
 - Before any user-facing pause, response, or task switch, stop task-owned
   processes that are no longer actively needed. Do not leave completed builds,
   tests, replays, or debugging jobs running in the background. If a task-owned
