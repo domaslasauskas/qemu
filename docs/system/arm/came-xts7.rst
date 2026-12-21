@@ -223,8 +223,19 @@ The machine-specific connections are:
   bounded interpreter consumes scalar vertex uniform state. The trace and
   qtest do not establish that the target shader reads ``0x5068`` or ``0x506c``.
   General shader and Qt home-screen support remain unsupported.
-  See `Etnaviv's GC state map
-  <https://github.com/prothesman/VivanteGPU/blob/master/rnndb/state_3d.xml>`_.
+  Round 315 keeps a 32-line, 64-byte-per-line GC880 texture cache across draws
+  and invalidates it when FE ``LOAD_STATE`` writes the texture-cache bit
+  (``0x4``) to ``0x380c``. Its frame695-derived qtest uses an A8 8x8 tiled
+  texture, changes guest backing memory, confirms the old texels remain visible
+  until a captured ``0x380c=0x7`` flush, then confirms the new texels are used.
+  It also checks unaligned-texture fallback, reset and migration invalidation,
+  guest-surface changes, FE completion and EVENT status. This implements the
+  evidenced 2 KiB texture-cache capacity and one flush target; it does not claim
+  the GC880 replacement policy, other cache targets, general texture behavior
+  or complete GPU support.
+  The state names above match the captured Etnaviv register map; the test
+  evidence is the original-firmware trace and guest-memory qtest, not the
+  mutable upstream map.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
   at state index ``0xE01`` for command-destination events. Both cores also
   accept the pixel-destination EVENT used by the captured driver to signal

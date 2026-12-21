@@ -271,6 +271,9 @@
 #define GPU_2D_MAX_PIXELS            65536
 #define GPU_2D_WRITE_BUFFER_SIZE     4096
 #define GPU_PROBE_REG_COUNT   22
+#define GPU_FE_3D_FLUSH_CACHE_TEXTURE (1U << 2)
+#define IMX6_GPU_TEXTURE_CACHE_LINES 32
+#define IMX6_GPU_TEXTURE_CACHE_LINE_BYTES 64
 
 typedef struct IMX6GPURect {
     uint32_t left;
@@ -363,12 +366,19 @@ typedef struct IMX6GPUCore {
     uint64_t render_submission_shader_steps;
 } IMX6GPUCore;
 
+typedef struct IMX6GPUTextureCacheLine {
+    hwaddr address;
+    bool valid;
+    uint8_t data[IMX6_GPU_TEXTURE_CACHE_LINE_BYTES];
+} IMX6GPUTextureCacheLine;
+
 struct IMX6GPUState {
     SysBusDevice parent_obj;
 
     IMX6GPUCore core[2];
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
     uint32_t gc880_context_state[IMX6_GPU_GC880_CONTEXT_SIZE / 4];
+    IMX6GPUTextureCacheLine gc880_texture_cache[IMX6_GPU_TEXTURE_CACHE_LINES];
     uint8_t fe_wait_parked[2];
     QEMUTimer *fe_poll_timer[2];
     bool domain_powered;
@@ -1210,9 +1220,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_FLUSH_CACHE:
-        /* Supported GC880 flush targets, with no cache state to invalidate. */
         if (value & ~0x7f) {
             return false;
+        }
+        if (value & GPU_FE_3D_FLUSH_CACHE_TEXTURE) {
+            for (unsigned int i = 0;
+                 i < IMX6_GPU_TEXTURE_CACHE_LINES; i++) {
+                s->gc880_texture_cache[i].valid = false;
+            }
         }
         break;
     case GPU_FE_3D_VERTEX_ELEMENT_CONFIG:
@@ -1834,16 +1849,9 @@ store:
 #define IMX6_GPU_RENDER_MAX_SCREEN_COORD (1U << 14)
 #define IMX6_GPU_RENDER_MAX_RASTER_PIXELS (4U * 1024 * 1024)
 #define IMX6_GPU_RENDER_MAX_SHADER_STEPS (3900U * 1000)
-#define IMX6_GPU_RENDER_TEXTURE_CACHE_LINES 64
 typedef struct IMX6GPUVector {
     float c[4];
 } IMX6GPUVector;
-typedef struct IMX6GPUTextureCacheLine {
-    hwaddr address;
-    uint32_t bytes_per_pixel;
-    bool valid;
-    uint8_t data[4 * 4 * sizeof(uint32_t)];
-} IMX6GPUTextureCacheLine;
 typedef struct IMX6GPUVertex {
     IMX6GPUVector position;
     IMX6GPUVector varying[16];
@@ -1864,7 +1872,6 @@ typedef struct IMX6GPURendererState {
     uint64_t draw_shader_steps;
     uint64_t draw_texture_cache_hits;
     uint64_t draw_texture_cache_misses;
-    IMX6GPUTextureCacheLine texture_cache[IMX6_GPU_RENDER_TEXTURE_CACHE_LINES];
     uint32_t chip_model;
 } IMX6GPURendererState;
 static bool imx6_gpu_render_translate_address(IMX6GPURendererState *s,
@@ -2078,10 +2085,13 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
     uint32_t height = size >> 16;
     uint32_t format = (config >> 13) & 0x1f;
     uint32_t bytes_per_pixel;
+    uint32_t texture_align;
     uint64_t offset;
-    uint64_t tile_offset, tile_address;
-    uint32_t tile_x, tile_y, row;
+    uint64_t texel_address, cache_address, texture_end, padded_width;
+    uint32_t cache_index;
+    uint32_t tile_x, tile_y, tile_width, tile_height, row;
     uint8_t *pixel;
+    uint8_t tile[4 * 4 * sizeof(uint32_t)];
     IMX6GPUTextureCacheLine *line;
 
     if (sampler || (config & 7) != 2 || !width || !height ||
@@ -2104,45 +2114,64 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
                                         &offset)) {
         return false;
     }
-    tile_offset = offset - ((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
     if ((uint64_t)address + offset + bytes_per_pixel > UINT32_MAX + 1ULL) {
         return false;
     }
-    tile_address = (hwaddr)address + tile_offset;
-    line = &s->texture_cache[(tile_address / (16 * bytes_per_pixel)) %
-                             IMX6_GPU_RENDER_TEXTURE_CACHE_LINES];
-    if (line->valid && line->address == tile_address &&
-        line->bytes_per_pixel == bytes_per_pixel) {
-        s->draw_texture_cache_hits++;
+    texel_address = (uint64_t)address + offset;
+    cache_address = texel_address & ~(IMX6_GPU_TEXTURE_CACHE_LINE_BYTES - 1);
+    texture_align = halign == 0 ? 4 : 16;
+    padded_width = (((uint64_t)width + texture_align - 1) / texture_align) *
+                   texture_align;
+    texture_end = (uint64_t)address +
+                  (padded_width / 4) *
+                  (((uint64_t)height + 3) / 4) * 16U *
+                  bytes_per_pixel;
+    cache_index = (cache_address / IMX6_GPU_TEXTURE_CACHE_LINE_BYTES) %
+                  IMX6_GPU_TEXTURE_CACHE_LINES;
+    line = &s->core->parent->gc880_texture_cache[cache_index];
+    if (cache_address >= address &&
+        cache_address + IMX6_GPU_TEXTURE_CACHE_LINE_BYTES <= texture_end &&
+        cache_address + IMX6_GPU_TEXTURE_CACHE_LINE_BYTES <=
+            UINT32_MAX + 1ULL) {
+        if (line->valid && line->address == cache_address) {
+            s->draw_texture_cache_hits++;
+        } else {
+            if (imx6_gpu_render_dma_rw(s, cache_address,
+                                       MEMTXATTRS_UNSPECIFIED, line->data,
+                                       IMX6_GPU_TEXTURE_CACHE_LINE_BYTES,
+                                       false) != MEMTX_OK) {
+                line->valid = false;
+                return false;
+            }
+            line->address = cache_address;
+            line->valid = true;
+            s->draw_texture_cache_misses++;
+        }
+        pixel = line->data + (texel_address - cache_address);
     } else {
-        uint32_t tile_width, tile_height;
+        hwaddr tile_address = (hwaddr)texel_address -
+                              ((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
 
-        memset(line->data, 0, sizeof(line->data));
+        memset(tile, 0, sizeof(tile));
         tile_x = x & ~3U;
         tile_y = y & ~3U;
         tile_width = MIN(4U, width - tile_x);
         tile_height = MIN(4U, height - tile_y);
         for (row = 0; row < tile_height; row++) {
-            hwaddr row_address = tile_address +
-                                 row * 4 * bytes_per_pixel;
+            hwaddr row_address = tile_address + row * 4 * bytes_per_pixel;
 
             if ((uint64_t)row_address + tile_width * bytes_per_pixel >
                     UINT32_MAX + 1ULL ||
                 imx6_gpu_render_dma_rw(s, row_address,
                                        MEMTXATTRS_UNSPECIFIED,
-                                       line->data + row * 4 * bytes_per_pixel,
+                                       tile + row * 4 * bytes_per_pixel,
                                        tile_width * bytes_per_pixel,
                                        false) != MEMTX_OK) {
-                line->valid = false;
                 return false;
             }
         }
-        line->address = tile_address;
-        line->bytes_per_pixel = bytes_per_pixel;
-        line->valid = true;
-        s->draw_texture_cache_misses++;
+        pixel = tile + ((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
     }
-    pixel = line->data + ((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
 
     if (format == 1) {
         s->draw_a8_texels++;
@@ -5433,6 +5462,7 @@ static void imx6_gpu_reset_core(IMX6GPUCore *core)
     memset(s->regs[core->index], 0, sizeof(s->regs[core->index]));
     if (core->index == 0) {
         memset(s->gc880_context_state, 0, sizeof(s->gc880_context_state));
+        memset(s->gc880_texture_cache, 0, sizeof(s->gc880_texture_cache));
     }
     timer_del(s->fe_poll_timer[core->index]);
     s->fe_wait_parked[core->index] = false;
@@ -5466,6 +5496,9 @@ static int imx6_gpu_post_load(void *opaque, int version_id)
 {
     IMX6GPUState *s = opaque;
     unsigned int i;
+
+    /* Texture cache contents are derived and can be dropped on migration. */
+    memset(s->gc880_texture_cache, 0, sizeof(s->gc880_texture_cache));
 
     for (i = 0; i < ARRAY_SIZE(s->core); i++) {
         imx6_gpu_update_irq(&s->core[i]);

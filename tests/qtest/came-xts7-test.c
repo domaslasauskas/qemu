@@ -13776,6 +13776,31 @@ static void gpu_submit_gc880_commands(QTestState *qts,
                  (1U << 16) | (command_size / 8));
 }
 
+static void gpu_wait_gc880_pixel_event(QTestState *qts)
+{
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==,
+                    1U << 29);
+    g_assert_false(qtest_get_irq(qts, 9));
+}
+
+static void gpu_enable_gc880_clock(QTestState *qts)
+{
+    uint32_t cbcmr;
+
+    qtest_writel(qts, ANATOP_PLL_USB1,
+                 (qtest_readl(qts, ANATOP_PLL_USB1) & ~(1U << 16)) |
+                 (1U << 12));
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+    cbcmr = qtest_readl(qts, CCM_CBCMR);
+    cbcmr &= ~((3U << 8) | (7U << 29) | (3U << 4) | (7U << 26));
+    cbcmr |= (2U << 8) | (2U << 4);
+    qtest_writel(qts, CCM_CBCMR, cbcmr);
+    qtest_writel(qts, CCM_CCGR1,
+                 qtest_readl(qts, CCM_CCGR1) | (3U << 26));
+}
+
 static size_t gpu_append_gc880_load_state(uint8_t *commands, size_t offset,
                                           uint16_t state_index,
                                           unsigned int count, bool fixedpoint,
@@ -14349,6 +14374,8 @@ static bool gpu_frame695_captured_strided_input_nop_mode;
 static bool gpu_frame695_captured_vs_range_mode;
 static bool gpu_frame695_captured_vs_uniform_component_mode;
 static bool gpu_frame695_texture_cache_mode;
+static bool gpu_frame695_texture_cache_flush_mode;
+static bool gpu_frame695_texture_cache_boundary_mode;
 static bool gpu_frame695_vs_uniform_effect_compare;
 static uint32_t gpu_frame695_captured_vs_uniform_component_value;
 static gchar *gpu_frame695_vs_uniform_surface_hash;
@@ -14419,6 +14446,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
                       "-trace enable=imx6_gpu_render_draw_stream_capture "
                       "-trace enable=imx6_gpu_render_draw_shader_range "
                       "-trace enable=imx6_gpu_render_draw_shader_uniform "
+                      "-trace enable=imx6_gpu_render_draw_state "
                       "-trace enable=imx6_gpu_render_texture_cache "
                       "-trace enable=imx6_gpu_render_vertex_reuse "
                       "-trace file=%s", trace_path);
@@ -15099,6 +15127,56 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_cmpuint(draw_end_word, <=, command_size / 4);
         command_size = draw_end_word * sizeof(uint32_t);
     }
+    if (gpu_frame695_texture_cache_flush_mode ||
+        gpu_frame695_texture_cache_boundary_mode) {
+        uint32_t texture_test_address =
+            gpu_frame695_texture_cache_boundary_mode ? 0x25000003 :
+                                                       0x25000000;
+        size_t texture_size_writes = 0;
+        size_t texture_address_writes = 0;
+        size_t texture_flush_writes = 0;
+        uint8_t texture[128];
+
+        for (size_t word = 0; word < command_size / sizeof(uint32_t); word++) {
+            uint32_t header = ldl_le_p((uint8_t *)commands + word * 4);
+            uint32_t count, state;
+
+            if ((header & 0x38000000) != 0x08000000) {
+                continue;
+            }
+            count = (header >> 16) & 0x3ff;
+            if (count > command_size / sizeof(uint32_t) - word - 1) {
+                continue;
+            }
+            state = (header & 0xffff) * sizeof(uint32_t);
+            for (uint32_t i = 0; i < count; i++) {
+                uint8_t *value_ptr = (uint8_t *)commands +
+                                     (word + 1 + i) * sizeof(uint32_t);
+                uint32_t offset = state + i * sizeof(uint32_t);
+                uint32_t value = ldl_le_p(value_ptr);
+
+                if (offset == 0x2040 && value == 0x00ad02ad) {
+                    stl_le_p(value_ptr, 0x00080008);
+                    texture_size_writes++;
+                } else if (offset == 0x2400 &&
+                           value >= fixtures[0].test_address &&
+                           value - fixtures[0].test_address <
+                           fixture_sizes[0]) {
+                    stl_le_p(value_ptr, texture_test_address);
+                    texture_address_writes++;
+                } else if (offset == 0x380c && (value & (1U << 2))) {
+                    stl_le_p(value_ptr, value & ~(1U << 2));
+                    texture_flush_writes++;
+                }
+            }
+            word += count;
+        }
+        g_assert_cmpuint(texture_size_writes, >, 0);
+        g_assert_cmpuint(texture_address_writes, >, 0);
+        g_assert_cmpuint(texture_flush_writes, >, 0);
+        memset(texture, 0xff, sizeof(texture));
+        qtest_memwrite(qts, texture_test_address, texture, sizeof(texture));
+    }
     {
         uint8_t event_commands[40];
         size_t event_size = gpu_build_pixel_event(event_commands, 29, 0);
@@ -15206,6 +15284,133 @@ static void test_came_xts7_gpu_frame695_replay(void)
     }
     qtest_memread(qts, 0x2c880000, (uint8_t *)target,
                   TARGET_WORDS * sizeof(*target));
+    if (gpu_frame695_texture_cache_boundary_mode) {
+        size_t changed = 0;
+
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            changed += target[i] != target_initial[i];
+        }
+        g_assert_cmpuint(changed, >, 0);
+        goto frame695_cleanup;
+    }
+    if (gpu_frame695_texture_cache_flush_mode) {
+        enum { TEXTURE_TEST_ADDRESS = 0x25000000 };
+        g_autofree uint8_t *first_surface = g_malloc(TARGET_BYTES);
+        uint8_t texture[128];
+        uint8_t flush_commands[16] = { 0 };
+        uint32_t flush_value = 0x7;
+        size_t flush_size;
+        QTestState *dst;
+        gchar *migration_path = NULL;
+        gchar *migration_uri;
+        int migration_fd;
+
+        memcpy(first_surface, target, TARGET_BYTES);
+        memset(texture, 0, sizeof(texture));
+        qtest_memwrite(qts, TEXTURE_TEST_ADDRESS, texture, sizeof(texture));
+        qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
+        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), ==, 0);
+
+        flush_size = gpu_append_gc880_load_state(
+            flush_commands, 0, 0x380c / 4, 1, false, &flush_value);
+        stl_le_p(flush_commands + flush_size, 2U << 27);
+        flush_size += 8;
+        gpu_submit_gc880_commands(qts, command_address, flush_commands,
+                                  flush_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        command_address + flush_size);
+        qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        g_test_message("submitting cached draw before reset");
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
+        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), !=, 0);
+        memcpy(first_surface, target, TARGET_BYTES);
+
+        /* Verify GPU reset drops the persistent cache entry. */
+        memset(texture, 0xff, sizeof(texture));
+        qtest_memwrite(qts, TEXTURE_TEST_ADDRESS, texture, sizeof(texture));
+        qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
+        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), ==, 0);
+
+        qtest_system_reset(qts);
+        gpu_enable_gc880_clock(qts);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+        qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
+        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), !=, 0);
+        memcpy(first_surface, target, TARGET_BYTES);
+
+        /* Verify migration drops the derived cache but keeps guest RAM. */
+        memset(texture, 0, sizeof(texture));
+        qtest_memwrite(qts, TEXTURE_TEST_ADDRESS, texture, sizeof(texture));
+        qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        command_address + command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
+        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), ==, 0);
+
+        migration_fd = g_file_open_tmp("came-xts7-gpu-migration-XXXXXX",
+                                       &migration_path, NULL);
+        g_assert_cmpint(migration_fd, >=, 0);
+        close(migration_fd);
+        unlink(migration_path);
+        migration_uri = g_strdup_printf("file:%s", migration_path);
+        dst = qtest_initf("-machine came-xts7 -m 512M -display none "
+                          "-incoming defer");
+        pcf8563_migrate(qts, dst, migration_uri);
+        qtest_quit(qts);
+        qts = dst;
+        g_free(migration_uri);
+        unlink(migration_path);
+        g_free(migration_path);
+        gpu_enable_gc880_clock(qts);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+
+        qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        qtest_memwrite(qts, 0x2d000000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        command_address + command_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==,
+                        1U << 29);
+        qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
+        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), !=, 0);
+        goto frame695_cleanup;
+    }
     if (gpu_frame695_vs_uniform_effect_compare) {
         g_free(gpu_frame695_vs_uniform_surface_hash);
         gpu_frame695_vs_uniform_surface_hash =
@@ -16552,6 +16757,25 @@ frame695_cleanup:
         g_strfreev(lines);
         g_assert_true(a8_cache_reused);
     }
+    if (gpu_frame695_texture_cache_flush_mode) {
+        g_assert_nonnull(strstr(trace, "imx6_gpu_render_texture_cache"));
+        g_assert_nonnull(strstr(trace,
+            "texture={config0=0x00083152,config1=0x04321000,size=0x00080008,"));
+        g_assert_nonnull(strstr(trace, "address=0x25000000,translated=1,"));
+        g_free(trace);
+        unlink(trace_path);
+        return;
+    }
+    if (gpu_frame695_texture_cache_boundary_mode) {
+        g_assert_nonnull(strstr(trace,
+            "texture={config0=0x00083152,config1=0x04321000,size=0x00080008,"));
+        g_assert_nonnull(strstr(trace, "address=0x25000003,translated=1,"));
+        g_assert_nonnull(strstr(trace, "format=1 hits="));
+        g_assert_nonnull(strstr(trace, "misses=1"));
+        g_free(trace);
+        unlink(trace_path);
+        return;
+    }
     if (gpu_frame695_captured_vs_range_mode) {
         g_assert_nonnull(strstr(trace,
                                 "stage=0 range=0x00390000 instructions=58"));
@@ -16788,6 +17012,20 @@ static void test_came_xts7_gpu_frame695_texture_cache(void)
     gpu_frame695_texture_cache_mode = true;
     test_came_xts7_gpu_frame695_replay();
     gpu_frame695_texture_cache_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_texture_cache_flush(void)
+{
+    gpu_frame695_texture_cache_flush_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_texture_cache_flush_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_texture_cache_boundary(void)
+{
+    gpu_frame695_texture_cache_boundary_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_texture_cache_boundary_mode = false;
 }
 
 static void test_came_xts7_gpu_frame695_linear_color_target(void)
@@ -22794,6 +23032,10 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_pa_viewport_setup);
     qtest_add_func("came-xts7/gpu-frame695-texture-cache-render",
                    test_came_xts7_gpu_frame695_texture_cache);
+    qtest_add_func("came-xts7/gpu-frame695-texture-cache-flush-render",
+                   test_came_xts7_gpu_frame695_texture_cache_flush);
+    qtest_add_func("came-xts7/gpu-frame695-texture-cache-boundary-render",
+                   test_came_xts7_gpu_frame695_texture_cache_boundary);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-target-render",
                    test_came_xts7_gpu_frame695_linear_color_target);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-depth-disabled-render",
