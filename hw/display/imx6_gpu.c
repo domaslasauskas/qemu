@@ -94,6 +94,10 @@
 #define GPU_FE_3D_GENERIC_ATTRIB_SCALE  0x0780
 #define GPU_FE_3D_DECODE_SELECT         0x0860
 #define GPU_FE_3D_VERTEX_SHADER_SETUP   0x0804
+#define GPU_FE_3D_VERTEX_INPUT_COUNT    0x0808
+#define GPU_FE_3D_VERTEX_INPUT_COUNT_MASK 0x0000000f
+#define GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_TWO 0x00000102
+#define GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_THREE 0x00000103
 #define GPU_FE_3D_VERTEX_INPUT_0        0x0820
 #define GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE 0x00020001
 #define GPU_FE_3D_VERTEX_INPUT_0_UI_VALUE 0x00000001
@@ -1288,8 +1292,10 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
-    case 0x0808:
-        if (value != 0 && value != 0x00000103) {
+    case GPU_FE_3D_VERTEX_INPUT_COUNT:
+        if (value != 0 &&
+            value != GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_TWO &&
+            value != GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_THREE) {
             return false;
         }
         break;
@@ -2380,7 +2386,10 @@ static bool imx6_gpu_render_fetch_vertex(IMX6GPURendererState *s,
                                          IMX6GPUVertex *vertex)
 {
     IMX6GPUVector temps[128] = { 0 };
-    uint32_t input_count = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x808)] & 0xf;
+    uint32_t input_count =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(
+            GPU_FE_3D_VERTEX_INPUT_COUNT)] &
+        GPU_FE_3D_VERTEX_INPUT_COUNT_MASK;
     uint32_t output_count =
         s->state[IMX6_GPU_RENDER_STATE_INDEX(0x804)] & 0x3ff;
     uint32_t i;
@@ -3243,7 +3252,10 @@ static bool imx6_gpu_render_draw_instanced(IMX6GPURendererState *s,
     bool indexed = header & (1U << 20);
     uint32_t index_type = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x648)] & 3;
     uint32_t index_address = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x644)];
-    uint32_t input_count = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x808)] & 0xf;
+    uint32_t input_count =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(
+            GPU_FE_3D_VERTEX_INPUT_COUNT)] &
+        GPU_FE_3D_VERTEX_INPUT_COUNT_MASK;
     uint32_t stream_mask = 0;
     uint32_t last;
     uint32_t raster_vertex_count;
@@ -3848,7 +3860,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 (((state_offset >= 0x5000 && state_offset < 0x6000) ||
                   (state_offset >= 0x7000 && state_offset < 0x8000)) &&
                  count == 1);
-            bool captured_state_808 = state_offset == 0x0808 && count == 3;
+            bool captured_state_808 =
+                state_offset == GPU_FE_3D_VERTEX_INPUT_COUNT && count == 3;
             bool captured_state_1008 = state_offset == 0x1008 && count == 3;
             bool captured_state_c00 = state_offset == 0x0c00 && count == 4;
             bool vertex_uniform_bank =

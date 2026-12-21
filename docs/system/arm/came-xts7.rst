@@ -1703,6 +1703,15 @@ state test rejects a one-bit-corrupted value, and the migration test preserves
 the captured state. The meaning of bit 29, other fill modes, full GPU behavior,
 and a Qt homescreen remain open.
 
+Round 303 accepts the captured GC880 vertex-shader ``INPUT_COUNT=0x102`` and
+uses its documented low four count bits as two active vertex inputs. The
+reserved bits are retained but are not interpreted. The
+``gpu-frame695-captured-vs-input-count`` qtest substitutes this captured state
+in the six setup packets and verifies that the frame695 draw still changes
+guest surface memory, resolves the expected pixels, and reaches FE completion
+and EVENT IRQ. Reset, invalid-neighbor rejection and migration are covered.
+Other input-count encodings remain outside this bounded subset.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
