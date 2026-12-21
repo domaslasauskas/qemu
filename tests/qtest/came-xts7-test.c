@@ -14347,6 +14347,10 @@ static bool gpu_frame695_captured_strided_input_mode;
 static bool gpu_frame695_captured_strided_input_invalid_mode;
 static bool gpu_frame695_captured_strided_input_nop_mode;
 static bool gpu_frame695_captured_vs_range_mode;
+static bool gpu_frame695_captured_vs_uniform_component_mode;
+static bool gpu_frame695_vs_uniform_effect_compare;
+static uint32_t gpu_frame695_captured_vs_uniform_component_value;
+static gchar *gpu_frame695_vs_uniform_surface_hash;
 
 static void test_came_xts7_gpu_frame695_replay(void)
 {
@@ -14413,6 +14417,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
                       "-trace enable=imx6_gpu_render_draw_input "
                       "-trace enable=imx6_gpu_render_draw_stream_capture "
                       "-trace enable=imx6_gpu_render_draw_shader_range "
+                      "-trace enable=imx6_gpu_render_draw_shader_uniform "
                       "-trace enable=imx6_gpu_render_vertex_reuse "
                       "-trace file=%s", trace_path);
     qtest_writel(qts, ANATOP_PLL_USB1,
@@ -14862,6 +14867,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
         if (gpu_frame695_captured_vs_range_mode) {
             state_bytes += 8;
         }
+        if (gpu_frame695_captured_vs_uniform_component_mode) {
+            state_bytes += 24;
+        }
         if (gpu_frame695_captured_hdepth_control_mode) {
             state_bytes += 8;
         }
@@ -15025,6 +15033,23 @@ static void test_came_xts7_gpu_frame695_replay(void)
                 0x085c / 4, 1, false, &captured_vs_range);
             inserted_state_words += 2;
         }
+        if (gpu_frame695_captured_vs_uniform_component_mode) {
+            const uint32_t captured_uniform_zero = 0;
+            const uint32_t captured_uniform_one = 0x3f800000;
+            const uint32_t captured_uniform_component =
+                gpu_frame695_captured_vs_uniform_component_value;
+
+            state_size = gpu_append_gc880_load_state(
+                (uint8_t *)commands + insert_offset, state_size,
+                0x5000 / 4, 1, false, &captured_uniform_component);
+            state_size = gpu_append_gc880_load_state(
+                (uint8_t *)commands + insert_offset, state_size,
+                0x5068 / 4, 1, false, &captured_uniform_zero);
+            state_size = gpu_append_gc880_load_state(
+                (uint8_t *)commands + insert_offset, state_size,
+                0x506c / 4, 1, false, &captured_uniform_one);
+            inserted_state_words += 6;
+        }
         if (gpu_frame695_pixel_uniform_mode) {
             const uint32_t initial_uniform[4] = {
                 0x3e800000, 0x3f000000, 0x3e800000, 0x3f800000,
@@ -15179,6 +15204,13 @@ static void test_came_xts7_gpu_frame695_replay(void)
     }
     qtest_memread(qts, 0x2c880000, (uint8_t *)target,
                   TARGET_WORDS * sizeof(*target));
+    if (gpu_frame695_vs_uniform_effect_compare) {
+        g_free(gpu_frame695_vs_uniform_surface_hash);
+        gpu_frame695_vs_uniform_surface_hash =
+            g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+                                        (const guchar *)target,
+                                        TARGET_WORDS * sizeof(*target));
+    }
     for (size_t i = 0; i < TARGET_WORDS; i++) {
         changed_surface_words += target[i] != target_initial[i];
     }
@@ -15523,6 +15555,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
     }
     if (!gpu_frame695_captured_depth_mode &&
         !gpu_frame695_captured_vs_input_route_mode &&
+        !gpu_frame695_captured_vs_uniform_component_mode &&
         !gpu_frame695_stride8_mode) {
         g_test_message("pipe color target=%08x decoy=%08x changed=%zu "
                        "error=%zu max=%u at=%u,%u channel=%zu actual=%u "
@@ -16862,6 +16895,7 @@ static void test_came_xts7_gpu_frame695_clear_modes(void)
     gpu_frame695_captured_strided_input_invalid_mode = false;
     gpu_frame695_captured_strided_input_nop_mode = false;
     gpu_frame695_captured_vs_range_mode = false;
+    gpu_frame695_captured_vs_uniform_component_mode = false;
 }
 
 static void test_came_xts7_gpu_frame695_captured_strided_input(void)
@@ -16912,6 +16946,31 @@ static void test_came_xts7_gpu_frame695_captured_vs_range(void)
     gpu_frame695_captured_hdepth_control_mode = false;
     gpu_frame695_depth_disabled_mode = false;
     gpu_frame695_linear_color_target_mode = false;
+    test_came_xts7_gpu_frame695_clear_modes();
+}
+
+static void test_came_xts7_gpu_frame695_captured_vs_uniform_component(void)
+{
+    g_autofree gchar *baseline_hash = NULL;
+
+    test_came_xts7_gpu_frame695_clear_modes();
+    gpu_frame695_vs_uniform_effect_compare = true;
+    gpu_frame695_captured_vs_uniform_component_mode = true;
+    gpu_frame695_captured_vs_uniform_component_value = 0x3abf5892;
+    test_came_xts7_gpu_frame695_replay();
+    g_assert_nonnull(gpu_frame695_vs_uniform_surface_hash);
+    baseline_hash = g_strdup(gpu_frame695_vs_uniform_surface_hash);
+    gpu_frame695_captured_vs_uniform_component_value = 0x3bbf5892;
+    test_came_xts7_gpu_frame695_replay();
+    g_assert_nonnull(gpu_frame695_vs_uniform_surface_hash);
+    g_assert_cmpstr(gpu_frame695_vs_uniform_surface_hash, !=, baseline_hash);
+    g_test_message("vertex scalar uniform changes guest surface: "
+                   "0x3bbf5892, sha256=%s",
+                   gpu_frame695_vs_uniform_surface_hash);
+    g_clear_pointer(&gpu_frame695_vs_uniform_surface_hash, g_free);
+    gpu_frame695_captured_vs_uniform_component_value = 0;
+    gpu_frame695_captured_vs_uniform_component_mode = false;
+    gpu_frame695_vs_uniform_effect_compare = false;
     test_came_xts7_gpu_frame695_clear_modes();
 }
 
@@ -17010,7 +17069,7 @@ static void test_came_xts7_gpu_3d_vs_uniform_fe(void)
         { 0x3d000000, 4, 5, 6 },
     };
     const uint32_t uniform_offsets[] = { 0x5000, 0x5010, 0x5ff0 };
-    uint8_t commands[96] = { 0 };
+    uint8_t commands[128] = { 0 };
     size_t command_size = 0;
     QTestState *qts;
     int fd;
@@ -17034,6 +17093,12 @@ static void test_came_xts7_gpu_3d_vs_uniform_fe(void)
             commands, command_size, uniform_offsets[i] / 4, 4, false,
             uniforms[i]);
     }
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x5068 / 4, 1, false,
+                                                &scalar_zero);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x506c / 4, 1, false,
+                                                &invalid_uniform_scalar);
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0x5040 / 4, 1, false,
                                                 &scalar_zero);
@@ -17080,7 +17145,7 @@ static void test_came_xts7_gpu_3d_vs_uniform_fe(void)
     qtest_system_reset(qts);
     memset(commands, 0, sizeof(commands));
     command_size = gpu_append_gc880_load_state(commands, 0,
-                                                0x5004 / 4, 1, false,
+                                                0x6000 / 4, 1, false,
                                                 &invalid_uniform_scalar);
     command_size = gpu_append_gc880_load_state(commands, command_size,
                                                 0xe01, 1, false, &event);
@@ -17104,6 +17169,10 @@ static void test_came_xts7_gpu_3d_vs_uniform_fe(void)
                             "write offset 0x5ffc value 0x00000006"));
     g_assert_nonnull(strstr(trace,
                             "write offset 0x5040 value 0x00000000"));
+    g_assert_nonnull(strstr(trace,
+                            "write offset 0x5068 value 0x00000000"));
+    g_assert_nonnull(strstr(trace,
+                            "write offset 0x506c value 0x3f800000"));
     g_free(trace);
     unlink(trace_path);
     g_free(trace_path);
@@ -21775,6 +21844,8 @@ static void test_came_xts7_gpu_migration(void)
     const uint32_t gc880_vs_uniforms[] = {
         0x3f800000, 0x40000000, 0x40400000, 0x40800000,
     };
+    const uint32_t gc880_vs_uniform_zero = 0;
+    const uint32_t gc880_vs_uniform_one = 0x3f800000;
     const uint32_t gc880_ps_uniform = 0x3f7f667a;
     const uint32_t gc880_fe2vs_state[] = {
         0x08002008, 0x0c088001, 0x140c2088, 0x04001188,
@@ -21916,6 +21987,12 @@ static void test_came_xts7_gpu_migration(void)
         gc880_commands, gc880_command_size, 0x5000 / 4,
         ARRAY_SIZE(gc880_vs_uniforms), false,
         gc880_vs_uniforms);
+    gc880_command_size = gpu_append_gc880_load_state(
+        gc880_commands, gc880_command_size, 0x5068 / 4, 1, false,
+        &gc880_vs_uniform_zero);
+    gc880_command_size = gpu_append_gc880_load_state(
+        gc880_commands, gc880_command_size, 0x506c / 4, 1, false,
+        &gc880_vs_uniform_one);
     gc880_command_size = gpu_append_gc880_load_state(
         gc880_commands, gc880_command_size, 0x7000 / 4, 1, false,
         &gc880_ps_uniform);
@@ -22706,6 +22783,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_captured_four_input);
     qtest_add_func("came-xts7/gpu-frame695-captured-vs-range",
                    test_came_xts7_gpu_frame695_captured_vs_range);
+    qtest_add_func("came-xts7/gpu-frame695-captured-vs-uniform-component",
+                   test_came_xts7_gpu_frame695_captured_vs_uniform_component);
     qtest_add_func("came-xts7/gpu-frame695-captured-strided-input-reject",
                    test_came_xts7_gpu_frame695_captured_strided_input_reject);
     qtest_add_func("came-xts7/gpu-frame695-captured-strided-input-nop",

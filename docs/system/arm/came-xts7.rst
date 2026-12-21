@@ -214,6 +214,15 @@ The machine-specific connections are:
   memory evidence, not host scanout or physical pixel parity, and the Qt home
   screen is not verified. Other shader programs and general GC880 behavior
   remain unsupported.
+  The firmware trace records writes to vertex uniform words ``0x5068`` and
+  ``0x506c`` before later GPU state that the current model does not yet
+  support. A frame695-derived qtest submits those writes before a captured
+  textured indexed draw and checks guest-memory surface effects and FE/EVENT
+  completion in both runs. It varies only shader-used vertex uniform word
+  ``0x5000`` and compares the surfaces; the changed output proves the
+  bounded interpreter consumes scalar vertex uniform state. The trace and
+  qtest do not establish that the target shader reads ``0x5068`` or ``0x506c``.
+  General shader and Qt home-screen support remain unsupported.
   See `Etnaviv's GC state map
   <https://github.com/prothesman/VivanteGPU/blob/master/rnndb/state_3d.xml>`_.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet

@@ -1056,11 +1056,12 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
             offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
                      GPU_FE_3D_VERTEX_UNIFORMS_SIZE;
+        bool captured_uniform_scalar = vertex_uniform_scalar &&
+            offset >= GPU_FE_3D_VERTEX_UNIFORMS_BASE &&
+            offset < GPU_FE_3D_VERTEX_UNIFORMS_BASE +
+                     GPU_FE_3D_VERTEX_UNIFORMS_SIZE;
         bool pixel_uniform_scalar = vertex_uniform_scalar &&
             offset >= 0x7000 && offset < 0x8000;
-        bool captured_uniform_scalar = vertex_uniform_scalar &&
-            offset >= 0x5040 && offset < 0x5050;
-
         if ((!shader_context && !uniform_context) ||
             (!shader_context && !vertex_uniform &&
              !(uniform_context && !vertex_uniform_scalar) && value != 0 &&
