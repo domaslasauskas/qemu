@@ -1712,6 +1712,21 @@ guest surface memory, resolves the expected pixels, and reaches FE completion
 and EVENT IRQ. Reset, invalid-neighbor rejection and migration are covered.
 Other input-count encodings remain outside this bounded subset.
 
+Round 304 applies the GC880 vertex and pixel ``TEMP_REGISTER_CONTROL.NUM_TEMPS``
+values to the existing shader interpreter. The frame695 fixture's vertex
+shader writes temporary register 3 and its captured allocation is 4; it stays
+the successful reference for surface output, resolve, FE completion and EVENT
+IRQ. The test also replays the same command with vertex allocation 2 and checks
+that the out-of-range temporary use is rejected before render work. The command
+separately materializes its color-clear state, which may change the surface
+even when the draw is rejected. This fixture is not the target's shader. The
+actual firmware writes
+``0x080c = 2`` after its two-input state; the diagnostic replay determines
+whether its following shader setup advances. The pixel shader's captured
+allocation is 2 and continues through the color path. Only temporary-register
+accesses within the implemented GC880 shader subset are modeled; other shader
+instructions and complete pipeline behavior remain unsupported.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
