@@ -235,6 +235,10 @@
 #define GPU_2D_SRC_CONFIG            0x120c
 #define GPU_2D_SRC_ORIGIN            0x1210
 #define GPU_2D_SRC_COLOR_BG          0x1218
+#define GPU_2D_UPLANE_ADDRESS        0x1284
+#define GPU_2D_UPLANE_STRIDE         0x1288
+#define GPU_2D_VPLANE_ADDRESS        0x128c
+#define GPU_2D_VPLANE_STRIDE         0x1290
 #define GPU_2D_DEST_COLOR_KEY        0x12c4
 #define GPU_2D_PE_TRANSPARENCY       0x12d4
 #define GPU_2D_SRC_COLOR_KEY_HIGH    0x12dc
@@ -263,6 +267,7 @@
 #define GPU_2D_CLEAR_PIXEL_LOW       0x1270
 #define GPU_2D_CLEAR_PIXEL_HIGH      0x1274
 #define GPU_2D_ALPHA_CONTROL         0x127c
+#define GPU_2D_PE_CONTROL            0x12d8
 #define GPU_2D_FORMAT_MASK           0x1f
 #define GPU_2D_SRC_FORMAT_MASK       0x0f
 #define GPU_2D_PE_SRC_TRANSPARENCY_MASK 0x3
@@ -274,6 +279,7 @@
 #define GPU_2D_FORMAT_R5G6B5         4
 #define GPU_2D_FORMAT_X8R8G8B8       5
 #define GPU_2D_FORMAT_A8R8G8B8       6
+#define GPU_2D_FORMAT_YV12            15
 #define GPU_2D_FORMAT_YUY2            7
 #define GPU_2D_FORMAT_UYVY            8
 #define GPU_2D_COMMAND_SHIFT         12
@@ -5482,12 +5488,34 @@ static int16_t imx6_gpu_filter_coefficient(const uint32_t *regs,
     return (int16_t)(word >> ((index & 1) * 16));
 }
 
+static uint32_t imx6_gpu_yuv601_to_argb(uint8_t y, uint8_t u, uint8_t v)
+{
+    int a, b, c;
+    int r, g, blue;
+
+    a = CLAMP(y, 16, 235) - 16;
+    b = CLAMP(u, 16, 240) - 128;
+    c = CLAMP(v, 16, 240) - 128;
+    r = CLAMP((298 * a + 410 * c + 128) >> 8, 0, 255);
+    g = CLAMP((298 * a - 101 * b - 209 * c + 128) >> 8, 0, 255);
+    blue = CLAMP((298 * a + 519 * b + 128) >> 8, 0, 255);
+
+    return 0xff000000 | (r << 16) | (g << 8) | blue;
+}
+
 static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
 {
     IMX6GPUState *s = core->parent;
     uint32_t *regs = s->regs[core->index];
     uint32_t src = regs[GPU_2D_SRC_ADDRESS / 4];
     uint32_t src_stride = regs[GPU_2D_SRC_STRIDE / 4];
+    uint32_t uplane = regs[GPU_2D_UPLANE_ADDRESS / 4];
+    uint32_t u_stride = regs[GPU_2D_UPLANE_STRIDE / 4];
+    uint32_t vplane = regs[GPU_2D_VPLANE_ADDRESS / 4];
+    uint32_t v_stride = regs[GPU_2D_VPLANE_STRIDE / 4];
+    uint32_t src_config = regs[GPU_2D_SRC_CONFIG / 4];
+    uint32_t source_format = (src_config >> 24) & 0x1f;
+    bool yv12 = source_format == GPU_2D_FORMAT_YV12;
     uint32_t dest = regs[GPU_2D_DEST_ADDRESS / 4];
     uint32_t dest_stride = regs[GPU_2D_DEST_STRIDE / 4];
     uint32_t src_low = regs[GPU_2D_VR_SOURCE_IMAGE_LOW / 4];
@@ -5505,9 +5533,11 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
     uint32_t target_top = target_low >> 16;
     uint32_t target_right = target_high & 0xffff;
     uint32_t target_bottom = target_high >> 16;
-    uint32_t src_row_pixels = src_stride / 4;
+    uint32_t src_row_pixels = yv12 ? src_stride : src_stride / 4;
     uint32_t dest_row_pixels = dest_stride / 4;
     uint64_t width, height, total_pixels, src_min, src_max;
+    uint64_t u_min = UINT64_MAX, u_max = 0;
+    uint64_t v_min = UINT64_MAX, v_max = 0;
     uint64_t dest_min, dest_max, bytes;
     uint32_t *pixels;
     uint32_t y;
@@ -5517,16 +5547,24 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
         regs[GPU_2D_DEST_CONFIG / 4] !=
             ((GPU_2D_HOR_FILTER_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
              GPU_2D_FORMAT_A8R8G8B8) ||
-        regs[GPU_2D_SRC_CONFIG / 4] != GPU_2D_FORMAT_A8R8G8B8 ||
+        (yv12 ? (src_config != ((GPU_2D_FORMAT_YV12 << 24) |
+                                GPU_2D_FORMAT_YV12) ||
+                 regs[GPU_2D_PE_CONTROL / 4] != 0 || !uplane || !vplane ||
+                 !u_stride || !v_stride || u_stride > 0x3ffff ||
+                 v_stride > 0x3ffff ||
+                 ((src_right + 1) / 2) > u_stride ||
+                 ((src_right + 1) / 2) > v_stride) :
+                (src_config != GPU_2D_FORMAT_A8R8G8B8)) ||
         regs[GPU_2D_ROP / 4] != GPU_2D_HOR_FILTER_ROP ||
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
         regs[GPU_2D_PE_TRANSPARENCY / 4] ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_VR_CONFIG_EX / 4] ||
-        !src_stride || src_stride > 0x3ffff || (src_stride & 3) ||
+        !src_stride || src_stride > 0x3ffff || (!yv12 && (src_stride & 3)) ||
         !dest_stride || dest_stride > 0x3ffff || (dest_stride & 3) ||
-        (src & 3) || (dest & 3) || (factor & 0x80000000) || !factor ||
+        (src & 3) || (dest & 3) || (yv12 && ((uplane | vplane) & 3)) ||
+        (factor & 0x80000000) || !factor ||
         src_left >= src_right || src_top >= src_bottom ||
         target_left >= target_right || target_top >= target_bottom ||
         (origin_y & 0xffff) ||
@@ -5580,8 +5618,10 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
                               "imx6-gpu: GC320 horizontal filter tap exceeds source window\n");
                 return false;
             }
-            first_addr = (uint64_t)src + source_y * src_stride + first * 4;
-            last_addr = (uint64_t)src + source_y * src_stride + (last + 1) * 4;
+            first_addr = (uint64_t)src + source_y * src_stride +
+                         (yv12 ? first : first * 4);
+            last_addr = (uint64_t)src + source_y * src_stride +
+                        (yv12 ? last + 1 : (last + 1) * 4);
             if (last_addr > (uint64_t)UINT32_MAX + 1) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: GC320 horizontal filter source wraps\n");
@@ -5589,6 +5629,30 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
             }
             src_min = MIN(src_min, first_addr);
             src_max = MAX(src_max, last_addr);
+            if (yv12) {
+                uint64_t uv_y = source_y >> 1;
+                uint64_t uv_first = first >> 1;
+                uint64_t uv_last = (last >> 1) + 1;
+                uint64_t u_first_addr = (uint64_t)uplane +
+                                        uv_y * u_stride + uv_first;
+                uint64_t u_last_addr = (uint64_t)uplane +
+                                       uv_y * u_stride + uv_last;
+                uint64_t v_first_addr = (uint64_t)vplane +
+                                        uv_y * v_stride + uv_first;
+                uint64_t v_last_addr = (uint64_t)vplane +
+                                       uv_y * v_stride + uv_last;
+
+                if (u_last_addr > (uint64_t)UINT32_MAX + 1 ||
+                    v_last_addr > (uint64_t)UINT32_MAX + 1) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 YV12 plane wraps\n");
+                    return false;
+                }
+                u_min = MIN(u_min, u_first_addr);
+                u_max = MAX(u_max, u_last_addr);
+                v_min = MIN(v_min, v_first_addr);
+                v_max = MAX(v_max, v_last_addr);
+            }
         }
     }
 
@@ -5596,7 +5660,9 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
                (uint64_t)target_left * 4;
     dest_max = (uint64_t)dest + (uint64_t)(target_bottom - 1) * dest_stride +
                (uint64_t)target_right * 4;
-    if (src_min < dest_max && dest_min < src_max) {
+    if ((src_min < dest_max && dest_min < src_max) ||
+        (yv12 && ((u_min < dest_max && dest_min < u_max) ||
+                  (v_min < dest_max && dest_min < v_max)))) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: overlapping GC320 horizontal filter surfaces unsupported\n");
         return false;
@@ -5617,9 +5683,10 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
             unsigned int tap;
 
             for (tap = 0; tap < GPU_2D_FILTER_KERNEL_TAPS; tap++) {
+                uint64_t sample_x = center + tap - 4;
                 uint64_t pixel_addr = (uint64_t)src + source_y * src_stride +
-                                      (center + tap - 4) * 4;
-                uint8_t raw[sizeof(uint32_t)];
+                                      (yv12 ? sample_x : sample_x * 4);
+                uint8_t raw[sizeof(uint32_t)] = { 0 };
                 uint32_t pixel;
                 int16_t coefficient = imx6_gpu_filter_coefficient(regs,
                                                                   phase, tap);
@@ -5627,13 +5694,37 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
 
                 if (address_space_read(&address_space_memory, pixel_addr,
                                        MEMTXATTRS_UNSPECIFIED,
-                                       raw, sizeof(raw)) != MEMTX_OK) {
+                                       raw, yv12 ? 1 : sizeof(raw)) !=
+                    MEMTX_OK) {
                     qemu_log_mask(LOG_GUEST_ERROR,
                                   "imx6-gpu: horizontal filter source read failed\n");
                     g_free(pixels);
                     return false;
                 }
-                pixel = ldl_le_p(raw);
+                if (yv12) {
+                    uint8_t u, v;
+                    uint64_t chroma_x = sample_x >> 1;
+                    uint64_t chroma_y = source_y >> 1;
+
+                    if (address_space_read(&address_space_memory,
+                                           (uint64_t)uplane +
+                                           chroma_y * u_stride + chroma_x,
+                                           MEMTXATTRS_UNSPECIFIED, &u, 1) !=
+                            MEMTX_OK ||
+                        address_space_read(&address_space_memory,
+                                           (uint64_t)vplane +
+                                           chroma_y * v_stride + chroma_x,
+                                           MEMTXATTRS_UNSPECIFIED, &v, 1) !=
+                            MEMTX_OK) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: YV12 chroma read failed\n");
+                        g_free(pixels);
+                        return false;
+                    }
+                    pixel = imx6_gpu_yuv601_to_argb(raw[0], u, v);
+                } else {
+                    pixel = ldl_le_p(raw);
+                }
                 for (channel = 0; channel < 4; channel++) {
                     accum[channel] +=
                         ((pixel >> (channel * 8)) & 0xff) * coefficient;

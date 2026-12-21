@@ -2036,11 +2036,22 @@ FE completion and EVENT 5 acknowledgement, kernel-table migration and reuse,
 reset retention, and no-write/no-IRQ rejection for an out-of-window tap span,
 phase 24, and a non-unity horizontal factor. Mirrored phases 17–31 remain
 unsupported because the available sources do not establish their tap
-anchoring. One-pass filtering, YUV conversion, other formats, tiling, rotation,
+anchoring. One-pass filtering, other formats, tiling, rotation,
 blending, asynchronous execution,
 and XTS proprietary stream compatibility remain unsupported. These are
 source-derived protocol fixtures; they do not demonstrate that the target
 submitted these filter commands. Full GC320 behavior and AC5 remain open.
+Round 326 adds bounded YV12 4:2:0 source input to the horizontal filter, with
+Y/V/U planes, subsampled chroma and the reference manual's limited-range BT.601
+conversion to A8R8G8B8 before the filter kernel. Its fixture checks complete
+guarded output, FE completion/EVENT 5, kernel-table migration/reuse, reset
+retention, and pre-effect rejection for a wrapping V-plane address and
+unsupported BT.709 state. This is a source-derived format test, not an XTS7
+capture. Other planar/packed YUV formats, BT.709 and YUV output remain
+unsupported. The fixture maps YV12 planes according to the named UPLANE and
+VPLANE registers plus the Linux format order. The Etnaviv example appears to
+assign those addresses in the reverse order, so its plane writes do not
+validate the fixture's mapping; no physical XTS7 submission has been captured.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
