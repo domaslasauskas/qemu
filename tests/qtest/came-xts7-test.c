@@ -14379,6 +14379,8 @@ static bool gpu_frame695_texture_cache_mode;
 static bool gpu_frame695_texture_cache_flush_mode;
 static bool gpu_frame695_texture_cache_boundary_mode;
 static bool gpu_frame695_fragment_cache_mode;
+static bool gpu_frame695_shared_shader_buffer_mode;
+static bool gpu_frame695_shader_buffer_overflow_mode;
 static bool gpu_frame695_captured_3838_state_mode;
 static bool gpu_frame695_occlusion_query_mode;
 static bool gpu_frame695_vs_uniform_effect_compare;
@@ -14909,6 +14911,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
         }
         if (gpu_frame695_pixel_uniform_mode) {
             state_bytes += 88;
+            if (gpu_frame695_shared_shader_buffer_mode) {
+                state_bytes += 28 * sizeof(uint32_t);
+            }
         }
 
         if (gpu_frame695_captured_viewport_xy_mode ||
@@ -15132,13 +15137,18 @@ static void test_came_xts7_gpu_frame695_replay(void)
             };
             const uint32_t captured_uniform = 0x3f7f667a;
             const uint32_t pixel_shader_state[4] = { 0, 0, 2, 0 };
-            const uint32_t pixel_shader_range = 0x01ff01ff;
+            const uint32_t pixel_shader_range =
+                gpu_frame695_shader_buffer_overflow_mode ?
+                0x02000200 :
+                gpu_frame695_shared_shader_buffer_mode ?
+                0x01ff01f8 : 0x01ff01ff;
             const uint32_t pixel_shader_mov[4] = {
                 9 | (1U << 12) | (0xfU << 23),
                 0,
                 0,
                 (2U << 28) | (0xe4U << 14) | (1U << 3),
             };
+            uint32_t pixel_shader_program[8 * 4] = { 0 };
 
             state_size = gpu_append_gc880_load_state(
                 (uint8_t *)commands + insert_offset, state_size,
@@ -15154,10 +15164,20 @@ static void test_came_xts7_gpu_frame695_replay(void)
             state_size = gpu_append_gc880_load_state(
                 (uint8_t *)commands + insert_offset, state_size,
                 0x101c / 4, 1, false, &pixel_shader_range);
-            state_size = gpu_append_gc880_load_state(
-                (uint8_t *)commands + insert_offset, state_size,
-                0xdff0 / 4, ARRAY_SIZE(pixel_shader_mov), false,
-                pixel_shader_mov);
+            if (gpu_frame695_shared_shader_buffer_mode) {
+                memcpy(&pixel_shader_program[ARRAY_SIZE(pixel_shader_program) -
+                                             ARRAY_SIZE(pixel_shader_mov)],
+                       pixel_shader_mov, sizeof(pixel_shader_mov));
+                state_size = gpu_append_gc880_load_state(
+                    (uint8_t *)commands + insert_offset, state_size,
+                    0xdf80 / 4, ARRAY_SIZE(pixel_shader_program), false,
+                    pixel_shader_program);
+            } else {
+                state_size = gpu_append_gc880_load_state(
+                    (uint8_t *)commands + insert_offset, state_size,
+                    0xdff0 / 4, ARRAY_SIZE(pixel_shader_mov), false,
+                    pixel_shader_mov);
+            }
             inserted_state_words += state_size / sizeof(uint32_t);
         }
         g_assert_cmpuint(state_size, ==, state_bytes);
@@ -15292,6 +15312,21 @@ static void test_came_xts7_gpu_frame695_replay(void)
                  0x00010000 | (command_size / 8));
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x654), ==,
                     command_address);
+    if (gpu_frame695_shader_buffer_overflow_mode) {
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x664), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 9));
+        qtest_system_reset(qts);
+        qtest_quit(qts);
+        g_free(target);
+        g_free(color_decoy);
+        g_free(depth_target);
+        g_free(depth_decoy);
+        g_free(commands);
+        g_free(before);
+        g_free(after);
+        unlink(trace_path);
+        return;
+    }
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x664), ==,
                     command_address + command_size);
     if (gpu_frame695_occlusion_query_mode) {
@@ -17139,6 +17174,10 @@ frame695_cleanup:
         g_assert_nonnull(strstr(trace,
                                 "stage=0 range=0x00390000 instructions=58"));
     }
+    if (gpu_frame695_shared_shader_buffer_mode) {
+        g_assert_nonnull(strstr(trace,
+                                "stage=1 range=0x01ff01f8 instructions=8"));
+    }
     if (gpu_frame695_captured_strided_input_invalid_mode ||
         gpu_frame695_captured_strided_input_nop_mode) {
         g_autofree gchar *surface_sha256 = g_compute_checksum_for_data(
@@ -17315,6 +17354,24 @@ static void test_came_xts7_gpu_frame695_pixel_uniform(void)
 {
     gpu_frame695_pixel_uniform_mode = true;
     test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_pixel_uniform_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_shared_shader_buffer(void)
+{
+    gpu_frame695_pixel_uniform_mode = true;
+    gpu_frame695_shared_shader_buffer_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_shared_shader_buffer_mode = false;
+    gpu_frame695_pixel_uniform_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_shader_buffer_overflow(void)
+{
+    gpu_frame695_pixel_uniform_mode = true;
+    gpu_frame695_shader_buffer_overflow_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_shader_buffer_overflow_mode = false;
     gpu_frame695_pixel_uniform_mode = false;
 }
 
@@ -23504,6 +23561,10 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_vertex_reuse_fan);
     qtest_add_func("came-xts7/gpu-frame695-pixel-uniform",
                    test_came_xts7_gpu_frame695_pixel_uniform);
+    qtest_add_func("came-xts7/gpu-frame695-shared-shader-buffer",
+                   test_came_xts7_gpu_frame695_shared_shader_buffer);
+    qtest_add_func("came-xts7/gpu-frame695-shader-buffer-overflow",
+                   test_came_xts7_gpu_frame695_shader_buffer_overflow);
     qtest_add_func("came-xts7/gpu-frame695-stride8-render",
                    test_came_xts7_gpu_frame695_stride8_replay);
     qtest_add_func("came-xts7/gpu-frame695-captured-depth-render",

@@ -214,6 +214,17 @@ The machine-specific connections are:
   memory evidence, not host scanout or physical pixel parity, and the Qt home
   screen is not verified. Other shader programs and general GC880 behavior
   remain unsupported.
+  Round 322 uses the GC880 Rev. 5106 shared 512-instruction shader store
+  documented in NXP's *i.MX Graphics User's Guide*, Rev. 11.1, Section 5.6,
+  Table 27, page 62 (``https://www.nxp.com/docs/en/user-guide/UG10159.pdf``).
+  The bounded interpreter
+  now rejects shader ranges whose inclusive end exceeds instruction 511. A
+  frame695-derived qtest runs the captured pixel-shader range 504--511 after
+  the lower vertex-shader range and verifies the expected guest color writes,
+  FE/EVENT completion and reset. A companion qtest submits a range starting at
+  512 and verifies that the FE stops without advancing its completion pointer
+  or raising the EVENT IRQ. Other instruction encodings and full GC880 shader
+  behavior remain unsupported.
   The firmware trace records writes to vertex uniform words ``0x5068`` and
   ``0x506c`` before later GPU state that the current model does not yet
   support. A frame695-derived qtest submits those writes before a captured

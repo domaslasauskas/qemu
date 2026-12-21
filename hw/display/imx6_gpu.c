@@ -154,6 +154,7 @@
 #define GPU_FE_3D_THREAD_WALKER_EXTRA  0x0924
 #define GPU_FE_3D_SHADER_PC_STATE      0x085c
 #define GPU_FE_3D_SHADER_INSN_PC_STATE 0x101c
+#define GPU_FE_3D_SHADER_INSTRUCTION_COUNT 512
 #define GPU_FE_3D_SHADER_CONTEXT_BASE  0xc000
 #define GPU_FE_3D_SHADER_CONTEXT_COUNT 1024
 #define GPU_FE_3D_SHADER_CONTEXT_BLOCKS 2
@@ -1339,12 +1340,12 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
 
             /*
              * GC880 RANGE selects an inclusive vertex-shader instruction
-             * interval. Bound it to the interpreter's 1024-instruction
+             * interval. Bound it to the shared 512-instruction
              * instruction store and reject reversed intervals. This also
              * accepts the captured firmware range 0x00390000 (instructions
              * 0 through 57).
              */
-            if (last >= 1024 || first > last) {
+            if (last >= GPU_FE_3D_SHADER_INSTRUCTION_COUNT || first > last) {
                 return false;
             }
         } else if (value != 0 && value != 0x11) {
@@ -1352,9 +1353,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_SHADER_INSN_PC_STATE:
-        if (value != 0x100 &&
-            (value & 0xffffff00) != 0x01ff0100) {
-            return false;
+        if (value != 0x100) {
+            uint32_t first = value & 0xffff;
+            uint32_t last = value >> 16;
+
+            if (first > last ||
+                last >= GPU_FE_3D_SHADER_INSTRUCTION_COUNT) {
+                return false;
+            }
         }
         break;
     case GPU_FE_3D_COLOR_AUTO_DISABLE_COUNT:
@@ -2505,7 +2511,8 @@ static bool imx6_gpu_render_shader_run(IMX6GPURendererState *s,
         temp_control_offset)] & temp_count_mask;
     unsigned steps = 0;
 
-    if (!temp_count || end >= 1024 || pc > end) {
+    if (!temp_count || end >= GPU_FE_3D_SHADER_INSTRUCTION_COUNT ||
+        pc > end) {
         return false;
     }
     while (pc <= end && steps++ < 4096) {
