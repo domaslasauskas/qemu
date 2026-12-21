@@ -2027,14 +2027,20 @@ writing destination pixels, then signals completion through FE EVENT 5. Its
 deterministic Etnaviv-derived fixture compares every output pixel and guard
 byte for a phase-8 asymmetric kernel, checks FE completion and IRQ
 acknowledgement, migrates and reuses the programmed coefficient table, retains
-framebuffer contents across reset, and
-rejects a source window too small for the taps before output or event
-completion. Mirrored phases 17–31 are rejected because the available sources
-do not establish their tap anchoring. Vertical and one-pass filtering, YUV
-conversion, other formats, tiling, rotation, blending, asynchronous execution,
-and XTS proprietary stream compatibility remain unsupported. This is
-source-derived protocol evidence; it does not demonstrate that the target
-submitted this filter command. Full GC320 behavior and AC5 remain open.
+framebuffer contents across reset, and rejects a source window too small for
+the taps before output or event completion. Round 325 adds a bounded vertical
+``VER_FILTER_BLT`` pass using the 15.16 vertical factor, VR source and target
+windows, and the same stored phases 0–16. Its deterministic Etnaviv-derived
+fixture checks every output pixel and guard for an asymmetric phase-8 kernel,
+FE completion and EVENT 5 acknowledgement, kernel-table migration and reuse,
+reset retention, and no-write/no-IRQ rejection for an out-of-window tap span,
+phase 24, and a non-unity horizontal factor. Mirrored phases 17–31 remain
+unsupported because the available sources do not establish their tap
+anchoring. One-pass filtering, YUV conversion, other formats, tiling, rotation,
+blending, asynchronous execution,
+and XTS proprietary stream compatibility remain unsupported. These are
+source-derived protocol fixtures; they do not demonstrate that the target
+submitted these filter commands. Full GC320 behavior and AC5 remain open.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

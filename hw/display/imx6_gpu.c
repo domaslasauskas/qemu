@@ -283,6 +283,7 @@
 #define GPU_2D_BIT_BLT_COMMAND       2
 #define GPU_2D_STRETCH_BLT_COMMAND   4
 #define GPU_2D_HOR_FILTER_BLT_COMMAND 5
+#define GPU_2D_VER_FILTER_BLT_COMMAND 6
 #define GPU_2D_HOR_FILTER_ROP        0x0030cccc
 #define GPU_2D_ROP2_PATTERN_COPY     0x0c
 #define GPU_2D_ROP2_SOURCE_COPY      ((1U << 20) | 0x0c)
@@ -5670,6 +5671,197 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
     return true;
 }
 
+static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t *regs = s->regs[core->index];
+    uint32_t src = regs[GPU_2D_SRC_ADDRESS / 4];
+    uint32_t src_stride = regs[GPU_2D_SRC_STRIDE / 4];
+    uint32_t dest = regs[GPU_2D_DEST_ADDRESS / 4];
+    uint32_t dest_stride = regs[GPU_2D_DEST_STRIDE / 4];
+    uint32_t src_low = regs[GPU_2D_VR_SOURCE_IMAGE_LOW / 4];
+    uint32_t src_high = regs[GPU_2D_VR_SOURCE_IMAGE_HIGH / 4];
+    uint32_t origin_x = regs[GPU_2D_VR_SOURCE_ORIGIN_LOW / 4];
+    uint32_t origin_y = regs[GPU_2D_VR_SOURCE_ORIGIN_HIGH / 4];
+    uint32_t target_low = regs[GPU_2D_VR_TARGET_WINDOW_LOW / 4];
+    uint32_t target_high = regs[GPU_2D_VR_TARGET_WINDOW_HIGH / 4];
+    uint32_t factor_x = regs[GPU_2D_STRETCH_FACTOR_LOW / 4];
+    uint32_t factor = regs[GPU_2D_STRETCH_FACTOR_HIGH / 4];
+    uint32_t src_left = src_low & 0xffff;
+    uint32_t src_top = src_low >> 16;
+    uint32_t src_right = src_high & 0xffff;
+    uint32_t src_bottom = src_high >> 16;
+    uint32_t target_left = target_low & 0xffff;
+    uint32_t target_top = target_low >> 16;
+    uint32_t target_right = target_high & 0xffff;
+    uint32_t target_bottom = target_high >> 16;
+    uint32_t src_row_pixels = src_stride / 4;
+    uint32_t dest_row_pixels = dest_stride / 4;
+    uint64_t width, height, total_pixels, src_min, src_max;
+    uint64_t dest_min, dest_max, bytes;
+    uint32_t *pixels;
+    uint32_t y;
+    uint64_t pixel_index = 0;
+
+    if (core->index != 1 ||
+        regs[GPU_2D_DEST_CONFIG / 4] !=
+            ((GPU_2D_VER_FILTER_BLT_COMMAND << GPU_2D_COMMAND_SHIFT) |
+             GPU_2D_FORMAT_A8R8G8B8) ||
+        regs[GPU_2D_SRC_CONFIG / 4] != GPU_2D_FORMAT_A8R8G8B8 ||
+        regs[GPU_2D_ROP / 4] != GPU_2D_HOR_FILTER_ROP ||
+        regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
+        regs[GPU_2D_PE_TRANSPARENCY / 4] ||
+        regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_VR_CONFIG_EX / 4] ||
+        !src_stride || src_stride > 0x3ffff || (src_stride & 3) ||
+        !dest_stride || dest_stride > 0x3ffff || (dest_stride & 3) ||
+        (src & 3) || (dest & 3) || factor_x != 0x10000 ||
+        (factor & 0x80000000) || !factor ||
+        src_left >= src_right || src_top >= src_bottom ||
+        target_left >= target_right || target_top >= target_bottom ||
+        (origin_x & 0xffff) ||
+        src_right > src_row_pixels || target_right > dest_row_pixels) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: unsupported GC320 vertical filter state\n");
+        return false;
+    }
+
+    width = target_right - target_left;
+    height = target_bottom - target_top;
+    total_pixels = width * height;
+    if (total_pixels > GPU_2D_MAX_PIXELS ||
+        (uint64_t)dest + (uint64_t)(target_bottom - 1) * dest_stride +
+        (uint64_t)target_right * 4 > (uint64_t)UINT32_MAX + 1) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC320 vertical filter output exceeds bounds\n");
+        return false;
+    }
+
+    src_min = UINT64_MAX;
+    src_max = 0;
+    for (y = target_top; y < target_bottom; y++) {
+        uint64_t source_y_fixed = ((uint64_t)src_top << 16) + origin_y +
+                                  (uint64_t)(y - target_top) * factor;
+        unsigned int phase = (source_y_fixed >> 11) & 31;
+        uint64_t center = source_y_fixed >> 16;
+        uint64_t first = center - 4;
+        uint64_t last = center + 4;
+        uint32_t x;
+
+        if (phase > 16) {
+            qemu_log_mask(LOG_UNIMP,
+                          "imx6-gpu: unsupported GC320 mirrored filter "
+                          "phase %u\n", phase);
+            return false;
+        }
+        if (center < 4 || first < src_top || last >= src_bottom) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 vertical filter tap exceeds source window\n");
+            return false;
+        }
+        for (x = target_left; x < target_right; x++) {
+            uint64_t source_x = (uint64_t)src_left + (origin_x >> 16) +
+                                (x - target_left);
+            uint64_t first_addr, last_addr;
+
+            if (source_x >= src_right) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC320 vertical filter source column "
+                              "exceeds window\n");
+                return false;
+            }
+            first_addr = (uint64_t)src + first * src_stride + source_x * 4;
+            last_addr = (uint64_t)src + last * src_stride + (source_x + 1) * 4;
+            if (last_addr > (uint64_t)UINT32_MAX + 1) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC320 vertical filter source wraps\n");
+                return false;
+            }
+            src_min = MIN(src_min, first_addr);
+            src_max = MAX(src_max, last_addr);
+        }
+    }
+
+    dest_min = (uint64_t)dest + (uint64_t)target_top * dest_stride +
+               (uint64_t)target_left * 4;
+    dest_max = (uint64_t)dest + (uint64_t)(target_bottom - 1) * dest_stride +
+               (uint64_t)target_right * 4;
+    if (src_min < dest_max && dest_min < src_max) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: overlapping GC320 vertical filter surfaces unsupported\n");
+        return false;
+    }
+
+    pixels = g_new(uint32_t, total_pixels);
+    for (y = target_top; y < target_bottom; y++) {
+        uint64_t source_y_fixed = ((uint64_t)src_top << 16) + origin_y +
+                                  (uint64_t)(y - target_top) * factor;
+        unsigned int phase = (source_y_fixed >> 11) & 31;
+        uint64_t center = source_y_fixed >> 16;
+        uint32_t x;
+
+        for (x = target_left; x < target_right; x++) {
+            uint64_t source_x = (uint64_t)src_left + (origin_x >> 16) +
+                                (x - target_left);
+            int64_t accum[4] = { 0 };
+            unsigned int tap;
+
+            for (tap = 0; tap < GPU_2D_FILTER_KERNEL_TAPS; tap++) {
+                uint64_t source_y = center + tap - 4;
+                uint64_t pixel_addr = (uint64_t)src + source_y * src_stride +
+                                      source_x * 4;
+                uint8_t raw[sizeof(uint32_t)];
+                uint32_t pixel;
+                int16_t coefficient = imx6_gpu_filter_coefficient(regs,
+                                                                  phase, tap);
+                unsigned int channel;
+
+                if (address_space_read(&address_space_memory, pixel_addr,
+                                       MEMTXATTRS_UNSPECIFIED,
+                                       raw, sizeof(raw)) != MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: vertical filter source read failed\n");
+                    g_free(pixels);
+                    return false;
+                }
+                pixel = ldl_le_p(raw);
+                for (channel = 0; channel < 4; channel++) {
+                    accum[channel] +=
+                        ((pixel >> (channel * 8)) & 0xff) * coefficient;
+                }
+            }
+            pixels[pixel_index++] =
+                CLAMP((accum[0] + 0x2000) >> 14, 0, 255) |
+                (CLAMP((accum[1] + 0x2000) >> 14, 0, 255) << 8) |
+                (CLAMP((accum[2] + 0x2000) >> 14, 0, 255) << 16) |
+                (CLAMP((accum[3] + 0x2000) >> 14, 0, 255) << 24);
+        }
+    }
+
+    for (y = target_top; y < target_bottom; y++) {
+        hwaddr dest_address = (hwaddr)dest + (hwaddr)y * dest_stride +
+                              (hwaddr)target_left * 4;
+
+        bytes = width * sizeof(uint32_t);
+        if (address_space_write(&address_space_memory, dest_address,
+                                MEMTXATTRS_UNSPECIFIED,
+                                (uint8_t *)pixels +
+                                (uint64_t)(y - target_top) * bytes,
+                                bytes) != MEMTX_OK) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: vertical filter destination write failed\n");
+            g_free(pixels);
+            return false;
+        }
+    }
+    g_free(pixels);
+
+    trace_imx6_gpu_vertical_filter(core->index, src, dest, factor,
+                                   total_pixels);
+    return true;
+}
+
 static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
                                 uint32_t value)
 {
@@ -5714,9 +5906,13 @@ static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
     if (core->index == 1 && offset == GPU_2D_VR_CONFIG) {
         s->regs[core->index][offset / sizeof(uint32_t)] = value;
         trace_imx6_gpu_register_write(core->index, offset, value);
+        if (value == 1) {
+            return imx6_gpu_vertical_filter(core);
+        }
         if (value != 0) {
             qemu_log_mask(LOG_UNIMP,
-                          "imx6-gpu: unsupported GC320 vertical/one-pass filter\n");
+                          "imx6-gpu: unsupported GC320 filter start mode %u\n",
+                          value);
             return false;
         }
         return imx6_gpu_horizontal_filter(core);
