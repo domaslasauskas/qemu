@@ -67,6 +67,12 @@
   and purpose. Stop each task-owned process as soon as its work is complete or
   it is no longer needed; do not leave idle jobs running for possible later
   use. Relaunch them when needed.
+- Keep a current process ledger in
+  `.oh-my-qemu/came-bpt-xts7/output/task-state.md`: record each live
+  task-owned process's PID, command, purpose, and why it must remain active;
+  remove entries and record verified exit as soon as processes stop. At each
+  handoff, the ledger must make clear whether any task-owned process is still
+  running. Do not rely on old round logs as the current process inventory.
 - A command tool returning a live session identifier means the process is still
   running. Keep polling that session while its work is needed; once the work is
   complete or abandoned, stop it and verify exit instead of leaving the session
