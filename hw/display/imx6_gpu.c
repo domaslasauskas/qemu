@@ -107,6 +107,7 @@
 #define GPU_FE_3D_VERTEX_INPUT_0        0x0820
 #define GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE 0x00020001
 #define GPU_FE_3D_VERTEX_INPUT_0_UI_VALUE 0x00000001
+#define GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_ROUTE 0x03010200
 #define GPU_FE_3D_PA_FIXED_SETUP        0x0a00
 #define GPU_FE_3D_PA_ZERO_SETUP_1       0x0a08
 #define GPU_FE_3D_PA_FIXED_SETUP_2      0x0a0c
@@ -1270,7 +1271,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case GPU_FE_3D_VERTEX_INPUT_0:
         if (value != 0 && value != GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_VALUE &&
             value != 0x00020100 &&
-            value != GPU_FE_3D_VERTEX_INPUT_0_UI_VALUE) {
+            value != GPU_FE_3D_VERTEX_INPUT_0_UI_VALUE &&
+            value != GPU_FE_3D_VERTEX_INPUT_0_CAPTURED_ROUTE) {
             return false;
         }
         break;

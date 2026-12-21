@@ -151,7 +151,15 @@ The machine-specific connections are:
   the model treats the value as opaque. A qtest checks FE advancement, state
   readback, EVENT IRQ and reset, and confirms other values and the neighboring
   word remain unsupported. This does not implement shader execution or claim
-  rendered output.
+  rendered output. Round 308 accepts the exact captured ``VS_INPUT[0]`` word
+  ``0x03010200``. The existing bounded vertex-fetch path uses its first three
+  bytes for the active inputs in a three-input indexed draw; a route-compatible
+  frame695-derived qtest submits the route with the draw, checks the resulting
+  guest surface and guard memory, resolves the surface, and verifies FE
+  completion and EVENT IRQ/ack. The accepted word is capture-specific; other
+  routing encodings and general vertex shader behavior remain unsupported.
+  This qtest does not
+  establish a visible Qt home screen or physical pixel parity.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
   at state index ``0xE01`` for command-destination events. Both cores also
   accept the pixel-destination EVENT used by the captured driver to signal
