@@ -50,6 +50,11 @@
 
 ## Task process lifecycle
 
+- Default to no live task-owned processes at a round boundary or handoff. On
+  every start or resume, check the current ledger and live tool sessions, stop
+  any earlier QEMU or other task process that no longer serves active work,
+  and verify it exited. Close GUI QEMU after the last boot or visual check that
+  needs it; do not keep an unused process open for convenience.
 - Never leave a task-started process running when it is no longer actively
   needed. Stop it through its normal shutdown path and verify exit before
   ending a turn, switching tasks, or handing control back; do not keep idle
