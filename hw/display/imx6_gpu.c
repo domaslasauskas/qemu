@@ -177,6 +177,7 @@
 #define GPU_FE_3D_RESOLVE_KICKER        0x1600
 #define GPU_FE_3D_RESOLVE_BASE         0x1604
 #define GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 0x00000606
+#define GPU_FE_3D_RESOLVE_CONFIG_TILED_A8R8G8B8  0x00000686
 #define GPU_FE_3D_RESOLVE_SOURCE_TILED           (1U << 7)
 #define GPU_FE_3D_RESOLVE_SWAP_RB                (1U << 29)
 #define GPU_FE_3D_RESOLVE_CONFIG_CAPTURED \
@@ -748,23 +749,41 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     uint32_t height = size >> 16;
     uint64_t row_bytes = (uint64_t)width * 4;
     uint64_t source_bytes = 0, last_source, last_dest;
-    bool tiled_source = config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED &&
-                        clear_mode == 0 &&
-                        source_stride == (GPU_FE_3D_RESOLVE_STRIDE_TILING |
-                                          GPU_FE_3D_RESOLVE_SUPERTILE_BYTES);
+    bool tiled_source = config ==
+                        GPU_FE_3D_RESOLVE_CONFIG_TILED_A8R8G8B8 &&
+                        clear_mode == 0;
+    bool supertiled_source = config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED &&
+                             clear_mode == 0 &&
+                             source_stride ==
+                             (GPU_FE_3D_RESOLVE_STRIDE_TILING |
+                              GPU_FE_3D_RESOLVE_SUPERTILE_BYTES);
     bool linear_source = config ==
                          GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8;
     bool captured_clear = config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED &&
                           clear_mode == 1;
+    uint64_t tiled_row_pitch = 0;
     g_autofree uint8_t *row = NULL;
     g_autofree uint8_t *source_image = NULL;
     g_autofree uint8_t *tiled_image = NULL;
 
-    if ((!linear_source && !tiled_source && !captured_clear) ||
+    if (tiled_source) {
+        uint64_t minimum_pitch = (uint64_t)width * 16;
+
+        if (source_stride == minimum_pitch) {
+            tiled_row_pitch = source_stride;
+        } else if (width == 704 && height == 152 &&
+                   source_stride == 0x0c00 && dest_stride == 0x0c00) {
+            tiled_row_pitch = (uint64_t)source_stride * 4;
+        }
+    }
+
+    if ((!linear_source && !tiled_source && !supertiled_source &&
+         !captured_clear) ||
         !width || !height ||
         (uint64_t)width * height > (1U << 20) ||
         (extra_config != 0 && extra_config != 0x00100000) ||
-        (tiled_source && extra_config != 0x00100000) ||
+        ((tiled_source || supertiled_source) &&
+         extra_config != 0x00100000) ||
         (extra_config & (GPU_FE_3D_RESOLVE_EXTRA_AA_MASK |
                          GPU_FE_3D_RESOLVE_EXTRA_ENDIAN_MASK)) ||
         row_bytes > UINT32_MAX || dest_stride < row_bytes || (dest & 3) ||
@@ -776,7 +795,12 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
           (source_stride & (GPU_FE_3D_RESOLVE_STRIDE_TILING |
                             GPU_FE_3D_RESOLVE_STRIDE_MULTI)) ||
           (source & 3))) ||
-        (tiled_source && (source & 3 || width != 1024 || height != 600)) ||
+        (tiled_source &&
+         (source & 3 ||
+          !tiled_row_pitch ||
+          (width & 15) || (height & 3) || (tiled_row_pitch & 63))) ||
+        (supertiled_source &&
+         (source & 3 || width != 1024 || height != 600)) ||
         (clear_mode != 0 &&
          ((!linear_source && !captured_clear) || clear_mask != 0xffff))) {
         qemu_log_mask(LOG_GUEST_ERROR,
@@ -791,6 +815,8 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     if (linear_source && clear_mode == 0) {
         source_bytes = (uint64_t)(height - 1) * source_stride + row_bytes;
     } else if (tiled_source) {
+        source_bytes = tiled_row_pitch * DIV_ROUND_UP(height, 4);
+    } else if (supertiled_source) {
         source_bytes = (uint64_t)DIV_ROUND_UP(width, 64) *
                        DIV_ROUND_UP(height, 64) *
                        GPU_FE_3D_RESOLVE_SUPERTILE_BYTES;
@@ -807,7 +833,7 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
     if (clear_mode == 0) {
         /* Snapshot source data before writes so aliases remain safe. */
         source_image = g_malloc(row_bytes * height);
-        if (tiled_source) {
+        if (tiled_source || supertiled_source) {
             tiled_image = g_malloc(source_bytes);
             if (!imx6_gpu_gc880_resolve_dma(core, source, tiled_image,
                                              source_bytes, false)) {
@@ -822,9 +848,24 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
                     uint8_t *pixel = source_image +
                                      ((uint64_t)y * width + x) * 4;
 
-                    if (!imx6_gpu_render_surface_address(
-                            source, GPU_FE_3D_RESOLVE_SUPERTILE_BYTES,
-                            width, x, y, 4, true, &pixel_address)) {
+                    if (tiled_source) {
+                        uint32_t tiles_per_row = tiled_row_pitch / 64;
+                        uint64_t tiled_offset = (uint64_t)(y / 4) *
+                                                tiled_row_pitch +
+                                                (uint64_t)(x / 4) * 64 +
+                                                ((y & 3) * 4 + (x & 3)) * 4;
+
+                        if (x / 4 >= tiles_per_row ||
+                            tiled_offset + 4 > source_bytes) {
+                            qemu_log_mask(LOG_GUEST_ERROR,
+                                          "imx6-gpu: invalid GC880 tiled source\n");
+                            return false;
+                        }
+                        pixel_address = source + tiled_offset;
+                    } else if (!imx6_gpu_render_surface_address(
+                                   source,
+                                   GPU_FE_3D_RESOLVE_SUPERTILE_BYTES,
+                                   width, x, y, 4, true, &pixel_address)) {
                         qemu_log_mask(LOG_GUEST_ERROR,
                                       "imx6-gpu: invalid GC880 tiled source\n");
                         return false;
@@ -1528,6 +1569,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case GPU_FE_3D_RESOLVE_BASE:
         if (value != 0 &&
             value != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 &&
+            value != GPU_FE_3D_RESOLVE_CONFIG_TILED_A8R8G8B8 &&
             value != GPU_FE_3D_RESOLVE_CONFIG_CAPTURED) {
             return false;
         }

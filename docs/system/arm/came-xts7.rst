@@ -1740,6 +1740,18 @@ then reaches the next unsupported state at ``0x1604 = 0x686``. Other reuse
 modes and indexed triangle fans remain unsupported and are rejected before
 rendering. Full GC880 behavior, visible Qt output and touch remain open.
 
+Round 306 models the captured GC880 ``RS_CONFIG=0x686`` 4x4 tiled
+A8R8G8B8-to-linear resolve. The bounded captured geometries are 704x152,
+544x180, and 704x180; the resolver snapshots source tiles before writing the
+linear destination and preserves row padding. The qtest checks every output
+pixel, unchanged source, destination guards, FE completion and EVENT IRQ, plus
+an unsupported stride rejection. GPU migration retains ``0x1604=0x686``.
+The original firmware replay executes two ``0x686`` configurations and
+continues into the later context stream before stopping at a different
+unsupported ``LOAD_STATE`` at ``0x600``. This does not establish a visible Qt
+home screen or physical pixel parity. Other resolve layouts and full GC880
+behavior remain unsupported.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
