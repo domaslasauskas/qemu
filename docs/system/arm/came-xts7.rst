@@ -233,6 +233,19 @@ The machine-specific connections are:
   evidenced 2 KiB texture-cache capacity and one flush target; it does not claim
   the GC880 replacement policy, other cache targets, general texture behavior
   or complete GPU support.
+  Round 316 adds 16-line, 64-byte color and Z write-back caches for the
+  renderer's non-tile-status surfaces. FE ``LOAD_STATE 0x380c`` bit 1 writes
+  dirty color lines to guest RAM; bit 0 writes dirty Z lines; bit 2 continues
+  to invalidate texture lines. The frame695-derived qtest checks cache
+  eviction, separate color and Z flush effects, reset invalidation, FE/EVENT
+  completion and IRQ, and migration of dirty lines followed by a destination
+  flush. Cache replacement is deterministic in QEMU but not asserted to match
+  silicon. CPU writes do not snoop resident fragment lines, and the compressed
+  tile-status fast-clear path bypasses these fragment caches. The manual's
+  GPU3D feature table lists both 16 Z lines and a contradictory 32-line Z
+  entry; the dedicated Z/stencil table also says 16. This model uses 16 Z
+  lines. Full cache coherence, tile-status cache interaction, physical pixel
+  parity and complete GPU support remain open.
   The state names above match the captured Etnaviv register map; the test
   evidence is the original-firmware trace and guest-memory qtest, not the
   mutable upstream map.
@@ -249,12 +262,14 @@ The machine-specific connections are:
   destinations on both cores, the captured padded stream, malformed GC880
   padding, masking, clear-on-read, reset, and migration with a pending
   interrupt. EVENT handling is synchronous; it does not emulate pixel-engine
-  latency or prove that preceding rendering work occurred. GC880 MMU support
-  translates FE command fetches only; it does not translate drawing operands,
-  execute the 3D pipeline, or
-  render. Other 3D commands, automatically generated completion/error IRQ
-  causes, additional 2D operations and full 3D acceleration remain
-  unsupported. Bounded IPU channel-23 scanout provides a host-visible
+  latency or prove that preceding rendering work occurred. The GC880 MMU
+  translates FE command fetches and the supported draw, texture, surface and
+  resolve accesses. A bounded indexed-triangle shader/raster path writes guest
+  surfaces and the Round316 non-tile-status color/Z caches publish dirty lines
+  on the captured flush bits. Other 3D commands, automatically generated
+  completion/error IRQ causes, complete shader coverage, tile-status cache
+  coherence and full 3D acceleration remain unsupported. Bounded IPU
+  channel-23 scanout provides a host-visible
   framebuffer surface. The supplied-DTB marker boot is a
   kernel boot regression; it
   does not establish that Linux submitted this GC880 stream.
@@ -1848,6 +1863,22 @@ captured state. Firmware then reaches the next unsupported vertex input route
 ``0x820 = 0x03010200``. This headless progression does not prove a visible Qt
 home screen or pixel parity. Other layouts, route encodings and full GC880
 behavior remain open.
+
+Round 316 implements the GC880 color and Z fragment-cache writeback behavior
+used by the captured ``0x380c`` flush masks. The bounded renderer keeps 16
+64-byte lines per cache, observes its own cached color/depth values, and writes
+dirty victims back when replacement requires space. ``0x380c`` bit 1 flushes
+color, bit 0 flushes Z, and bit 2 invalidates texture lines. Its qtest redirects
+the frame695-derived draw to isolated guest surfaces and checks pending writes,
+color-only and Z-only flushes, FE/EVENT completion and IRQ. It resets with
+pending lines and checks RAM is unchanged by reset, then migrates another set
+of pending lines and verifies a destination-side ``0x380c=3`` flush publishes
+both surfaces. The replacement order is a deterministic implementation choice;
+the target cache policy is not established. The manual's fragment-cache table
+contains conflicting Z-line counts; the dedicated Z/stencil table says 16 and
+is used here. CPU-write snooping and fast-clear tile-status interaction remain
+unsupported, along with full GC880 behavior, physical pixel parity, the visible
+Qt homescreen and touch. AC5 remains open.
 
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware

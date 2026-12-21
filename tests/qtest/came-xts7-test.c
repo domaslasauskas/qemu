@@ -14376,6 +14376,7 @@ static bool gpu_frame695_captured_vs_uniform_component_mode;
 static bool gpu_frame695_texture_cache_mode;
 static bool gpu_frame695_texture_cache_flush_mode;
 static bool gpu_frame695_texture_cache_boundary_mode;
+static bool gpu_frame695_fragment_cache_mode;
 static bool gpu_frame695_vs_uniform_effect_compare;
 static uint32_t gpu_frame695_captured_vs_uniform_component_value;
 static gchar *gpu_frame695_vs_uniform_surface_hash;
@@ -14516,6 +14517,15 @@ static void test_came_xts7_gpu_frame695_replay(void)
                    TARGET_WORDS * sizeof(*color_decoy));
     qtest_memwrite(qts, 0x2c880000, (const uint8_t *)target,
                    TARGET_WORDS * sizeof(*target));
+    if (gpu_frame695_fragment_cache_mode) {
+        qtest_memwrite(qts, 0x2f800000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            depth_target[i] = 0xffffff00;
+        }
+        qtest_memwrite(qts, 0x2fa00000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+    }
     qtest_writel(qts, 0x2cb00000, 0x5a5aa5a5);
     qtest_writel(qts, 0x2f000000, 0x5a5aa5a5);
     qtest_writel(qts, resolve_dest - 4, 0xa55a3cc3);
@@ -14834,9 +14844,13 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     3U << 27 : 0x60140001);
     /* Configure the captured render target through the guest FE stream. */
     {
-        const uint32_t color_base = gpu_frame695_triangle_fan_mode ?
+        const uint32_t color_base = gpu_frame695_fragment_cache_mode ?
+                                    0x2f800000 :
+                                    gpu_frame695_triangle_fan_mode ?
                                     0x2c880000 : 0x2c600000;
-        const uint32_t pipe_color_base = gpu_frame695_triangle_fan_mode ?
+        const uint32_t pipe_color_base = gpu_frame695_fragment_cache_mode ?
+                                         0x2f800000 :
+                                         gpu_frame695_triangle_fan_mode ?
                                          0 : 0x2c880000;
         const uint32_t color_stride = 0x00001000;
         const uint32_t color_format = 0x06100f10;
@@ -14856,8 +14870,10 @@ static void test_came_xts7_gpu_frame695_replay(void)
         const uint32_t depth_normalize = 0x4b7fffff;
         const uint32_t viewport_scale_z = 0x3f800000;
         const uint32_t viewport_offset_z = 0;
-        const uint32_t depth_base = 0x2e400000;
-        const uint32_t pipe_depth_base = 0x2d000000;
+        const uint32_t depth_base = gpu_frame695_fragment_cache_mode ?
+                                    0x2fa00000 : 0x2e400000;
+        const uint32_t pipe_depth_base = gpu_frame695_fragment_cache_mode ?
+                                         0x2fa00000 : 0x2d000000;
         const uint32_t depth_stride = 0x1000;
         const uint32_t color_tile_state[] = { 0x2dc00000, 0x2c880000, 0 };
         const uint32_t w_clip_limit = 0x3dcccccd;
@@ -15121,8 +15137,8 @@ static void test_came_xts7_gpu_frame695_replay(void)
         size_t draw_end_word = draws[0] + inserted_state_words + 4;
 
         /*
-         * Isolate the first captured draw from the later fixture context
-         * restore and draw, which use a different vertex layout.
+         * Isolate the configured draw from later context restores/draws;
+         * the cache fixture needs only this one surface update.
          */
         g_assert_cmpuint(draw_end_word, <=, command_size / 4);
         command_size = draw_end_word * sizeof(uint32_t);
@@ -15176,6 +15192,38 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_cmpuint(texture_flush_writes, >, 0);
         memset(texture, 0xff, sizeof(texture));
         qtest_memwrite(qts, texture_test_address, texture, sizeof(texture));
+    }
+    if (gpu_frame695_fragment_cache_mode) {
+        for (size_t word = 0; word < command_size / sizeof(uint32_t); word++) {
+            uint32_t header = ldl_le_p((uint8_t *)commands + word * 4);
+            uint32_t count, state;
+
+            if ((header & 0x38000000) != 0x08000000) {
+                continue;
+            }
+            count = (header >> 16) & 0x3ff;
+            if (count > command_size / sizeof(uint32_t) - word - 1) {
+                continue;
+            }
+            state = (header & 0xffff) * sizeof(uint32_t);
+            for (uint32_t i = 0; i < count; i++) {
+                uint8_t *value_ptr = (uint8_t *)commands +
+                                     (word + 1 + i) * sizeof(uint32_t);
+                uint32_t offset = state + i * sizeof(uint32_t);
+                uint32_t value = ldl_le_p(value_ptr);
+
+                if (offset == 0x1654) {
+                    stl_le_p(value_ptr, 0);
+                } else if (offset == 0x1430 || offset == 0x1460) {
+                    stl_le_p(value_ptr, 0x2f800000);
+                } else if (offset == 0x1410 || offset == 0x1480) {
+                    stl_le_p(value_ptr, 0x2fa00000);
+                } else if (offset == 0x380c) {
+                    stl_le_p(value_ptr, value & ~3U);
+                }
+            }
+            word += count;
+        }
     }
     {
         uint8_t event_commands[40];
@@ -15259,11 +15307,14 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0c24), ==,
                         gpu_frame695_test_clip_bottom);
     }
-    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1654), ==, 0x61);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1654), ==,
+                    gpu_frame695_fragment_cache_mode ? 0 : 0x61);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1430), ==,
+                    gpu_frame695_fragment_cache_mode ? 0x2f800000 :
                     gpu_frame695_triangle_fan_mode ? 0x2c880000 :
                                                      0x2c600000);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1460), ==,
+                    gpu_frame695_fragment_cache_mode ? 0x2f800000 :
                     gpu_frame695_triangle_fan_mode ? 0 : 0x2c880000);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1434), ==,
                     0x00001000);
@@ -15272,18 +15323,203 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     0x06010f10 : 0x06100f10);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x14a4), ==, 0xc);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1480), ==,
-                    0x2d000000);
+                    gpu_frame695_fragment_cache_mode ? 0x2fa00000 :
+                                                       0x2d000000);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x0a2c), ==,
                     0x3dcccccd);
     g_assert_true(qtest_get_irq(qts, 9));
     g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, 1U << 29);
     g_assert_false(qtest_get_irq(qts, 9));
+    if (!gpu_frame695_fragment_cache_mode) {
+        uint8_t flush_commands[48];
+        uint32_t flush_value = 3;
+        size_t flush_size = gpu_append_gc880_load_state(
+            flush_commands, 0, 0x380c / 4, 1, false, &flush_value);
+
+        flush_size += gpu_build_pixel_event(flush_commands + flush_size,
+                                            29, 0);
+        gpu_submit_gc880_commands(qts, command_address, flush_commands,
+                                  flush_size);
+        gpu_wait_gc880_pixel_event(qts);
+    }
     if (gpu_frame695_captured_strided_input_mode) {
         g_assert_cmphex(qtest_readl(qts, 0x24fffffc), ==, 0xa53cc35a);
         g_assert_cmphex(qtest_readl(qts, 0x25002800), ==, 0x5ac33ca5);
     }
-    qtest_memread(qts, 0x2c880000, (uint8_t *)target,
+    qtest_memread(qts, gpu_frame695_fragment_cache_mode ? 0x2f800000 :
+                  0x2c880000, (uint8_t *)target,
                   TARGET_WORDS * sizeof(*target));
+    if (gpu_frame695_fragment_cache_mode) {
+        uint8_t flush_commands[64];
+        uint32_t flush_value;
+        size_t flush_size;
+        size_t color_changed_before = 0, depth_changed_before = 0;
+        QTestState *dst;
+        gchar *migration_path = NULL;
+        gchar *migration_uri;
+        int migration_fd;
+
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            color_changed_before += target[i] != target_initial[i];
+            depth_changed_before += depth_target[i] != 0xffffff00;
+        }
+        g_test_message("fragment cache preflush color=%zu depth=%zu",
+                       color_changed_before, depth_changed_before);
+
+        flush_value = 2;
+        flush_size = gpu_append_gc880_load_state(
+            flush_commands, 0, 0x380c / 4, 1, false, &flush_value);
+        flush_size += gpu_build_pixel_event(flush_commands + flush_size,
+                                            29, 0);
+        gpu_submit_gc880_commands(qts, command_address, flush_commands,
+                                  flush_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2f800000, (uint8_t *)target, TARGET_BYTES);
+        size_t color_changed_after = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            color_changed_after += target[i] != target_initial[i];
+        }
+        g_assert_cmpuint(color_changed_after, >, color_changed_before);
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        size_t depth_changed_after_color = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            depth_changed_after_color += depth_target[i] != 0xffffff00;
+        }
+        g_assert_cmpuint(depth_changed_after_color, ==, depth_changed_before);
+
+        flush_value = 1;
+        flush_size = gpu_append_gc880_load_state(
+            flush_commands, 0, 0x380c / 4, 1, false, &flush_value);
+        flush_size += gpu_build_pixel_event(flush_commands + flush_size,
+                                            29, 0);
+        gpu_submit_gc880_commands(qts, command_address, flush_commands,
+                                  flush_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        changed_depth_samples = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            changed_depth_samples += depth_target[i] != 0xffffff00;
+        }
+        g_assert_cmpuint(changed_depth_samples, >, 0);
+
+        /* Verify reset discards still-dirty lines without extra RAM writes. */
+        qtest_system_reset(qts);
+        gpu_enable_gc880_clock(qts);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+        qtest_memwrite(qts, 0x2f800000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            depth_target[i] = 0xffffff00;
+        }
+        qtest_memwrite(qts, 0x2fa00000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2f800000, (uint8_t *)target, TARGET_BYTES);
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        color_changed_before = 0;
+        depth_changed_before = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            color_changed_before += target[i] != target_initial[i];
+            depth_changed_before += depth_target[i] != 0xffffff00;
+        }
+        g_test_message("fragment cache migration preflush color=%zu depth=%zu",
+                       color_changed_before, depth_changed_before);
+
+        qtest_system_reset(qts);
+        qtest_memread(qts, 0x2f800000, (uint8_t *)target, TARGET_BYTES);
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        size_t color_after_reset = 0, depth_after_reset = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            color_after_reset += target[i] != target_initial[i];
+            depth_after_reset += depth_target[i] != 0xffffff00;
+        }
+        g_assert_cmpuint(color_after_reset, ==, color_changed_before);
+        g_assert_cmpuint(depth_after_reset, ==, depth_changed_before);
+
+        /* Regenerate dirty lines, migrate, then flush on destination. */
+        gpu_enable_gc880_clock(qts);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+        qtest_memwrite(qts, 0x2f800000, (const uint8_t *)target_initial,
+                       TARGET_BYTES);
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            depth_target[i] = 0xffffff00;
+        }
+        qtest_memwrite(qts, 0x2fa00000, (const uint8_t *)depth_target,
+                       TARGET_BYTES);
+        gpu_submit_gc880_commands(qts, command_address,
+                                  (const uint8_t *)commands, command_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2f800000, (uint8_t *)target, TARGET_BYTES);
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        color_changed_before = 0;
+        depth_changed_before = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            color_changed_before += target[i] != target_initial[i];
+            depth_changed_before += depth_target[i] != 0xffffff00;
+        }
+
+        migration_fd = g_file_open_tmp("came-xts7-gpu-migration-XXXXXX",
+                                       &migration_path, NULL);
+        g_assert_cmpint(migration_fd, >=, 0);
+        close(migration_fd);
+        unlink(migration_path);
+        migration_uri = g_strdup_printf("file:%s", migration_path);
+        dst = qtest_initf("-machine came-xts7 -m 512M -display none "
+                          "-incoming defer");
+        pcf8563_migrate(qts, dst, migration_uri);
+        qtest_quit(qts);
+        qts = dst;
+        g_free(migration_uri);
+        unlink(migration_path);
+        g_free(migration_path);
+        gpu_enable_gc880_clock(qts);
+        qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+        flush_value = 3;
+        flush_size = gpu_append_gc880_load_state(
+            flush_commands, 0, 0x380c / 4, 1, false, &flush_value);
+        flush_size += gpu_build_pixel_event(flush_commands + flush_size,
+                                            29, 0);
+        gpu_submit_gc880_commands(qts, command_address, flush_commands,
+                                  flush_size);
+        gpu_wait_gc880_pixel_event(qts);
+        qtest_memread(qts, 0x2f800000, (uint8_t *)target, TARGET_BYTES);
+        size_t color_changed_after_migration = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            color_changed_after_migration += target[i] != target_initial[i];
+        }
+        g_assert_cmpuint(color_changed_after_migration, >,
+                         color_changed_before);
+        qtest_memread(qts, 0x2fa00000, (uint8_t *)depth_target,
+                      TARGET_BYTES);
+        changed_depth_samples = 0;
+        for (size_t i = 0; i < TARGET_WORDS; i++) {
+            changed_depth_samples += depth_target[i] != 0xffffff00;
+        }
+        g_assert_cmpuint(changed_depth_samples, >, depth_changed_before);
+
+        qtest_qmp_assert_success(qts, "{ 'execute': 'quit' }");
+        qtest_wait_qemu(qts);
+        qtest_quit(qts);
+        g_free(target);
+        g_free(color_decoy);
+        g_free(depth_target);
+        g_free(depth_decoy);
+        g_free(commands);
+        g_free(before);
+        g_free(after);
+        unlink(trace_path);
+        return;
+    }
     if (gpu_frame695_texture_cache_boundary_mode) {
         size_t changed = 0;
 
@@ -15316,7 +15552,18 @@ static void test_came_xts7_gpu_frame695_replay(void)
                                   (const uint8_t *)commands, command_size);
         gpu_wait_gc880_pixel_event(qts);
         qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
-        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), ==, 0);
+        {
+            size_t changed_cached_target = 0;
+
+            for (size_t i = 0; i < TARGET_WORDS; i++) {
+                changed_cached_target += memcmp(
+                    first_surface + i * sizeof(*target),
+                    (uint8_t *)target + i * sizeof(*target),
+                    sizeof(*target)) != 0;
+            }
+            /* CPU writes do not snoop the resident GC880 color cache. */
+            g_assert_cmpuint(changed_cached_target, <=, 256);
+        }
 
         flush_size = gpu_append_gc880_load_state(
             flush_commands, 0, 0x380c / 4, 1, false, &flush_value);
@@ -15378,7 +15625,17 @@ static void test_came_xts7_gpu_frame695_replay(void)
                         command_address + command_size);
         gpu_wait_gc880_pixel_event(qts);
         qtest_memread(qts, 0x2c880000, (uint8_t *)target, TARGET_BYTES);
-        g_assert_cmpint(memcmp(first_surface, target, TARGET_BYTES), ==, 0);
+        {
+            size_t changed_cached_target = 0;
+
+            for (size_t i = 0; i < TARGET_WORDS; i++) {
+                changed_cached_target += memcmp(
+                    first_surface + i * sizeof(*target),
+                    (uint8_t *)target + i * sizeof(*target),
+                    sizeof(*target)) != 0;
+            }
+            g_assert_cmpuint(changed_cached_target, <=, 256);
+        }
 
         migration_fd = g_file_open_tmp("came-xts7-gpu-migration-XXXXXX",
                                        &migration_path, NULL);
@@ -17019,6 +17276,13 @@ static void test_came_xts7_gpu_frame695_texture_cache_flush(void)
     gpu_frame695_texture_cache_flush_mode = true;
     test_came_xts7_gpu_frame695_replay();
     gpu_frame695_texture_cache_flush_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_fragment_cache(void)
+{
+    gpu_frame695_fragment_cache_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_fragment_cache_mode = false;
 }
 
 static void test_came_xts7_gpu_frame695_texture_cache_boundary(void)
@@ -23034,6 +23298,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_texture_cache);
     qtest_add_func("came-xts7/gpu-frame695-texture-cache-flush-render",
                    test_came_xts7_gpu_frame695_texture_cache_flush);
+    qtest_add_func("came-xts7/gpu-frame695-fragment-cache-writeback",
+                   test_came_xts7_gpu_frame695_fragment_cache);
     qtest_add_func("came-xts7/gpu-frame695-texture-cache-boundary-render",
                    test_came_xts7_gpu_frame695_texture_cache_boundary);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-target-render",

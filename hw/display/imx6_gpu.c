@@ -271,9 +271,13 @@
 #define GPU_2D_MAX_PIXELS            65536
 #define GPU_2D_WRITE_BUFFER_SIZE     4096
 #define GPU_PROBE_REG_COUNT   22
+#define GPU_FE_3D_FLUSH_CACHE_DEPTH   (1U << 0)
+#define GPU_FE_3D_FLUSH_CACHE_COLOR   (1U << 1)
 #define GPU_FE_3D_FLUSH_CACHE_TEXTURE (1U << 2)
 #define IMX6_GPU_TEXTURE_CACHE_LINES 32
 #define IMX6_GPU_TEXTURE_CACHE_LINE_BYTES 64
+#define IMX6_GPU_FRAGMENT_CACHE_LINES 16
+#define IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES 64
 
 typedef struct IMX6GPURect {
     uint32_t left;
@@ -379,6 +383,18 @@ struct IMX6GPUState {
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
     uint32_t gc880_context_state[IMX6_GPU_GC880_CONTEXT_SIZE / 4];
     IMX6GPUTextureCacheLine gc880_texture_cache[IMX6_GPU_TEXTURE_CACHE_LINES];
+    uint64_t gc880_color_cache_address[IMX6_GPU_FRAGMENT_CACHE_LINES];
+    uint64_t gc880_depth_cache_address[IMX6_GPU_FRAGMENT_CACHE_LINES];
+    uint32_t gc880_color_cache_valid;
+    uint32_t gc880_color_cache_dirty;
+    uint32_t gc880_color_cache_replace;
+    uint32_t gc880_depth_cache_valid;
+    uint32_t gc880_depth_cache_dirty;
+    uint32_t gc880_depth_cache_replace;
+    uint8_t gc880_color_cache_data[IMX6_GPU_FRAGMENT_CACHE_LINES *
+                                   IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES];
+    uint8_t gc880_depth_cache_data[IMX6_GPU_FRAGMENT_CACHE_LINES *
+                                   IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES];
     uint8_t fe_wait_parked[2];
     QEMUTimer *fe_poll_timer[2];
     bool domain_powered;
@@ -392,6 +408,8 @@ static void imx6_gpu_set_fe_dma_address(IMX6GPUCore *core, uint32_t address);
 static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control);
 static void imx6_gpu_update_irq(IMX6GPUCore *core);
 static bool imx6_gpu_fetch_word(hwaddr address, uint32_t *value);
+static bool imx6_gpu_gc880_flush_fragment_cache(IMX6GPUCore *core,
+                                                bool depth);
 static bool imx6_gpu_gc880_fetch_word(IMX6GPUCore *core, hwaddr address,
                                       uint32_t *value);
 
@@ -1223,6 +1241,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         if (value & ~0x7f) {
             return false;
         }
+        if ((value & GPU_FE_3D_FLUSH_CACHE_DEPTH) &&
+            !imx6_gpu_gc880_flush_fragment_cache(core, true)) {
+            return false;
+        }
+        if ((value & GPU_FE_3D_FLUSH_CACHE_COLOR) &&
+            !imx6_gpu_gc880_flush_fragment_cache(core, false)) {
+            return false;
+        }
         if (value & GPU_FE_3D_FLUSH_CACHE_TEXTURE) {
             for (unsigned int i = 0;
                  i < IMX6_GPU_TEXTURE_CACHE_LINES; i++) {
@@ -1901,6 +1927,124 @@ static bool imx6_gpu_render_dma_read32(IMX6GPURendererState *s,
     *value = ldl_le_p(data);
     return true;
 }
+
+static bool imx6_gpu_gc880_flush_fragment_cache_line(IMX6GPUCore *core,
+                                                      bool depth,
+                                                      unsigned int index)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t *dirty = depth ? &s->gc880_depth_cache_dirty :
+                              &s->gc880_color_cache_dirty;
+    uint64_t *addresses = depth ? s->gc880_depth_cache_address :
+                                  s->gc880_color_cache_address;
+    uint8_t *data = depth ? s->gc880_depth_cache_data :
+                            s->gc880_color_cache_data;
+    hwaddr address = addresses[index];
+
+    if (!(*dirty & (1U << index))) {
+        return true;
+    }
+    if (address > UINT32_MAX ||
+        address + IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES > UINT32_MAX + 1ULL ||
+        !imx6_gpu_gc880_resolve_dma(
+            core, address, data + index * IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES,
+            IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES, true)) {
+        return false;
+    }
+    *dirty &= ~(1U << index);
+    return true;
+}
+
+static bool imx6_gpu_gc880_flush_fragment_cache(IMX6GPUCore *core,
+                                                 bool depth)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t dirty = depth ? s->gc880_depth_cache_dirty :
+                             s->gc880_color_cache_dirty;
+    unsigned int i;
+
+    for (i = 0; i < IMX6_GPU_FRAGMENT_CACHE_LINES; i++) {
+        if ((dirty & (1U << i)) &&
+            !imx6_gpu_gc880_flush_fragment_cache_line(core, depth, i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool imx6_gpu_render_fragment_cache_access(IMX6GPURendererState *s,
+                                                   bool depth,
+                                                   hwaddr address,
+                                                   uint32_t *value,
+                                                   bool write)
+{
+    IMX6GPUState *gpu = s->core->parent;
+    uint64_t *addresses = depth ? gpu->gc880_depth_cache_address :
+                                  gpu->gc880_color_cache_address;
+    uint32_t *valid = depth ? &gpu->gc880_depth_cache_valid :
+                              &gpu->gc880_color_cache_valid;
+    uint32_t *dirty = depth ? &gpu->gc880_depth_cache_dirty :
+                              &gpu->gc880_color_cache_dirty;
+    uint32_t *replace = depth ? &gpu->gc880_depth_cache_replace :
+                                &gpu->gc880_color_cache_replace;
+    uint8_t *data = depth ? gpu->gc880_depth_cache_data :
+                            gpu->gc880_color_cache_data;
+    hwaddr line_address = address &
+        ~(hwaddr)(IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES - 1);
+    unsigned int index, i;
+    uint8_t *line;
+
+    if ((address & 3) || address + sizeof(uint32_t) >
+        UINT32_MAX + 1ULL) {
+        return false;
+    }
+    for (index = 0; index < IMX6_GPU_FRAGMENT_CACHE_LINES; index++) {
+        if ((*valid & (1U << index)) && addresses[index] == line_address) {
+            goto found;
+        }
+    }
+
+    index = *replace % IMX6_GPU_FRAGMENT_CACHE_LINES;
+    for (i = 0; i < IMX6_GPU_FRAGMENT_CACHE_LINES; i++) {
+        unsigned int candidate = (index + i) % IMX6_GPU_FRAGMENT_CACHE_LINES;
+
+        if (!(*valid & (1U << candidate))) {
+            index = candidate;
+            break;
+        }
+    }
+    if ((*valid & (1U << index)) &&
+        !imx6_gpu_gc880_flush_fragment_cache_line(s->core, depth, index)) {
+        return false;
+    }
+    if (line_address + IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES >
+        UINT32_MAX + 1ULL) {
+        return false;
+    }
+    line = data + index * IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES;
+    if (!imx6_gpu_gc880_resolve_dma(
+            s->core, line_address, line,
+            IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES, false)) {
+        *valid &= ~(1U << index);
+        *dirty &= ~(1U << index);
+        return false;
+    }
+    addresses[index] = line_address;
+    *valid |= 1U << index;
+    *replace = (index + 1) % IMX6_GPU_FRAGMENT_CACHE_LINES;
+
+found:
+    line = data + index * IMX6_GPU_FRAGMENT_CACHE_LINE_BYTES +
+           (address - line_address);
+    if (write) {
+        stl_le_p(line, *value);
+        *dirty |= 1U << index;
+    } else {
+        *value = ldl_le_p(line);
+    }
+    return true;
+}
+
 static inline uint32_t
 imx6_gpu_render_triangle_list_vertex_count(uint32_t count)
 {
@@ -2919,6 +3063,7 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
     bool ts_clear = false;
     float near_value, far_value, normalize;
     uint32_t value, previous;
+    uint32_t previous_data;
     uint8_t data[sizeof(uint32_t)];
     uint8_t ts_status_byte = 0;
     hwaddr ts_status_address = 0;
@@ -2936,11 +3081,6 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
                                      config & (1U << 26), &target)) {
         return false;
     }
-    if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
-                           sizeof(data), false) != MEMTX_OK) {
-        return false;
-    }
-    previous = ldl_le_p(data) >> 8;
     if (ts_enabled) {
         if (!imx6_gpu_render_ts_status(s, ts_status_base, width, x, y,
                                    &ts_status, &ts_tile_index,
@@ -2948,10 +3088,20 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
             return false;
         }
         ts_clear = ts_status == IMX6_GPU_RENDER_TS_CLEAR_STATUS;
-        if (ts_clear) {
-            previous = ts_clear_value >> 8;
-        }
     }
+    if (ts_clear) {
+        previous_data = ts_clear_value;
+    } else if (ts_enabled) {
+        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                               sizeof(data), false) != MEMTX_OK) {
+            return false;
+        }
+        previous_data = ldl_le_p(data);
+    } else if (!imx6_gpu_render_fragment_cache_access(
+                   s, true, target, &previous_data, false)) {
+        return false;
+    }
+    previous = previous_data >> 8;
     near_value = imx6_gpu_render_state_float(s, 0x1404);
     far_value = imx6_gpu_render_state_float(s, 0x1408);
     normalize = imx6_gpu_render_state_float(s, 0x140c);
@@ -2989,9 +3139,16 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
                 return false;
             }
         }
-        stl_le_p(data, (value << 8) | (ldl_le_p(data) & 0xff));
-        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
-                               sizeof(data), true) != MEMTX_OK) {
+        previous_data = (value << 8) | (previous_data & 0xff);
+        if (ts_enabled) {
+            stl_le_p(data, previous_data);
+            if (imx6_gpu_render_dma_rw(s, target,
+                                       MEMTXATTRS_UNSPECIFIED, data,
+                                       sizeof(data), true) != MEMTX_OK) {
+                return false;
+            }
+        } else if (!imx6_gpu_render_fragment_cache_access(
+                       s, true, target, &previous_data, true)) {
             return false;
         }
     }
@@ -3063,6 +3220,7 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
     uint32_t source_alpha;
     uint8_t data[sizeof(uint32_t)];
     uint32_t old_pixel = 0, pixel;
+    bool fragment_cache;
     float result[4];
     float source[4];
     float destination[4];
@@ -3088,6 +3246,7 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
                                        blend, format, target);
         return false;
     }
+    fragment_cache = !imx6_gpu_render_ts_color_enabled(s, base);
     for (i = 0; i < 4; i++) {
         source[i] = result[i] = CLAMP(color->c[i], 0.0f, 1.0f);
     }
@@ -3113,13 +3272,18 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
                                            blend, format, target);
             return false;
         }
-        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
-                               sizeof(data), false) != MEMTX_OK) {
+        if (fragment_cache ?
+            !imx6_gpu_render_fragment_cache_access(s, false, target,
+                                                    &old_pixel, false) :
+            imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                                   sizeof(data), false) != MEMTX_OK) {
             trace_imx6_gpu_render_color_reject(3, x, y, config, base, stride,
                                            blend, format, target);
             return false;
         }
-        old_pixel = ldl_le_p(data);
+        if (!fragment_cache) {
+            old_pixel = ldl_le_p(data);
+        }
         if (format == 5) {
             old_pixel |= 0xff000000;
         }
@@ -3144,13 +3308,18 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
                         destination[i] * dst_value;
         }
     } else if (mask != 0xf || logic_op != 12) {
-        if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
-                               sizeof(data), false) != MEMTX_OK) {
+        if (fragment_cache ?
+            !imx6_gpu_render_fragment_cache_access(s, false, target,
+                                                    &old_pixel, false) :
+            imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                                   sizeof(data), false) != MEMTX_OK) {
             trace_imx6_gpu_render_color_reject(4, x, y, config, base, stride,
                                            blend, format, target);
             return false;
         }
-        old_pixel = ldl_le_p(data);
+        if (!fragment_cache) {
+            old_pixel = ldl_le_p(data);
+        }
         if (format == 5) {
             old_pixel |= 0xff000000;
         }
@@ -3182,8 +3351,11 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
         pixel = (pixel & 0xffffff00) | (old_pixel & 0x000000ff);
     }
     stl_le_p(data, pixel);
-    if (imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
-                           sizeof(data), true) != MEMTX_OK) {
+    if (fragment_cache ?
+        !imx6_gpu_render_fragment_cache_access(s, false, target, &pixel,
+                                                true) :
+        imx6_gpu_render_dma_rw(s, target, MEMTXATTRS_UNSPECIFIED, data,
+                               sizeof(data), true) != MEMTX_OK) {
         trace_imx6_gpu_render_color_reject(5, x, y, config, base, stride,
                                        blend, format, target);
         return false;
@@ -5463,6 +5635,20 @@ static void imx6_gpu_reset_core(IMX6GPUCore *core)
     if (core->index == 0) {
         memset(s->gc880_context_state, 0, sizeof(s->gc880_context_state));
         memset(s->gc880_texture_cache, 0, sizeof(s->gc880_texture_cache));
+        memset(s->gc880_color_cache_address, 0,
+               sizeof(s->gc880_color_cache_address));
+        memset(s->gc880_depth_cache_address, 0,
+               sizeof(s->gc880_depth_cache_address));
+        memset(s->gc880_color_cache_data, 0,
+               sizeof(s->gc880_color_cache_data));
+        memset(s->gc880_depth_cache_data, 0,
+               sizeof(s->gc880_depth_cache_data));
+        s->gc880_color_cache_valid = 0;
+        s->gc880_color_cache_dirty = 0;
+        s->gc880_color_cache_replace = 0;
+        s->gc880_depth_cache_valid = 0;
+        s->gc880_depth_cache_dirty = 0;
+        s->gc880_depth_cache_replace = 0;
     }
     timer_del(s->fe_poll_timer[core->index]);
     s->fe_wait_parked[core->index] = false;
@@ -5639,13 +5825,29 @@ static void imx6_gpu_unrealize(DeviceState *dev)
 
 static const VMStateDescription vmstate_imx6_gpu = {
     .name = TYPE_IMX6_GPU,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_2DARRAY(regs, IMX6GPUState, 2, IMX6_GPU_REG_COUNT),
         VMSTATE_UINT8_ARRAY_V(fe_wait_parked, IMX6GPUState, 2, 2),
         VMSTATE_UINT32_ARRAY_V(gc880_context_state, IMX6GPUState,
                                IMX6_GPU_GC880_CONTEXT_SIZE / 4, 3),
+        VMSTATE_UINT64_ARRAY_V(gc880_color_cache_address, IMX6GPUState,
+                               IMX6_GPU_FRAGMENT_CACHE_LINES, 4),
+        VMSTATE_UINT64_ARRAY_V(gc880_depth_cache_address, IMX6GPUState,
+                               IMX6_GPU_FRAGMENT_CACHE_LINES, 4),
+        VMSTATE_UINT32_V(gc880_color_cache_valid, IMX6GPUState, 4),
+        VMSTATE_UINT32_V(gc880_color_cache_dirty, IMX6GPUState, 4),
+        VMSTATE_UINT32_V(gc880_color_cache_replace, IMX6GPUState, 4),
+        VMSTATE_UINT32_V(gc880_depth_cache_valid, IMX6GPUState, 4),
+        VMSTATE_UINT32_V(gc880_depth_cache_dirty, IMX6GPUState, 4),
+        VMSTATE_UINT32_V(gc880_depth_cache_replace, IMX6GPUState, 4),
+        VMSTATE_UINT8_ARRAY_V(gc880_color_cache_data, IMX6GPUState,
+                              sizeof(((IMX6GPUState *)0)->
+                                     gc880_color_cache_data), 4),
+        VMSTATE_UINT8_ARRAY_V(gc880_depth_cache_data, IMX6GPUState,
+                              sizeof(((IMX6GPUState *)0)->
+                                     gc880_depth_cache_data), 4),
         VMSTATE_END_OF_LIST()
     },
     .post_load = imx6_gpu_post_load,
