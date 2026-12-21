@@ -1752,6 +1752,19 @@ unsupported ``LOAD_STATE`` at ``0x600``. This does not establish a visible Qt
 home screen or physical pixel parity. Other resolve layouts and full GC880
 behavior remain unsupported.
 
+Round 307 accepts the captured four-entry GC880 FE vertex element block at
+``0x600``. It validates all four element formats and byte ranges, then the
+existing vertex fetch path executes a frame695-derived indexed draw. The qtest
+checks the resolved guest surface, guards, FE completion and EVENT IRQ, rejects
+an invalid element, and checks reset and migration. Its draw-input trace records
+three active inputs; the exact four-word block is separately checked by the
+state and migration tests. The original firmware writes ``VS.INPUT_COUNT`` as
+``0x103`` before the four-entry block, so only three entries are active in that
+captured state. Firmware then reaches the next unsupported vertex input route
+``0x820 = 0x03010200``. This headless progression does not prove a visible Qt
+home screen or pixel parity. Other layouts, route encodings and full GC880
+behavior remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

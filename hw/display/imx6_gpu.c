@@ -81,7 +81,7 @@
 #define GPU_FE_3D_API_MODE              0x384c
 /* The captured GL context packet addresses are word indices * 4. */
 #define GPU_FE_3D_CONTEXT_STATE_180     0x0600
-#define GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT 3
+#define GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT 4
 #define GPU_FE_3D_CONTEXT_STATE_191     0x0644
 #define GPU_FE_3D_CONTEXT_STATE_191_CAPTURED_COUNT 2
 #define GPU_FE_3D_CONTEXT_STATE_191_RESTORE_COUNT 4
@@ -930,6 +930,27 @@ static bool imx6_gpu_gc880_vertex_stream_value_valid(hwaddr offset,
     return offset >= GPU_FE_3D_CONTEXT_STATE_1A8 &&
            offset < GPU_FE_3D_CONTEXT_STATE_1A8 + 8 * sizeof(uint32_t) &&
            !(value & ~0xffU);
+}
+
+static bool imx6_gpu_gc880_vertex_element_value_valid(uint32_t value)
+{
+    uint32_t type = value & 0xf;
+    uint32_t endian = (value >> 4) & 3;
+    uint32_t stream = (value >> 8) & 7;
+    uint32_t number = (value >> 12) & 3;
+    uint32_t components = number ? number : 4;
+    uint32_t normalize = (value >> 14) & 3;
+    uint32_t start = (value >> 16) & 0xff;
+    uint32_t end = (value >> 24) & 0xff;
+    uint32_t bytes_per_component;
+
+    if ((type != 1 && type != 8) || endian || stream >= 8 ||
+        (type == 8 && normalize) ||
+        (type == 1 && normalize != 0 && normalize != 2)) {
+        return false;
+    }
+    bytes_per_component = type == 8 ? sizeof(uint32_t) : sizeof(uint8_t);
+    return end >= start + components * bytes_per_component;
 }
 
 static bool imx6_gpu_gc880_pa_viewport_width_valid(uint32_t value)
@@ -3850,7 +3871,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_CONTEXT_STATE_180 && count == 16;
             bool context_180_captured_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_180 &&
-                (count == 2 ||
+                (count == 2 || count == 3 ||
                  count == GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT);
             bool context_191_setup =
                 state_offset == GPU_FE_3D_CONTEXT_STATE_191 &&
@@ -3998,6 +4019,22 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
             bool blend_state_setup = state_offset == 0x1420 && count == 3;
             bool blend_aux_setup = state_offset == 0x1418 && count == 2;
             uint32_t value;
+
+            if (context_180_captured_setup &&
+                count == GPU_FE_3D_CONTEXT_STATE_180_CAPTURED_COUNT) {
+                for (uint32_t i = 0; i < count; i++) {
+                    if (!imx6_gpu_gc880_fetch_word(
+                            core, address + (consumed + i) * sizeof(uint32_t),
+                            &value) ||
+                        !imx6_gpu_gc880_vertex_element_value_valid(value)) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: invalid GC880 vertex element "
+                                      "at 0x%" HWADDR_PRIx "\n",
+                                      state_offset + i * sizeof(uint32_t));
+                        return;
+                    }
+                }
+            }
 
             if ((delay_states ?
                  (state_offset != GPU_FE_EVENT_DELAY_STATE_BASE ||
