@@ -50,6 +50,10 @@
 
 ## Task process lifecycle
 
+- Never leave a task-started process running when it is no longer actively
+  needed. Stop it through its normal shutdown path and verify exit before
+  ending a turn, switching tasks, or handing control back; do not keep idle
+  QEMU windows, builds, tests, replays, or debugging jobs for possible reuse.
 - At task start and whenever resuming work, check the recorded process state for
   QEMU instances left by earlier turns or rounds. If an instance belongs to this
   task and is no longer needed, shut it down through QMP or its normal cleanup
