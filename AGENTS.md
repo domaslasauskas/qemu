@@ -64,6 +64,10 @@
   running. Keep polling that session while its work is needed; once the work is
   complete or abandoned, stop it and verify exit instead of leaving the session
   detached.
+- Before relaunching a build, qtest, firmware boot, or replay, check whether a
+  prior task-owned session for the same work is still live. Reuse and poll that
+  session, or stop it and verify exit before starting a replacement; never let
+  duplicate runs consume resources in the background.
 - At the start or resumption of a round, inspect its process and tool-session
   records. Reap completed tool sessions and verify task-owned processes have
   exited before starting another long run or handing control back.
