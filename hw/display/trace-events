@@ -263,6 +263,7 @@ imx6_gpu_render_event(uint32_t model, uint32_t event, uint32_t source) "model=0x
 imx6_gpu_render_mmu_state(uint32_t model, uint32_t offset, uint32_t value) "model=0x%x offset=0x%03x value=0x%08x"
 imx6_gpu_render_mmu_write(uint32_t model, uint32_t offset, uint32_t value) "model=0x%x offset=0x%03x value=0x%08x"
 imx6_gpu_render_draw_instanced(uint32_t address, uint32_t vertices, uint32_t primitive, bool indexed) "address=0x%08x vertices=%u primitive=%u indexed=%d"
+imx6_gpu_render_vertex_reuse(uint32_t address, bool enabled, uint32_t anchor_hits, uint32_t anchor_fetches) "address=0x%08x enabled=%d anchor_hits=%u anchor_fetches=%u"
 imx6_gpu_render_draw_bounds(uint32_t address, uint32_t vertices, uint32_t inputs, uint32_t output, int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, uint32_t target, uint32_t stride) "address=0x%08x vertices=%u inputs=%u output=%u bounds=[%d,%d]-[%d,%d] target=0x%08x stride=0x%x"
 imx6_gpu_render_draw_state(uint32_t address, uint32_t blend, uint32_t shader_range, uint32_t texture_config, uint32_t texture_config1, uint32_t texture_size, uint32_t texture_address, bool texture_translated, uint32_t texture_physical) "address=0x%08x blend=0x%08x shader=0x%08x texture={config0=0x%08x,config1=0x%08x,size=0x%08x,address=0x%08x,translated=%d,physical=0x%08x}"
 imx6_gpu_render_draw_sampler(uint32_t address, uint32_t linear_stride) "address=0x%08x linear_stride=0x%08x"

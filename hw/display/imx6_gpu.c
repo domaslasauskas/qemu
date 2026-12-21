@@ -73,6 +73,7 @@
 #define GPU_FE_3D_PIPE_SELECT         0x3800
 #define GPU_FE_3D_FLUSH_CACHE         0x380c
 #define GPU_FE_3D_VERTEX_ELEMENT_CONFIG 0x3814
+#define GPU_FE_3D_VERTEX_ELEMENT_CONFIG_REUSE 0x00000010
 #define GPU_FE_3D_CAPTURED_GLOBAL_STATE_381C 0x381c
 #define GPU_FE_3D_VARYING_COMPONENT_USE 0x3828
 #define GPU_FE_3D_UNKNOWN_STATE_3834    0x3834
@@ -1139,7 +1140,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_VERTEX_ELEMENT_CONFIG:
-        if (value != 1) {
+        if (value != 1 &&
+            value != (1 | GPU_FE_3D_VERTEX_ELEMENT_CONFIG_REUSE)) {
             return false;
         }
         break;
@@ -3286,6 +3288,12 @@ static bool imx6_gpu_render_draw_instanced(IMX6GPURendererState *s,
     uint32_t i;
     uint32_t index_size;
     uint32_t reject_stage = 0;
+    uint32_t fan_reuse_hits = 0;
+    uint32_t fan_anchor_fetches = 0;
+    bool vertex_reuse =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(
+            GPU_FE_3D_VERTEX_ELEMENT_CONFIG)] &
+        GPU_FE_3D_VERTEX_ELEMENT_CONFIG_REUSE;
     float min_x = INFINITY, min_y = INFINITY;
     float max_x = -INFINITY, max_y = -INFINITY;
     IMX6GPUVertex triangle[3];
@@ -3324,6 +3332,7 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
         instance_count != 1 ||
         (primitive != IMX6_GPU_RENDER_PRIMITIVE_TRIANGLES &&
          primitive != IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN) ||
+        (primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN && indexed) ||
         (primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN &&
          vertex_count < 3)) {
         reject_stage = 2;
@@ -3516,6 +3525,16 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
                 triangle[1] = vertex;
             } else {
                 triangle[2] = vertex;
+                if (vertex_reuse) {
+                    fan_reuse_hits++;
+                } else {
+                    /* Without FE reuse, fetch the fan anchor for each face. */
+                    if (!imx6_gpu_render_fetch_vertex(s, start,
+                                                      &triangle[0])) {
+                        goto unsupported;
+                    }
+                    fan_anchor_fetches++;
+                }
                 if (!imx6_gpu_render_raster_triangle(s, triangle)) {
                     goto unsupported;
                 }
@@ -3529,6 +3548,12 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
                 goto unsupported;
             }
         }
+    }
+
+    if (primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN) {
+        trace_imx6_gpu_render_vertex_reuse(
+            address - 4 * sizeof(uint32_t), vertex_reuse,
+            fan_reuse_hits, fan_anchor_fetches);
     }
 
     if (vertex_count == 114 || vertex_count == 204 ||

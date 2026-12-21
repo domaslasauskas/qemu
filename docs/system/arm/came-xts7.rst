@@ -1727,6 +1727,19 @@ allocation is 2 and continues through the color path. Only temporary-register
 accesses within the implemented GC880 shader subset are modeled; other shader
 instructions and complete pipeline behavior remain unsupported.
 
+Round 305 accepts the captured GC880 ``GL_VERTEX_ELEMENT_CONFIG`` value
+``0x11`` at ``0x3814`` and uses its vertex-reuse bit for triangle-fan anchor
+reuse. The frame695-derived qtest submits that state before a four-vertex fan,
+checks 5,180 changed guest-surface words, preserves the decoy surface, observes
+two anchor reuse hits with no anchor refetches, and verifies FE completion and
+EVENT IRQ acknowledgement. The state test accepts ``0x1`` and ``0x11`` and
+rejects ``0x3``, ``0x10`` and ``0x31`` before FE progress; migration preserves
+``0x11``. In a headless original-firmware replay the captured state is followed
+by a four-vertex fan draw and the trace records two anchor reuse hits. The run
+then reaches the next unsupported state at ``0x1604 = 0x686``. Other reuse
+modes and indexed triangle fans remain unsupported and are rejected before
+rendering. Full GC880 behavior, visible Qt output and touch remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

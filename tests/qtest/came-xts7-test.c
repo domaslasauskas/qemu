@@ -14294,6 +14294,19 @@ static void test_came_xts7_gpu_3d_draw_instanced_fe(void)
     gpu_submit_gc880_commands(qts, command_address, commands, command_size);
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
     g_assert_false(qtest_get_irq(qts, 9));
+
+    memset(commands, 0, sizeof(commands));
+    stl_le_p(commands, 0x60160001);
+    stl_le_p(commands + 4, 4);
+    stl_le_p(commands + 8, 0);
+    command_size = 16;
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0xe01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 9));
     qtest_quit(qts);
 
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
@@ -14318,6 +14331,7 @@ static uint32_t gpu_frame695_test_clip_right;
 static uint32_t gpu_frame695_test_clip_bottom;
 static uint32_t gpu_frame695_pa_zero_setup_6_value;
 static bool gpu_frame695_triangle_fan_mode;
+static bool gpu_frame695_vertex_reuse_mode;
 static bool gpu_frame695_pixel_uniform_mode;
 static bool gpu_frame695_linear_color_target_mode;
 static bool gpu_frame695_depth_disabled_mode;
@@ -14389,6 +14403,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
                       "-trace enable=imx6_gpu_render_shader_budget_reject "
                       "-trace enable=imx6_gpu_render_ts_color "
                       "-trace enable=imx6_gpu_render_draw_stream_capture "
+                      "-trace enable=imx6_gpu_render_vertex_reuse "
                       "-trace file=%s", trace_path);
     qtest_writel(qts, ANATOP_PLL_USB1,
                  (qtest_readl(qts, ANATOP_PLL_USB1) & ~(1U << 16)) |
@@ -14662,6 +14677,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
         const uint32_t logic_op_mask = 0xfffffc7f;
         size_t insert_offset = draws[0] * sizeof(uint32_t);
         size_t state_size = 0;
+        const uint32_t vertex_element_config = 0x11;
 
         const uint32_t depth_config = gpu_frame695_triangle_fan_mode ?
                                       0 :
@@ -14688,6 +14704,9 @@ static void test_came_xts7_gpu_frame695_replay(void)
         size_t state_bytes = 128;
 
         if (gpu_frame695_triangle_fan_mode) {
+            state_bytes += 8;
+        }
+        if (gpu_frame695_vertex_reuse_mode) {
             state_bytes += 8;
         }
         if (gpu_frame695_pixel_uniform_mode) {
@@ -14718,6 +14737,12 @@ static void test_came_xts7_gpu_frame695_replay(void)
             state_size = gpu_append_gc880_load_state(
                 (uint8_t *)commands + insert_offset, state_size,
                 0x142c / 4, 1, false, &color_format);
+            inserted_state_words += 2;
+        }
+        if (gpu_frame695_vertex_reuse_mode) {
+            state_size = gpu_append_gc880_load_state(
+                (uint8_t *)commands + insert_offset, state_size,
+                0x3814 / 4, 1, false, &vertex_element_config);
             inserted_state_words += 2;
         }
         state_size = gpu_append_gc880_load_state(
@@ -15015,6 +15040,12 @@ static void test_came_xts7_gpu_frame695_replay(void)
         g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
         g_assert_nonnull(strstr(
             trace, "DRAW_INSTANCED instances 1 vertices 4 start 0"));
+        if (gpu_frame695_vertex_reuse_mode) {
+            g_assert_nonnull(strstr(
+                trace, "imx6_gpu_render_vertex_reuse"));
+            g_assert_nonnull(strstr(
+                trace, "enabled=1 anchor_hits=2 anchor_fetches=0"));
+        }
         g_free(trace);
         g_free(target);
         g_free(color_decoy);
@@ -16311,6 +16342,17 @@ static void test_came_xts7_gpu_frame695_triangle_fan(void)
     gpu_frame695_triangle_fan_mode = false;
 }
 
+static void test_came_xts7_gpu_frame695_vertex_reuse_fan(void)
+{
+    gpu_frame695_triangle_fan_mode = true;
+    gpu_frame695_vertex_reuse_mode = true;
+    gpu_frame695_pa_zero_setup_6_value = 0x38801003;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_pa_zero_setup_6_value = 0;
+    gpu_frame695_vertex_reuse_mode = false;
+    gpu_frame695_triangle_fan_mode = false;
+}
+
 static void test_came_xts7_gpu_frame695_pixel_uniform(void)
 {
     gpu_frame695_pixel_uniform_mode = true;
@@ -17313,8 +17355,31 @@ static void test_came_xts7_gpu_captured_state_381c(void)
     g_assert_false(qtest_get_irq(qts, 9));
 
     qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x3814), ==, 0);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x381c), ==, 0);
     qtest_quit(qts);
+
+    /* Accept only the captured base/reuse configurations for 0x3814. */
+    for (uint32_t value = 0; value < 3; value++) {
+        const uint32_t invalid_configs[] = { 3, 0x10, 0x31 };
+        uint32_t invalid_config = invalid_configs[value];
+
+        qts = qtest_init("-machine came-xts7 -m 16M -d guest_errors");
+        qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, event_mask);
+        memset(commands, 0, sizeof(commands));
+        command_size = gpu_append_gc880_load_state(
+            commands, 0, 0x3814 / 4, 1, false, &invalid_config);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0xe01, 1, false, &event);
+        stl_le_p(commands + command_size, 2U << 27);
+        command_size += 8;
+        gpu_submit_gc880_commands(qts, command_address, commands,
+                                  command_size);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 9));
+        qtest_quit(qts);
+    }
 
     for (uint32_t value = 3; value <= 5; value += 2) {
         qts = qtest_init("-machine came-xts7 -m 16M -d guest_errors");
@@ -21021,7 +21086,7 @@ static void test_came_xts7_gpu_migration(void)
     const uint32_t gc880_context_1a0[] = { 0x2c88abe0, 0x2c88ac20 };
     const uint32_t gc880_context_1a8[] = { 0x8, 0x8 };
     const uint32_t gc880_context_191[] = { 0x12345678, 0x9abcdef0 };
-    const uint32_t gc880_captured_global_state[] = { 1, 0, 4, 0 };
+    const uint32_t gc880_captured_global_state[] = { 0x11, 0, 4, 0 };
     const uint32_t gc880_w_clip_limit = 0x3dcccccd;
     const uint32_t gc880_pa_zero_setup_6 = 0x38089113;
     const uint32_t gc880_hdepth_control = 0x00007000;
@@ -21401,6 +21466,7 @@ static void test_came_xts7_gpu_migration(void)
                     gc880_context_191[0]);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x648), ==,
                     gc880_context_191[1]);
+    g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x3814), ==, 0x11);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x381c), ==, 4);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x0a2c), ==,
                     gc880_w_clip_limit);
@@ -21891,6 +21957,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_replay);
     qtest_add_func("came-xts7/gpu-frame695-triangle-fan",
                    test_came_xts7_gpu_frame695_triangle_fan);
+    qtest_add_func("came-xts7/gpu-frame695-vertex-reuse-fan",
+                   test_came_xts7_gpu_frame695_vertex_reuse_fan);
     qtest_add_func("came-xts7/gpu-frame695-pixel-uniform",
                    test_came_xts7_gpu_frame695_pixel_uniform);
     qtest_add_func("came-xts7/gpu-frame695-stride8-render",
