@@ -105,7 +105,9 @@
 #define GPU_FE_3D_PA_WIDE_LINE_WIDTH0   0x0a38
 #define GPU_FE_3D_PA_WIDE_LINE_WIDTH1   0x0a3c
 #define GPU_FE_3D_PA_ZERO_SETUP_3       0x0a28
-#define GPU_FE_3D_PA_ZERO_SETUP_4       0x0a34
+#define GPU_FE_3D_PA_CONFIG             0x0a34
+#define GPU_FE_3D_PA_CONFIG_FILL_MASK   0x00003000
+#define GPU_FE_3D_PA_CONFIG_FILL_SOLID  0x00002000
 #define GPU_FE_3D_PA_ZERO_SETUP_5       0x0a40
 #define GPU_FE_3D_PA_ZERO_SETUP_6       0x0a80
 #define GPU_FE_3D_PA_FIXED_SETUP_3      0x0a84
@@ -1243,8 +1245,14 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
-    case GPU_FE_3D_PA_ZERO_SETUP_4:
-        if (value != 0 && value != 0x00412000) {
+    case GPU_FE_3D_PA_CONFIG:
+        /*
+         * The captured target programs SOLID fill, SMOOTH shading and
+         * WIDE_LINE.  Bit 29 is present in the device capture but is not
+         * described by the available GC880 state XML; preserve it without
+         * assigning it a meaning.
+         */
+        if (value != 0 && value != 0x00412000 && value != 0x20412000) {
             return false;
         }
         break;
@@ -1658,8 +1666,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
               offset <= GPU_FE_3D_PA_ZERO_SETUP_2 + 8) ||
              (offset >= GPU_FE_3D_PA_ZERO_SETUP_3 &&
               offset <= GPU_FE_3D_PA_ZERO_SETUP_3 + 8) ||
-             (offset >= GPU_FE_3D_PA_ZERO_SETUP_4 &&
-              offset <= GPU_FE_3D_PA_ZERO_SETUP_4 + 8) ||
+             (offset >= GPU_FE_3D_PA_CONFIG &&
+              offset <= GPU_FE_3D_PA_CONFIG + 8) ||
              (offset >= GPU_FE_3D_PA_ZERO_SETUP_5 &&
               offset <= GPU_FE_3D_PA_ZERO_SETUP_5 + 40) ||
              (offset >= GPU_FE_3D_PA_ZERO_SETUP_6 &&
@@ -3286,6 +3294,13 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
         goto unsupported;
     }
 
+    /* This renderer implements the GC880 solid triangle fill path only. */
+    if ((s->state[IMX6_GPU_RENDER_STATE_INDEX(GPU_FE_3D_PA_CONFIG)] &
+         GPU_FE_3D_PA_CONFIG_FILL_MASK) != GPU_FE_3D_PA_CONFIG_FILL_SOLID) {
+        reject_stage = 11;
+        goto unsupported;
+    }
+
     if (indexed) {
         switch (index_type) {
         case 0:
@@ -3775,8 +3790,8 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                 state_offset == GPU_FE_3D_PA_ZERO_SETUP_2 && count == 3;
             bool pa_zero_setup_3 =
                 state_offset == GPU_FE_3D_PA_ZERO_SETUP_3 && count == 3;
-            bool pa_zero_setup_4 =
-                state_offset == GPU_FE_3D_PA_ZERO_SETUP_4 && count == 3;
+            bool pa_config_setup =
+                state_offset == GPU_FE_3D_PA_CONFIG && count == 3;
             bool pa_zero_setup_5 =
                 state_offset == GPU_FE_3D_PA_ZERO_SETUP_5 && count == 11;
             bool setup_float =
@@ -3893,7 +3908,7 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                   !pa_fixed_setup &&
                   !pa_fixed_setup_2 && !pa_fixed_setup_3 && !setup_fixed &&
                   !setup_fixed_2 && !pa_zero_setup_2 && !pa_zero_setup_3 &&
-                  !pa_zero_setup_4 && !pa_zero_setup_5 && !setup_float &&
+                  !pa_config_setup && !pa_zero_setup_5 && !setup_float &&
                   !raster_zero_setup && !raster_zero_setup_2 &&
                   !pixel_shader_setup && !texture_setup &&
                   !captured_context_setup &&
