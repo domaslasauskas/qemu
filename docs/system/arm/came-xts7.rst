@@ -1914,6 +1914,20 @@ transitions, but the before/after screenshots are identical; application
 navigation is not verified. Full GC880 behavior, verified application touch
 response and AC5 remain open.
 
+Round 320 implements one bounded GC880 occlusion-query interval. A one-word
+``LOAD_STATE`` write to ``0x3824`` starts the interval at a nonzero, 8-byte
+aligned GPU address. Each successfully rendered supported draw contributes its
+depth-test-passing samples (or its completed color fragments when depth testing
+is disabled). A write to ``0x3830`` ends the interval and stores the accumulated
+64-bit little-endian result through the GC880 address translation path. The
+frame695-derived qtest keeps a sentinel in the result slot while the captured
+depth-tested draws execute, then checks the nonzero result, surrounding guards
+and FE completion after the control write. It also checks that reset cancels
+the interval and that an active interval survives migration. The available
+state database and Mesa code do not establish predicate behavior, multiple
+query slots, stencil accounting or results for unsupported draw paths; these
+remain outside this model. Full GC880 behavior and AC5 remain open.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the
@@ -2423,6 +2437,11 @@ References
   ``rnndb/state_2d.xml`` (``2D_SRC_CONFIG``, ``2D_SRC_COLOR_BG`` and
   ``2D_TRANSPARENCY_KIND``). The reference is mutable and does not establish
   that the captured target driver submits a color-key operation.
+* GC880 occlusion-query result semantics: Etnaviv's public
+  ``etnaviv_query_acc_occlusion.c`` uses 64-bit result slots, programs
+  ``OCCLUSION_QUERY_ADDR`` on resume and writes ``0x1df5e76`` to
+  ``OCCLUSION_QUERY_CONTROL`` on suspend. This supports the modeled result
+  width and enable/disable sequence, but does not define all GC880 edge cases.
 * GPU core clock gates and resets: captured Linux ``clk-imx6q.c`` maps the
   i.MX6DL GPU2D/GPU3D core gates to CCGR1 bits 24/26. Captured
   ``gc_hal_kernel_platform_imx6q14.c`` obtains per-core reset controls and its

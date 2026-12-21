@@ -382,6 +382,8 @@ struct IMX6GPUState {
     IMX6GPUCore core[2];
     uint32_t regs[2][IMX6_GPU_REG_COUNT];
     uint32_t gc880_context_state[IMX6_GPU_GC880_CONTEXT_SIZE / 4];
+    bool gc880_occlusion_query_active;
+    uint64_t gc880_occlusion_query_samples;
     IMX6GPUTextureCacheLine gc880_texture_cache[IMX6_GPU_TEXTURE_CACHE_LINES];
     uint64_t gc880_color_cache_address[IMX6_GPU_FRAGMENT_CACHE_LINES];
     uint64_t gc880_depth_cache_address[IMX6_GPU_FRAGMENT_CACHE_LINES];
@@ -1187,6 +1189,32 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     }
 
     switch (offset) {
+    case 0x3824: /* OCCLUSION_QUERY_ADDR */
+        if (!value || (value & (sizeof(uint64_t) - 1))) {
+            return false;
+        }
+        s->gc880_occlusion_query_active = true;
+        s->gc880_occlusion_query_samples = 0;
+        break;
+    case 0x3830: /* OCCLUSION_QUERY_CONTROL */
+        if (s->gc880_occlusion_query_active) {
+            uint8_t result[sizeof(uint64_t)];
+            hwaddr physical;
+
+            if (!imx6_gpu_gc880_translate(core,
+                    s->regs[core->index][0x3824 / sizeof(uint32_t)],
+                    &physical)) {
+                return false;
+            }
+            stq_le_p(result, s->gc880_occlusion_query_samples);
+            if (address_space_write(&address_space_memory, physical,
+                                    MEMTXATTRS_UNSPECIFIED, result,
+                                    sizeof(result)) != MEMTX_OK) {
+                return false;
+            }
+            s->gc880_occlusion_query_active = false;
+        }
+        break;
     case GPU_FE_3D_RESOLVE_KICKER:
         if ((value & 1) && !imx6_gpu_gc880_resolve(core)) {
             return false;
@@ -4056,7 +4084,8 @@ invalid:
 
 static bool imx6_gpu_render_gc880_draw(IMX6GPUCore *core,
                                       hwaddr packet_address,
-                                      uint32_t header)
+                                      uint32_t header,
+                                      uint64_t *query_samples)
 {
     IMX6GPUState *s = core->parent;
     g_autofree IMX6GPURendererState *renderer = g_new0(
@@ -4067,7 +4096,15 @@ static bool imx6_gpu_render_gc880_draw(IMX6GPUCore *core,
     memcpy(renderer->state, s->gc880_context_state,
            sizeof(renderer->state));
     memcpy(renderer->state, s->regs[core->index], IMX6_GPU_CORE_SIZE);
-    return imx6_gpu_render_draw_instanced(renderer, packet_address, header);
+    if (!imx6_gpu_render_draw_instanced(renderer, packet_address, header)) {
+        return false;
+    }
+    if (query_samples) {
+        *query_samples = renderer->draw_depth_samples ?
+                         renderer->draw_depth_passes :
+                         renderer->draw_fragments;
+    }
+    return true;
 }
 
 static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
@@ -4507,10 +4544,17 @@ static void imx6_gpu_run_gc880_fe(IMX6GPUCore *core, uint32_t control)
                               "imx6-gpu: unsupported GC880 DRAW_INSTANCED range\n");
                 return;
             }
+            uint64_t query_samples = 0;
+
             if (!imx6_gpu_render_gc880_draw(
-                    core, address + consumed * sizeof(uint32_t), header)) {
+                    core, address + consumed * sizeof(uint32_t), header,
+                    &query_samples)) {
                 qemu_log_mask(LOG_UNIMP,
                               "imx6-gpu: GC880 draw was not rendered\n");
+            } else if (s->gc880_occlusion_query_active) {
+                s->gc880_occlusion_query_samples +=
+                    MIN(UINT64_MAX - s->gc880_occlusion_query_samples,
+                        query_samples);
             }
             consumed += 3;
             trace_imx6_gpu_draw_instanced(core->index, instances,
@@ -5646,6 +5690,8 @@ static void imx6_gpu_reset_core(IMX6GPUCore *core)
     memset(s->regs[core->index], 0, sizeof(s->regs[core->index]));
     if (core->index == 0) {
         memset(s->gc880_context_state, 0, sizeof(s->gc880_context_state));
+        s->gc880_occlusion_query_active = false;
+        s->gc880_occlusion_query_samples = 0;
         memset(s->gc880_texture_cache, 0, sizeof(s->gc880_texture_cache));
         memset(s->gc880_color_cache_address, 0,
                sizeof(s->gc880_color_cache_address));
@@ -5837,13 +5883,15 @@ static void imx6_gpu_unrealize(DeviceState *dev)
 
 static const VMStateDescription vmstate_imx6_gpu = {
     .name = TYPE_IMX6_GPU,
-    .version_id = 4,
+    .version_id = 5,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_2DARRAY(regs, IMX6GPUState, 2, IMX6_GPU_REG_COUNT),
         VMSTATE_UINT8_ARRAY_V(fe_wait_parked, IMX6GPUState, 2, 2),
         VMSTATE_UINT32_ARRAY_V(gc880_context_state, IMX6GPUState,
                                IMX6_GPU_GC880_CONTEXT_SIZE / 4, 3),
+        VMSTATE_BOOL_V(gc880_occlusion_query_active, IMX6GPUState, 5),
+        VMSTATE_UINT64_V(gc880_occlusion_query_samples, IMX6GPUState, 5),
         VMSTATE_UINT64_ARRAY_V(gc880_color_cache_address, IMX6GPUState,
                                IMX6_GPU_FRAGMENT_CACHE_LINES, 4),
         VMSTATE_UINT64_ARRAY_V(gc880_depth_cache_address, IMX6GPUState,

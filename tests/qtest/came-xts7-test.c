@@ -14380,6 +14380,7 @@ static bool gpu_frame695_texture_cache_flush_mode;
 static bool gpu_frame695_texture_cache_boundary_mode;
 static bool gpu_frame695_fragment_cache_mode;
 static bool gpu_frame695_captured_3838_state_mode;
+static bool gpu_frame695_occlusion_query_mode;
 static bool gpu_frame695_vs_uniform_effect_compare;
 static uint32_t gpu_frame695_captured_vs_uniform_component_value;
 static gchar *gpu_frame695_vs_uniform_surface_hash;
@@ -15263,6 +15264,25 @@ static void test_came_xts7_gpu_frame695_replay(void)
                event_size);
         command_size += event_size;
     }
+    if (gpu_frame695_occlusion_query_mode) {
+        const uint32_t query_address = RAM_BASE + 0x4000;
+        const uint64_t start_address = RAM_BASE + 0x6000;
+        uint8_t start_query[4 * sizeof(uint32_t)] = { 0 };
+
+        stl_le_p(start_query, (1U << 27) | (1U << 16) | (0x3824 / 4));
+        stl_le_p(start_query + sizeof(uint32_t), query_address);
+        stl_le_p(start_query + 2 * sizeof(uint32_t), 2U << 27);
+        qtest_writel(qts, query_address - sizeof(uint32_t), 0xa53cc35a);
+        uint8_t sentinel[sizeof(uint64_t)];
+
+        stq_le_p(sentinel, 0xfeedfacecafebeefULL);
+        qtest_memwrite(qts, query_address, sentinel, sizeof(sentinel));
+        qtest_writel(qts, query_address + sizeof(uint64_t), 0x5ac33ca5);
+        gpu_submit_gc880_commands(qts, start_address, start_query,
+                                  sizeof(start_query));
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        start_address + sizeof(start_query));
+    }
     qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
     qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
     qtest_memwrite(qts, command_address, (const uint8_t *)commands,
@@ -15274,6 +15294,29 @@ static void test_came_xts7_gpu_frame695_replay(void)
                     command_address);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x664), ==,
                     command_address + command_size);
+    if (gpu_frame695_occlusion_query_mode) {
+        uint8_t result[sizeof(uint64_t)];
+        const uint32_t query_address = RAM_BASE + 0x4000;
+        const uint64_t stop_address = RAM_BASE + 0x8000;
+        uint8_t stop_query[4 * sizeof(uint32_t)] = { 0 };
+
+        qtest_memread(qts, query_address, result, sizeof(result));
+        g_assert_cmphex(ldq_le_p(result), ==, 0xfeedfacecafebeefULL);
+        stl_le_p(stop_query, (1U << 27) | (1U << 16) | (0x3830 / 4));
+        stl_le_p(stop_query + sizeof(uint32_t), 0x01df5e76);
+        stl_le_p(stop_query + 2 * sizeof(uint32_t), 2U << 27);
+        qtest_memwrite(qts, stop_address, stop_query, sizeof(stop_query));
+        qtest_writel(qts, IMX6_GPU_3D_BASE + 0x654, stop_address);
+        qtest_writel(qts, IMX6_GPU_3D_BASE + 0x658, (1U << 16) | 2);
+        g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x664), ==,
+                        stop_address + sizeof(stop_query));
+        qtest_memread(qts, query_address, result, sizeof(result));
+        g_assert_cmpuint(ldq_le_p(result), >, 0);
+        g_assert_cmphex(qtest_readl(qts, query_address - sizeof(uint32_t)), ==,
+                        0xa53cc35a);
+        g_assert_cmphex(qtest_readl(qts, query_address + sizeof(uint64_t)), ==,
+                        0x5ac33ca5);
+    }
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x6a0), ==,
                     gpu_frame695_captured_strided_input_mode ? 0x14 :
                     gpu_frame695_stride8_mode ? 8 : 0xc);
@@ -17019,6 +17062,36 @@ frame695_cleanup:
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x6a0), ==, 0);
         g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x6a4), ==, 0);
     }
+    if (gpu_frame695_occlusion_query_mode) {
+        uint8_t stop_query[4 * sizeof(uint32_t)] = { 0 };
+        uint8_t sentinel[sizeof(uint64_t)];
+        const uint32_t query_address = RAM_BASE + 0x4000;
+        const uint64_t stop_address = RAM_BASE + 0x8000;
+
+        stq_le_p(sentinel, 0xfeedfacecafebeefULL);
+        qtest_memwrite(qts, query_address, sentinel, sizeof(sentinel));
+        qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                     ANATOP_PLL_LOCK | (1U << 13) | 1U);
+        uint32_t cbcmr = qtest_readl(qts, CCM_CBCMR);
+
+        cbcmr &= ~((3U << 8) | (7U << 29) | (3U << 4) | (7U << 26));
+        cbcmr |= (2U << 8) | (2U << 4);
+        qtest_writel(qts, CCM_CBCMR, cbcmr);
+        qtest_writel(qts, CCM_CCGR1,
+                     qtest_readl(qts, CCM_CCGR1) | (3U << 26));
+        stl_le_p(stop_query, (1U << 27) | (1U << 16) | (0x3830 / 4));
+        stl_le_p(stop_query + sizeof(uint32_t), 0x01df5e76);
+        stl_le_p(stop_query + 2 * sizeof(uint32_t), 2U << 27);
+        qtest_memwrite(qts, stop_address, stop_query, sizeof(stop_query));
+        qtest_writel(qts, IMX6_GPU_3D_BASE + 0x654, stop_address);
+        qtest_writel(qts, IMX6_GPU_3D_BASE + 0x658, (1U << 16) | 2);
+        g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                        stop_address + sizeof(stop_query));
+        uint8_t result[sizeof(uint64_t)];
+
+        qtest_memread(qts, query_address, result, sizeof(result));
+        g_assert_cmphex(ldq_le_p(result), ==, 0xfeedfacecafebeefULL);
+    }
     qtest_quit(qts);
     g_assert_true(g_file_get_contents(trace_path, &trace, NULL, NULL));
     if (gpu_frame695_texture_cache_mode) {
@@ -17319,6 +17392,70 @@ static void test_came_xts7_gpu_frame695_captured_3838_state_render(void)
     gpu_frame695_captured_3838_state_mode = true;
     test_came_xts7_gpu_frame695_replay();
     gpu_frame695_captured_3838_state_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_occlusion_query(void)
+{
+    gpu_frame695_captured_depth_mode = true;
+    gpu_frame695_occlusion_query_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_occlusion_query_mode = false;
+    gpu_frame695_captured_depth_mode = false;
+}
+
+static void test_came_xts7_gpu_occlusion_query_migration(void)
+{
+    gchar *path = NULL;
+    gchar *uri;
+    int fd;
+    QTestState *src;
+    QTestState *dst;
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t result_address = RAM_BASE + 0x4000;
+    uint8_t start[4 * sizeof(uint32_t)] = { 0 };
+    uint8_t stop[4 * sizeof(uint32_t)] = { 0 };
+    uint8_t result[sizeof(uint64_t)];
+
+    fd = g_file_open_tmp("came-xts7-gpu-occlusion-migration-XXXXXX",
+                         &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    unlink(path);
+    uri = g_strdup_printf("file:%s", path);
+    src = qtest_init("-machine came-xts7 -m 16M");
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    qtest_writel(src, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+    qtest_writel(src, CCM_CCGR1, qtest_readl(src, CCM_CCGR1) | (3U << 26));
+    stl_le_p(start, (1U << 27) | (1U << 16) | (0x3824 / 4));
+    stl_le_p(start + sizeof(uint32_t), result_address);
+    stl_le_p(start + 2 * sizeof(uint32_t), 2U << 27);
+    stl_le_p(start + 3 * sizeof(uint32_t), 0);
+    stq_le_p(result, 0xfeedfacecafebeefULL);
+    qtest_memwrite(src, result_address, result, sizeof(result));
+    qtest_memwrite(src, command_address, start, sizeof(start));
+    qtest_writel(src, GPU3D_FE_COMMAND_ADDRESS, command_address);
+    qtest_writel(src, GPU3D_FE_CONTROL, (1U << 16) | 2);
+    g_assert_cmphex(qtest_readl(src, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + sizeof(start));
+
+    pcf8563_migrate(src, dst, uri);
+    stl_le_p(stop, (1U << 27) | (1U << 16) | (0x3830 / 4));
+    stl_le_p(stop + sizeof(uint32_t), 0x01df5e76);
+    stl_le_p(stop + 2 * sizeof(uint32_t), 2U << 27);
+    stl_le_p(stop + 3 * sizeof(uint32_t), 0);
+    qtest_memwrite(dst, command_address, stop, sizeof(stop));
+    qtest_writel(dst, GPU3D_FE_COMMAND_ADDRESS, command_address);
+    qtest_writel(dst, GPU3D_FE_CONTROL, (1U << 16) | 2);
+    g_assert_cmphex(qtest_readl(dst, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + sizeof(stop));
+    qtest_memread(dst, result_address, result, sizeof(result));
+    g_assert_cmphex(ldq_le_p(result), ==, 0);
+
+    qtest_quit(src);
+    qtest_quit(dst);
+    g_free(uri);
+    g_free(path);
 }
 
 static void test_came_xts7_gpu_frame695_texture_cache_boundary(void)
@@ -23385,6 +23522,10 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_fragment_cache);
     qtest_add_func("came-xts7/gpu-frame695-captured-3838-state-render",
                    test_came_xts7_gpu_frame695_captured_3838_state_render);
+    qtest_add_func("came-xts7/gpu-frame695-occlusion-query",
+                   test_came_xts7_gpu_frame695_occlusion_query);
+    qtest_add_func("came-xts7/gpu-occlusion-query-migration",
+                   test_came_xts7_gpu_occlusion_query_migration);
     qtest_add_func("came-xts7/gpu-frame695-texture-cache-boundary-render",
                    test_came_xts7_gpu_frame695_texture_cache_boundary);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-target-render",
