@@ -99,8 +99,10 @@
 #define GPU_FE_3D_VERTEX_INPUT_COUNT_MASK 0x0000000f
 #define GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_TWO 0x00000102
 #define GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_THREE 0x00000103
+#define GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_FOUR 0x00000204
 #define GPU_FE_3D_VERTEX_TEMP_CONTROL   0x080c
 #define GPU_FE_3D_VERTEX_TEMP_COUNT_MASK 0x0000003f
+#define GPU_FE_3D_VERTEX_OUTPUT_0       0x0810
 #define GPU_FE_3D_PIXEL_TEMP_CONTROL    0x100c
 #define GPU_FE_3D_PIXEL_TEMP_COUNT_MASK 0x0000003f
 #define GPU_FE_3D_TEMP_REGISTER_COUNT   128
@@ -1376,7 +1378,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case GPU_FE_3D_VERTEX_INPUT_COUNT:
         if (value != 0 &&
             value != GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_TWO &&
-            value != GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_THREE) {
+            value != GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_THREE &&
+            value != GPU_FE_3D_VERTEX_INPUT_COUNT_CAPTURED_FOUR) {
             return false;
         }
         break;
@@ -1410,8 +1413,8 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
             return false;
         }
         break;
-    case 0x0810:
-        if (value != 0 && value != 1 && value != 0x100) {
+    case GPU_FE_3D_VERTEX_OUTPUT_0:
+        if (value != 0 && value != 1 && value != 0x100 && value != 4) {
             return false;
         }
         break;

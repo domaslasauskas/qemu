@@ -185,6 +185,20 @@ The machine-specific connections are:
   state and assigns it no viewport or raster meaning. This test demonstrates
   command progress and guest surface writes with the state present, not
   physical-GPU pixel parity.
+  Round 311 follows the original-firmware stop at ``VS.INPUT_COUNT`` offset
+  ``0x0808`` with the captured four-input value ``0x204``. The Etnaviv map
+  defines the low count as four and leaves bits 12:8 unknown; QEMU preserves
+  the captured high field without assigning it extra semantics. A frame695-
+  derived indexed draw test combines the four captured elements and route
+  ``0x03010200`` with the 20/4 two-stream layout, then checks guest surface and
+  resolve writes plus FE/EVENT completion. This is bounded input-fetch and
+  draw-path evidence, not general four-input GPU support or display scanout.
+  The qtest also checks reset and migration of the captured setup words.
+  The original-firmware replay passed ``0x0808=0x204`` and executed 304
+  indexed draws before stopping at ``0x085c=0x00390000``. Its deswizzled guest
+  target shows the UI background, status bar and navigation; center text remains
+  visibly garbled. This is target-memory evidence from headless QEMU, not host
+  scanout or physical pixel parity.
   See `Etnaviv's GC state map
   <https://github.com/prothesman/VivanteGPU/blob/master/rnndb/state_3d.xml>`_.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
