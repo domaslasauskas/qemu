@@ -109,6 +109,10 @@
 - Verify that each task-owned process exited. If a process ignores graceful
   shutdown, escalate only for the recorded task-owned PID after checking its
   command line again.
+- Treat tool-session completion and process exit as separate checks: before
+  handing control back, inspect the live process list for every recorded PID
+  and confirm it is gone. A closed tool session or empty output does not prove
+  that a child QEMU, test, or replay process exited.
 - Never stop a process merely because it is idle or appears related. Do not
   stop processes that belong to the user, Docker, another project, or another
   active task. Identify ownership from the exact command line and launch record
