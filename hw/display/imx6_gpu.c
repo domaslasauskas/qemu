@@ -1261,11 +1261,21 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         break;
     case GPU_FE_3D_DECODE_SELECT:
     case GPU_FE_3D_SHADER_PC_STATE:
-        if (value != 0 &&
-            !(offset == GPU_FE_3D_DECODE_SELECT && value == 0x11) &&
-            !(offset == GPU_FE_3D_SHADER_PC_STATE &&
-              (value == 0x00050000 || value == 0x00060000 ||
-               value == 0x00070000))) {
+        if (offset == GPU_FE_3D_SHADER_PC_STATE) {
+            uint32_t first = value & 0xffff;
+            uint32_t last = value >> 16;
+
+            /*
+             * GC880 RANGE selects an inclusive vertex-shader instruction
+             * interval. Bound it to the interpreter's 1024-instruction
+             * instruction store and reject reversed intervals. This also
+             * accepts the captured firmware range 0x00390000 (instructions
+             * 0 through 57).
+             */
+            if (last >= 1024 || first > last) {
+                return false;
+            }
+        } else if (value != 0 && value != 0x11) {
             return false;
         }
         break;

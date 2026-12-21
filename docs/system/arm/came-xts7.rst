@@ -199,6 +199,21 @@ The machine-specific connections are:
   target shows the UI background, status bar and navigation; center text remains
   visibly garbled. This is target-memory evidence from headless QEMU, not host
   scanout or physical pixel parity.
+  Round 312 executes the captured GC880 vertex-shader range written to
+  ``0x085c``. The Etnaviv map identifies this as the inclusive instruction
+  range; the target writes ``0x00390000`` for instructions 0 through 57.
+  QEMU bounds the range to the 1024-instruction store and runs it through the
+  existing vertex interpreter. A frame695-derived qtest submits this range
+  with captured shader state and verifies surface writes, resolve, FE/EVENT
+  completion, reset and migration. In the original-firmware replay, the
+  diagnostic does not write ``0x00390000``: it records 163 draw-instanced and
+  draw-bounds pairs using shorter captured vertex ranges, with no FE draw
+  rejects and 1,008 raster rejects. Serial confirms ``MegatronUI`` running as
+  guest PID 488 after 60 seconds. Deswizzled target memory shows the UI
+  background, status/navigation and garbled center text. This remains guest
+  memory evidence, not host scanout or physical pixel parity, and the Qt home
+  screen is not verified. Other shader programs and general GC880 behavior
+  remain unsupported.
   See `Etnaviv's GC state map
   <https://github.com/prothesman/VivanteGPU/blob/master/rnndb/state_3d.xml>`_.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
