@@ -14377,6 +14377,7 @@ static bool gpu_frame695_texture_cache_mode;
 static bool gpu_frame695_texture_cache_flush_mode;
 static bool gpu_frame695_texture_cache_boundary_mode;
 static bool gpu_frame695_fragment_cache_mode;
+static bool gpu_frame695_captured_3838_state_mode;
 static bool gpu_frame695_vs_uniform_effect_compare;
 static uint32_t gpu_frame695_captured_vs_uniform_component_value;
 static gchar *gpu_frame695_vs_uniform_surface_hash;
@@ -14415,6 +14416,7 @@ static void test_came_xts7_gpu_frame695_replay(void)
     size_t inserted_state_words = INSERTED_STATE_WORDS;
     size_t changed = 0, changed_surface_words = 0;
     size_t captured_temp_count_writes = 0;
+    size_t captured_3838_state_writes = 0;
     size_t changed_scissor_inside = 0, changed_scissor_outside = 0;
     size_t changed_depth_samples = 0, error_sum = 0;
     size_t changed_scissor_depth_inside = 0;
@@ -14592,6 +14594,14 @@ static void test_came_xts7_gpu_frame695_replay(void)
             captured_temp_count_writes++;
         }
 
+        if (gpu_frame695_captured_3838_state_mode && word > 0 &&
+            value == 0x80000000 &&
+            ldl_le_p(data - sizeof(uint32_t)) == 0x08010e0e) {
+            stl_le_p(data, 0x48000000);
+            value = 0x48000000;
+            captured_3838_state_writes++;
+        }
+
         if (gpu_frame695_captured_pa_config_mode && word > 0 &&
             value == 0x00412000 &&
             ldl_le_p(data - sizeof(uint32_t)) == 0x0801028d) {
@@ -14615,6 +14625,8 @@ static void test_came_xts7_gpu_frame695_replay(void)
             }
         }
     }
+    g_assert_cmpuint(captured_3838_state_writes, ==,
+                     gpu_frame695_captured_3838_state_mode ? 1 : 0);
     if (gpu_frame695_captured_strided_input_mode) {
         enum {
             INTERLEAVED_BASE = 0x25000000,
@@ -17283,6 +17295,13 @@ static void test_came_xts7_gpu_frame695_fragment_cache(void)
     gpu_frame695_fragment_cache_mode = true;
     test_came_xts7_gpu_frame695_replay();
     gpu_frame695_fragment_cache_mode = false;
+}
+
+static void test_came_xts7_gpu_frame695_captured_3838_state_render(void)
+{
+    gpu_frame695_captured_3838_state_mode = true;
+    test_came_xts7_gpu_frame695_replay();
+    gpu_frame695_captured_3838_state_mode = false;
 }
 
 static void test_came_xts7_gpu_frame695_texture_cache_boundary(void)
@@ -23300,6 +23319,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_texture_cache_flush);
     qtest_add_func("came-xts7/gpu-frame695-fragment-cache-writeback",
                    test_came_xts7_gpu_frame695_fragment_cache);
+    qtest_add_func("came-xts7/gpu-frame695-captured-3838-state-render",
+                   test_came_xts7_gpu_frame695_captured_3838_state_render);
     qtest_add_func("came-xts7/gpu-frame695-texture-cache-boundary-render",
                    test_came_xts7_gpu_frame695_texture_cache_boundary);
     qtest_add_func("came-xts7/gpu-frame695-linear-color-target-render",

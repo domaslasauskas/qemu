@@ -1880,6 +1880,19 @@ is used here. CPU-write snooping and fast-clear tile-status interaction remain
 unsupported, along with full GC880 behavior, physical pixel parity, the visible
 Qt homescreen and touch. AC5 remains open.
 
+Round 317 accepts the captured GC880 context value ``0x3838 = 0x48000000``.
+The Round313 firmware trace stopped at this value, and the public etnaviv state
+database still labels the register undocumented. QEMU retains the accepted
+state without assigning it meaning. A frame695-derived qtest changes a captured
+``0x3838 = 0x80000000`` context write to ``0x48000000``, then checks the
+following indexed render's guest-memory result and FE/EVENT completion. A
+separate original-firmware replay continued through repeated 108-index textured
+draws to ``MegatronUI``; that trace does not contain a ``0x48000000`` write.
+Its QMP capture shows status and footer controls with an incomplete central
+loading view. It does not show the Qt homescreen or establish physical pixel
+parity. The meaning of ``0x3838`` and exact UI text rendering remain open, as do
+touch consumption, the rest of GC880 and AC5.
+
 The GC320 FE accepts the captured tile-status cache flush at ``0x1650 = 1``
 as a no-op because this model has no tile-status cache. The original firmware
 also loads ``0x3808 = 0x701`` into the GC320 FE stream and follows it with the

@@ -1286,7 +1286,9 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         }
         break;
     case GPU_FE_3D_UNKNOWN_STATE_3834 + 4:
-        if (value != 0 && value != 0x80000000) {
+        /* Captured GC880 context value; the register meaning is unknown. */
+        if (value != 0 && value != 0x80000000 &&
+            value != 0x48000000) {
             return false;
         }
         break;
