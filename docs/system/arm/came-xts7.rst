@@ -160,6 +160,23 @@ The machine-specific connections are:
   routing encodings and general vertex shader behavior remain unsupported.
   This qtest does not
   establish a visible Qt home screen or physical pixel parity.
+  Round 309 extends this bounded draw path to the captured interleaved GC880
+  vertex input layout: the four element words, route ``0x03010200`` and stream
+  strides ``0x14``/``0x4``. The qtest packs the frame695-derived position,
+  texture-coordinate and scalar streams into a 20-byte guest vertex record,
+  submits the first captured indexed draw and checks the guest surface against
+  a no-draw baseline, guard memory, FE completion and EVENT IRQ/ack. Trace evidence
+  distinguishes the completed draw from the baseline. It rejects a valid
+  element declaration whose byte span exceeds the 20-byte stream before raster
+  work and checks stream-state reset and migration.
+  The qtest isolates this draw from the later context restore and draw in the
+  capture; those later operations remain outside this slice.
+  A headless replay of the current original firmware reaches unsupported GC880
+  state ``0xa80=0x388570af``. That run does not submit the captured
+  ``0x14``/``0x4`` pair and does not establish a visible Qt home screen.
+  This proves the modeled input fetch path can consume that layout; it does not
+  reproduce the captured application's vertex data or establish a visible Qt
+  home screen, physical pixel parity, or general GC880 vertex support.
   GC880 and GC320 also accept the driver's one-word FE EVENT LOAD_STATE packet
   at state index ``0xE01`` for command-destination events. Both cores also
   accept the pixel-destination EVENT used by the captured driver to signal

@@ -1114,8 +1114,10 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
         offset < GPU_FE_3D_CONTEXT_STATE_1A8 + 2 * sizeof(uint32_t)) {
         uint32_t first = s->regs[core->index]
             [GPU_FE_3D_CONTEXT_STATE_1A8 / sizeof(uint32_t)];
-        bool valid_first = value == 0x10 || value == 0xc || value == 0x8;
-        bool valid_second = (first == 0x8 && value == 0x8) ||
+        bool valid_first = value == 0x14 || value == 0x10 ||
+                           value == 0xc || value == 0x8;
+        bool valid_second = (first == 0x14 && value == 0x4) ||
+                            (first == 0x8 && value == 0x8) ||
                             ((first == 0x10 || first == 0xc) && value == 0x4);
 
         if (offset == GPU_FE_3D_CONTEXT_STATE_1A8 ? !valid_first :
@@ -3347,6 +3349,12 @@ static bool imx6_gpu_render_draw_instanced(IMX6GPURendererState *s,
         s->state[IMX6_GPU_RENDER_STATE_INDEX(
             GPU_FE_3D_VERTEX_INPUT_COUNT)] &
         GPU_FE_3D_VERTEX_INPUT_COUNT_MASK;
+    uint32_t first_stride =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x6a0)] & 0xff;
+    uint32_t second_stride =
+        s->state[IMX6_GPU_RENDER_STATE_INDEX(0x6a0) + 1] & 0xff;
+    bool captured_layout =
+        first_stride == 0x14 && second_stride == 4;
     uint32_t stream_mask = 0;
     uint32_t last;
     uint32_t raster_vertex_count;
@@ -3481,9 +3489,29 @@ raster_vertex_count = primitive == IMX6_GPU_RENDER_PRIMITIVE_TRIANGLE_FAN ?
     if (!input_count || input_count > 16) {
         goto invalid;
     }
+    /*
+     * The captured interleaved layout uses a 20-byte first stream and a
+     * four-byte second stream. Preserve the existing tested 16/4 and 8/8
+     * layouts, whose descriptors can span record boundaries.
+     */
     for (i = 0; i < input_count; i++) {
         uint32_t element = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x600) + i];
-        stream_mask |= 1U << ((element >> 8) & 7);
+        uint32_t stream = (element >> 8) & 7;
+        uint32_t type = element & 0xf;
+        uint32_t number = (element >> 12) & 3;
+        uint32_t components = number ? number : 4;
+        uint32_t start = (element >> 16) & 0xff;
+        uint32_t bytes_per_component = type == 8 ? sizeof(uint32_t) :
+                                                       sizeof(uint8_t);
+        uint32_t stride = s->state[IMX6_GPU_RENDER_STATE_INDEX(0x6a0) +
+                                   stream] & 0xff;
+
+        if (captured_layout &&
+            start + components * bytes_per_component > stride) {
+            reject_stage = 7;
+            goto invalid;
+        }
+        stream_mask |= 1U << stream;
     }
 
     /* Validate each referenced stream's last vertex span. */
