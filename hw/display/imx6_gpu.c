@@ -240,6 +240,8 @@
 #define GPU_2D_SRC_COLOR_KEY_HIGH    0x12dc
 #define GPU_2D_DEST_COLOR_KEY_HIGH   0x12e0
 #define GPU_2D_DEST_ROTATION_CONFIG  0x1230
+#define GPU_2D_STRETCH_FACTOR_LOW    0x1220
+#define GPU_2D_STRETCH_FACTOR_HIGH   0x1224
 #define GPU_2D_ROP                   0x125c
 #define GPU_2D_CLIP_TOP_LEFT         0x1260
 #define GPU_2D_CLIP_BOTTOM_RIGHT     0x1264
@@ -266,6 +268,7 @@
 #define GPU_2D_CLEAR_COMMAND         0
 #define GPU_2D_LINE_COMMAND          1
 #define GPU_2D_BIT_BLT_COMMAND       2
+#define GPU_2D_STRETCH_BLT_COMMAND   4
 #define GPU_2D_ROP2_PATTERN_COPY     0x0c
 #define GPU_2D_ROP2_SOURCE_COPY      ((1U << 20) | 0x0c)
 #define GPU_2D_MAX_RECTS             255
@@ -5256,6 +5259,202 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     return true;
 }
 
+static bool imx6_gpu_stretchblt_rects(IMX6GPUCore *core,
+                                      const IMX6GPURect *rects,
+                                      unsigned int count)
+{
+    IMX6GPUState *s = core->parent;
+    uint32_t *regs = s->regs[core->index];
+    uint32_t src = regs[GPU_2D_SRC_ADDRESS / 4];
+    uint32_t src_stride = regs[GPU_2D_SRC_STRIDE / 4];
+    uint32_t src_origin = regs[GPU_2D_SRC_ORIGIN / 4];
+    uint32_t dest = regs[GPU_2D_DEST_ADDRESS / 4];
+    uint32_t dest_stride = regs[GPU_2D_DEST_STRIDE / 4];
+    uint32_t dest_config = regs[GPU_2D_DEST_CONFIG / 4];
+    uint32_t clip_tl = regs[GPU_2D_CLIP_TOP_LEFT / 4];
+    uint32_t clip_br = regs[GPU_2D_CLIP_BOTTOM_RIGHT / 4];
+    uint32_t factor_x = regs[GPU_2D_STRETCH_FACTOR_LOW / 4];
+    uint32_t factor_y = regs[GPU_2D_STRETCH_FACTOR_HIGH / 4];
+    uint32_t clip_left = clip_tl & 0x7fff;
+    uint32_t clip_top = (clip_tl >> 16) & 0x7fff;
+    uint32_t clip_right = clip_br & 0x7fff;
+    uint32_t clip_bottom = (clip_br >> 16) & 0x7fff;
+    uint32_t src_origin_x = src_origin & 0xffff;
+    uint32_t src_origin_y = src_origin >> 16;
+    uint32_t src_step_x = factor_x >> 16;
+    uint32_t src_step_y = factor_y >> 16;
+    uint32_t src_row_pixels, dest_row_pixels, i;
+    uint64_t total_pixels = 0;
+    uint64_t src_min = UINT64_MAX, src_max = 0;
+    uint64_t dest_min = UINT64_MAX, dest_max = 0;
+    uint8_t *pixels;
+    uint64_t pixel_index = 0;
+
+    /*
+     * Etnaviv's GC320 register description documents integer-step sampling
+     * for STRETCH_BLT; fractional factors belong to filter-blit modes.
+     */
+    if (regs[GPU_2D_SRC_CONFIG / 4] != GPU_2D_FORMAT_A8R8G8B8 ||
+        dest_config != ((GPU_2D_STRETCH_BLT_COMMAND <<
+                         GPU_2D_COMMAND_SHIFT) | GPU_2D_FORMAT_A8R8G8B8) ||
+        (factor_x & 0x8000ffff) || (factor_y & 0x8000ffff) ||
+        regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_SOURCE_COPY ||
+        regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
+        regs[GPU_2D_PE_TRANSPARENCY / 4] ||
+        src_stride > 0x3ffff || !src_stride || (src_stride & 31) ||
+        dest_stride > 0x3ffff || !dest_stride || (dest_stride & 31) ||
+        (src & 3) || (dest & 3) || clip_left > clip_right ||
+        clip_top > clip_bottom) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: unsupported GC320 DRAW_2D stretch-blit state\n");
+        return false;
+    }
+
+    src_row_pixels = src_stride / 4;
+    dest_row_pixels = dest_stride / 4;
+    if (clip_right > dest_row_pixels) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: GC320 stretch-blit clip exceeds destination stride\n");
+        return false;
+    }
+
+    for (i = 0; i < count; i++) {
+        uint32_t left, top, right, bottom;
+        uint64_t source_left, source_top, source_right, source_bottom;
+        uint64_t rect_pixels, source_end, dest_end;
+
+        if (rects[i].left > rects[i].right ||
+            rects[i].top > rects[i].bottom) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: invalid GC320 stretch-blit rectangle\n");
+            return false;
+        }
+        left = MAX(rects[i].left, clip_left);
+        top = MAX(rects[i].top, clip_top);
+        right = MIN(rects[i].right, clip_right);
+        bottom = MIN(rects[i].bottom, clip_bottom);
+        if (left >= right || top >= bottom) {
+            continue;
+        }
+
+        source_left = (uint64_t)src_origin_x +
+                      (uint64_t)(left - rects[i].left) * src_step_x;
+        source_top = (uint64_t)src_origin_y +
+                     (uint64_t)(top - rects[i].top) * src_step_y;
+        source_right = (uint64_t)src_origin_x +
+                       (uint64_t)(right - 1 - rects[i].left) * src_step_x;
+        source_bottom = (uint64_t)src_origin_y +
+                        (uint64_t)(bottom - 1 - rects[i].top) * src_step_y;
+        if (source_right >= src_row_pixels || source_left > source_right) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 stretch-blit source exceeds stride\n");
+            return false;
+        }
+        rect_pixels = (uint64_t)(right - left) * (bottom - top);
+        if (rect_pixels > GPU_2D_MAX_PIXELS - total_pixels) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 stretch-blit pixel budget exceeded\n");
+            return false;
+        }
+        source_end = (uint64_t)src + source_bottom * src_stride +
+                     (source_right + 1) * 4;
+        dest_end = (uint64_t)dest + (uint64_t)(bottom - 1) * dest_stride +
+                   (uint64_t)right * 4;
+        if (source_end > (uint64_t)UINT32_MAX + 1 ||
+            dest_end > (uint64_t)UINT32_MAX + 1) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "imx6-gpu: GC320 stretch-blit address wraps\n");
+            return false;
+        }
+
+        src_min = MIN(src_min, (uint64_t)src + source_top * src_stride +
+                               source_left * 4);
+        src_max = MAX(src_max, source_end);
+        dest_min = MIN(dest_min, (uint64_t)dest +
+                                (uint64_t)top * dest_stride + left * 4);
+        dest_max = MAX(dest_max, dest_end);
+        total_pixels += rect_pixels;
+    }
+
+    if (src_min < dest_max && dest_min < src_max) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "imx6-gpu: overlapping GC320 stretch-blit surfaces unsupported\n");
+        return false;
+    }
+
+    if (!total_pixels) {
+        trace_imx6_gpu_stretchblt(core->index, src, dest, count, 0,
+                                  src_step_x, src_step_y);
+        return true;
+    }
+
+    pixels = g_malloc(total_pixels * 4);
+    for (i = 0; i < count; i++) {
+        uint32_t left = MAX(rects[i].left, clip_left);
+        uint32_t top = MAX(rects[i].top, clip_top);
+        uint32_t right = MIN(rects[i].right, clip_right);
+        uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+        uint32_t y;
+
+        for (y = top; y < bottom && left < right; y++) {
+            uint32_t x;
+            uint64_t source_y = (uint64_t)src_origin_y +
+                                (uint64_t)(y - rects[i].top) * src_step_y;
+
+            for (x = left; x < right; x++) {
+                uint64_t source_x = (uint64_t)src_origin_x +
+                                    (uint64_t)(x - rects[i].left) * src_step_x;
+                hwaddr source_address = (hwaddr)src +
+                                        source_y * src_stride + source_x * 4;
+
+                if (address_space_read(&address_space_memory, source_address,
+                                       MEMTXATTRS_UNSPECIFIED,
+                                       pixels + pixel_index * 4, 4) !=
+                    MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 stretch-blit source read failed\n");
+                    g_free(pixels);
+                    return false;
+                }
+                pixel_index++;
+            }
+        }
+    }
+
+    pixel_index = 0;
+    for (i = 0; i < count; i++) {
+        uint32_t left = MAX(rects[i].left, clip_left);
+        uint32_t top = MAX(rects[i].top, clip_top);
+        uint32_t right = MIN(rects[i].right, clip_right);
+        uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+        uint32_t y;
+
+        for (y = top; y < bottom && left < right; y++) {
+            size_t row_bytes = (right - left) * 4;
+            hwaddr dest_address = (hwaddr)dest + (hwaddr)y * dest_stride +
+                                  (hwaddr)left * 4;
+
+            if (address_space_write(&address_space_memory, dest_address,
+                                    MEMTXATTRS_UNSPECIFIED,
+                                    pixels + pixel_index * 4,
+                                    row_bytes) != MEMTX_OK) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "imx6-gpu: GC320 stretch-blit destination write failed\n");
+                g_free(pixels);
+                return false;
+            }
+            pixel_index += right - left;
+        }
+    }
+    g_free(pixels);
+
+    trace_imx6_gpu_stretchblt(core->index, src, dest, count, total_pixels,
+                              src_step_x, src_step_y);
+    return true;
+}
+
 static bool imx6_gpu_load_state(IMX6GPUCore *core, hwaddr offset,
                                 uint32_t value)
 {
@@ -5513,6 +5712,11 @@ static void imx6_gpu_run_fe(IMX6GPUCore *core, uint32_t control)
                 break;
             case GPU_2D_BIT_BLT_COMMAND:
                 if (!imx6_gpu_bitblt_rects(core, rects, count)) {
+                    return;
+                }
+                break;
+            case GPU_2D_STRETCH_BLT_COMMAND:
+                if (!imx6_gpu_stretchblt_rects(core, rects, count)) {
                     return;
                 }
                 break;

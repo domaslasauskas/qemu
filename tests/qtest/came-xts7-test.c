@@ -13801,6 +13801,20 @@ static void gpu_enable_gc880_clock(QTestState *qts)
                  qtest_readl(qts, CCM_CCGR1) | (3U << 26));
 }
 
+static void gpu_enable_gc320_clock(QTestState *qts)
+{
+    uint32_t cbcmr;
+
+    qtest_writel(qts, ANATOP_PLL2_CTRL_ADDR,
+                 ANATOP_PLL_LOCK | (1U << 13) | 1U);
+    cbcmr = qtest_readl(qts, CCM_CBCMR);
+    cbcmr &= ~((3U << 8) | (7U << 29));
+    cbcmr |= 2U << 8;
+    qtest_writel(qts, CCM_CBCMR, cbcmr);
+    qtest_writel(qts, CCM_CCGR1,
+                 qtest_readl(qts, CCM_CCGR1) | (3U << 24));
+}
+
 static size_t gpu_append_gc880_load_state(uint8_t *commands, size_t offset,
                                           uint16_t state_index,
                                           unsigned int count, bool fixedpoint,
@@ -18728,7 +18742,7 @@ static void test_came_xts7_gpu_3d_context_191_state(void)
 
 static void test_came_xts7_gpu_captured_state_381c(void)
 {
-    QTestState *qts = qtest_init("-machine came-xts7 -m 16M -d guest_errors");
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
     const uint64_t command_address = RAM_BASE + 0x1000;
     const uint32_t event_mask = 1U << 29;
     const uint32_t state_values[] = { 1, 0, 4, 4 };
@@ -20563,6 +20577,103 @@ static void test_came_xts7_gpu_draw2d_bitblt(void)
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
     g_assert_cmphex(qtest_readl(qts, dest + (1 * 8 + 1) * 4), ==,
                     (0x10000000 | (1 << 8) | 3));
+    qtest_quit(qts);
+}
+
+static void test_came_xts7_gpu_draw2d_stretchblt_fixture(void)
+{
+    enum {
+        DEST_SIZE = 8 * 8 * sizeof(uint32_t),
+        SOURCE_SIZE = 16 * 16 * sizeof(uint32_t),
+        FACTOR_X_WORD = 1 + 8,
+        EVENT_MASK = 1U << 5,
+    };
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest_address = RAM_BASE + 0x4000;
+    const uint64_t source_address = RAM_BASE + 0x6000;
+    g_autofree gchar *command_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-stretch", "command.bin",
+        NULL);
+    g_autofree gchar *source_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-stretch", "source.bin",
+        NULL);
+    g_autofree gchar *expected_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-stretch", "expected.bin",
+        NULL);
+    g_autofree gchar *command = NULL;
+    g_autofree gchar *bad_command = NULL;
+    g_autofree gchar *source = NULL;
+    g_autofree gchar *expected = NULL;
+    g_autofree gchar *actual = g_malloc(DEST_SIZE);
+    g_autofree gchar *initial = g_malloc(DEST_SIZE);
+    gsize command_size, source_size, expected_size;
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+
+    g_assert_true(g_file_get_contents(command_path, &command, &command_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(source_path, &source, &source_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(expected_path, &expected, &expected_size,
+                                      NULL));
+    g_assert_cmpuint(command_size, ==, 168);
+    g_assert_cmpuint(source_size, ==, SOURCE_SIZE);
+    g_assert_cmpuint(expected_size, ==, DEST_SIZE);
+    memset(initial, 0xa5, DEST_SIZE);
+
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), !=, 0);
+    gpu_enable_gc320_clock(qts);
+    g_assert_cmpuint(qtest_clock_period(qts, GPU2D_CCM_CLOCK_QOM_PATH), !=, 0);
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_memwrite(qts, source_address, source, source_size);
+    qtest_memwrite(qts, dest_address, initial, DEST_SIZE);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)command,
+                        command_size);
+
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    qtest_memread(qts, dest_address, actual, DEST_SIZE);
+    g_assert_cmpmem(actual, DEST_SIZE, expected, expected_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ADDRESS), ==, source_address);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_ADDRESS), ==, dest_address);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    qtest_memread(qts, dest_address, actual, DEST_SIZE);
+    g_assert_cmpmem(actual, DEST_SIZE, expected, expected_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+
+    bad_command = g_memdup2(command, command_size);
+    gpu_enable_gc320_clock(qts);
+    memset(initial, 0xa5, DEST_SIZE);
+    qtest_memwrite(qts, dest_address, initial, DEST_SIZE);
+    stl_le_p((uint8_t *)bad_command + FACTOR_X_WORD * sizeof(uint32_t),
+             0x00038000); /* fractional factors use filter-blit modes */
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        command_size);
+    qtest_memread(qts, dest_address, actual, DEST_SIZE);
+    g_assert_cmpmem(actual, DEST_SIZE, initial, DEST_SIZE);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    gpu_enable_gc320_clock(qts);
+    memset(initial, 0xa5, DEST_SIZE);
+    qtest_memwrite(qts, dest_address, initial, DEST_SIZE);
+    stl_le_p((uint8_t *)bad_command + FACTOR_X_WORD * sizeof(uint32_t),
+             16U << 16); /* last sample would exceed the 16-pixel source row */
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        command_size);
+    qtest_memread(qts, dest_address, actual, DEST_SIZE);
+    g_assert_cmpmem(actual, DEST_SIZE, initial, DEST_SIZE);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
     qtest_quit(qts);
 }
 
@@ -23495,6 +23606,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_2d_fe_waitlink_dma_resume);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt",
                    test_came_xts7_gpu_draw2d_bitblt);
+    qtest_add_func("came-xts7/gpu-draw2d-stretchblt-fixture",
+                   test_came_xts7_gpu_draw2d_stretchblt_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt-color-key",
                    test_came_xts7_gpu_draw2d_bitblt_color_key);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt-dest-color-key",

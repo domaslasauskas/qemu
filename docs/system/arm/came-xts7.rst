@@ -71,7 +71,8 @@ The machine-specific connections are:
   streams with LOAD_STATE, NOP, END, WAIT, and LINK, plus X8R8G8B8, R5G6B5,
   A8R8G8B8, A4R4G4B4, and A1R5G5B5 CLEAR rectangles and bounded
   matching-format X8R8G8B8, R5G6B5, A8R8G8B8, packed 16-bit RGB codes 0--3,
-  YUY2 and UYVY source-copy BIT_BLT rectangles into guest RAM. CLEAR converts
+  YUY2 and UYVY source-copy BIT_BLT rectangles into guest RAM, plus integer-step
+  A8R8G8B8 STRETCH_BLT downscaling. CLEAR converts
   the documented BGRA word into the named packed RGB fields; X4R4G4B4 and
   X1R5G5B5 clear remain unsupported because their unused-bit output is not
   established. For 32-bit X8R8G8B8/A8R8G8B8 CLEAR, the PE1.0 low/high words
@@ -2002,6 +2003,22 @@ qtest exercises the four source/destination in-range combinations, clipping,
 FE completion, and no-effect rejection for either reversed range. This is the
 documented mode composition implemented in QEMU; it is not evidence that the
 target submitted a combined-key command.
+Round 323 adds a bounded GC320 ``STRETCH_BLT`` source-copy path for linear
+A8R8G8B8 surfaces with exact integer 15.16 source steps. It applies the
+per-rectangle source origin, destination clipping, and step to select source
+pixels, checks source-row and 32-bit address bounds before reading pixels, and
+buffers the selected source pixels before destination writeback. Fractional
+factors, filtering, rotation, tiling, transparency, and other formats remain
+unsupported. The deterministic fixture adapts Etnaviv's
+``attic/test2d/stretchblt2d.c`` register and packet sequence: it samples a
+16x16 surface at a step of three into a clipped 6x6 destination rectangle and
+checks every pixel and guard in an 8x8 output. It then verifies EVENT IRQ and
+FE completion, retained framebuffer contents across reset, and no-write/no-IRQ
+rejection for fractional factors and an out-of-stride source span. The fixture
+is self-contained and does not require Etnaviv or firmware at test time. This
+is source-derived protocol evidence; the available board uses the vendor
+``galcore`` driver, so no physical Etnaviv command capture or target
+``STRETCH_BLT`` submission is claimed. Full GC320 behavior and AC5 remain open.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
