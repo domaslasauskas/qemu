@@ -267,6 +267,8 @@
 #define GPU_2D_CLEAR_PIXEL_LOW       0x1270
 #define GPU_2D_CLEAR_PIXEL_HIGH      0x1274
 #define GPU_2D_ALPHA_CONTROL         0x127c
+#define GPU_2D_ALPHA_MODES           0x1280
+#define GPU_2D_COLOR_MULTIPLY_MODES  0x12d0
 #define GPU_2D_PE_CONTROL            0x12d8
 #define GPU_2D_FORMAT_MASK           0x1f
 #define GPU_2D_SRC_FORMAT_MASK       0x0f
@@ -293,6 +295,8 @@
 #define GPU_2D_HOR_FILTER_ROP        0x0030cccc
 #define GPU_2D_ROP2_PATTERN_COPY     0x0c
 #define GPU_2D_ROP2_SOURCE_COPY      ((1U << 20) | 0x0c)
+#define GPU_2D_ALPHA_SRC_OVER        ((1U << 24) | (3U << 28))
+#define GPU_2D_COLOR_SRC_PREMULTIPLY 1U
 #define GPU_2D_MAX_RECTS             255
 #define GPU_2D_MAX_PIXELS            65536
 #define GPU_2D_WRITE_BUFFER_SIZE     4096
@@ -5033,6 +5037,9 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     uint32_t src_stride = regs[GPU_2D_SRC_STRIDE / 4];
     uint32_t src_config = regs[GPU_2D_SRC_CONFIG / 4];
     uint32_t src_origin = regs[GPU_2D_SRC_ORIGIN / 4];
+    uint32_t alpha_control = regs[GPU_2D_ALPHA_CONTROL / 4];
+    uint32_t alpha_modes = regs[GPU_2D_ALPHA_MODES / 4];
+    uint32_t color_multiply = regs[GPU_2D_COLOR_MULTIPLY_MODES / 4];
     uint32_t pe_transparency = regs[GPU_2D_PE_TRANSPARENCY / 4];
     uint32_t dest_color_key = regs[GPU_2D_DEST_COLOR_KEY / 4];
     uint32_t dest_color_key_high =
@@ -5058,6 +5065,9 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
     bool dest_color_key_enabled =
         (pe_transparency & GPU_2D_PE_DEST_TRANSPARENCY_MASK) ==
         GPU_2D_PE_DEST_TRANSPARENCY_KEY;
+    bool source_over = alpha_control == 1 &&
+                       alpha_modes == GPU_2D_ALPHA_SRC_OVER &&
+                       color_multiply == GPU_2D_COLOR_SRC_PREMULTIPLY;
     bool packed_422 = format == GPU_2D_FORMAT_YUY2 ||
                       format == GPU_2D_FORMAT_UYVY;
     uint32_t src_row_pixels, dest_row_pixels, i;
@@ -5075,6 +5085,10 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         ((source_color_key_enabled || dest_color_key_enabled) &&
          format != GPU_2D_FORMAT_X8R8G8B8 &&
          format != GPU_2D_FORMAT_A8R8G8B8) ||
+        (alpha_control &&
+         (!source_over || count != 1 ||
+          format != GPU_2D_FORMAT_A8R8G8B8 || source_color_key_enabled ||
+          dest_color_key_enabled)) ||
         (source_color_key_enabled && color_key > color_key_high) ||
         (dest_color_key_enabled &&
          dest_color_key > dest_color_key_high) ||
@@ -5083,7 +5097,7 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                         format) ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_SOURCE_COPY ||
-        regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
+        regs[GPU_2D_CONFIG / 4] ||
         src_stride > 0x3ffff || !src_stride ||
         (src_stride & (8 * pixel_bytes - 1)) ||
         dest_stride > 0x3ffff || !dest_stride ||
@@ -5170,6 +5184,103 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: overlapping GC320 bitblt surfaces unsupported\n");
         return false;
+    }
+
+    if (source_over && total_pixels) {
+        uint32_t *staged = g_new(uint32_t, total_pixels);
+        uint64_t staged_index = 0;
+
+        /* Read and blend the complete operation before its first write. */
+        for (i = 0; i < count; i++) {
+            uint32_t left = MAX(rects[i].left, clip_left);
+            uint32_t top = MAX(rects[i].top, clip_top);
+            uint32_t right = MIN(rects[i].right, clip_right);
+            uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+            uint32_t y;
+
+            for (y = top; y < bottom && left < right; y++) {
+                uint32_t x;
+
+                for (x = left; x < right; x++) {
+                    uint32_t source_x = src_origin_x + x - rects[i].left;
+                    uint32_t source_y = src_origin_y + y - rects[i].top;
+                    uint32_t src_pixel, dst_pixel, out = 0;
+                    uint8_t src_raw[sizeof(uint32_t)];
+                    uint8_t dst_raw[sizeof(uint32_t)];
+                    uint32_t src_alpha;
+                    unsigned int channel;
+
+                    if (address_space_read(&address_space_memory,
+                            (hwaddr)src + (hwaddr)source_y * src_stride +
+                            (hwaddr)source_x * sizeof(uint32_t),
+                            MEMTXATTRS_UNSPECIFIED, src_raw,
+                            sizeof(src_raw)) != MEMTX_OK ||
+                        address_space_read(&address_space_memory,
+                            (hwaddr)dest + (hwaddr)y * dest_stride +
+                            (hwaddr)x * sizeof(uint32_t),
+                            MEMTXATTRS_UNSPECIFIED, dst_raw,
+                            sizeof(dst_raw)) != MEMTX_OK) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: GC320 alpha blit surface read failed\n");
+                        g_free(staged);
+                        return false;
+                    }
+                    src_pixel = ldl_le_p(src_raw);
+                    dst_pixel = ldl_le_p(dst_raw);
+                    src_alpha = src_pixel >> 24;
+                    for (channel = 0; channel < 4; channel++) {
+                        uint32_t src_component =
+                            (src_pixel >> (channel * 8)) & 0xff;
+                        uint32_t dst_component =
+                            (dst_pixel >> (channel * 8)) & 0xff;
+                        uint32_t component;
+
+                        if (channel == 3) {
+                            component = src_alpha +
+                                (dst_component * (255 - src_alpha) + 127) /
+                                255;
+                        } else {
+                            component =
+                                (src_component * src_alpha +
+                                 dst_component * (255 - src_alpha) + 127) /
+                                255;
+                        }
+                        component = MIN(component, 255);
+
+                        out |= component << (channel * 8);
+                    }
+                    staged[staged_index++] = out;
+                }
+            }
+        }
+
+        staged_index = 0;
+        for (i = 0; i < count; i++) {
+            uint32_t left = MAX(rects[i].left, clip_left);
+            uint32_t top = MAX(rects[i].top, clip_top);
+            uint32_t right = MIN(rects[i].right, clip_right);
+            uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+            uint32_t y;
+
+            for (y = top; y < bottom && left < right; y++) {
+                uint32_t row_pixels = right - left;
+
+                if (address_space_write(&address_space_memory,
+                        (hwaddr)dest + (hwaddr)y * dest_stride +
+                        (hwaddr)left * sizeof(uint32_t),
+                        MEMTXATTRS_UNSPECIFIED, staged + staged_index,
+                        row_pixels * sizeof(uint32_t)) != MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 alpha blit destination write failed\n");
+                    g_free(staged);
+                    return false;
+                }
+                staged_index += row_pixels;
+            }
+        }
+        g_free(staged);
+        trace_imx6_gpu_bitblt(core->index, src, dest, count, total_pixels);
+        return true;
     }
 
     for (i = 0; i < count; i++) {

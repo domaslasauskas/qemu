@@ -47,6 +47,9 @@
 #define GPU2D_DE_DEST_COLOR_KEY_HIGH (IMX6_GPU_2D_BASE + 0x12e0)
 #define GPU2D_DE_DEST_STRIDE (IMX6_GPU_2D_BASE + 0x122c)
 #define GPU2D_DE_DEST_CONFIG (IMX6_GPU_2D_BASE + 0x1234)
+#define GPU2D_DE_ALPHA_CONTROL (IMX6_GPU_2D_BASE + 0x127c)
+#define GPU2D_DE_ALPHA_MODES (IMX6_GPU_2D_BASE + 0x1280)
+#define GPU2D_DE_COLOR_MULTIPLY_MODES (IMX6_GPU_2D_BASE + 0x12d0)
 #define GPU2D_DE_PATTERN_CONFIG (IMX6_GPU_2D_BASE + 0x123c)
 #define GPU2D_DE_PATTERN_FG_COLOR (IMX6_GPU_2D_BASE + 0x1254)
 #define GPU2D_DE_ROP (IMX6_GPU_2D_BASE + 0x125c)
@@ -20680,6 +20683,136 @@ static void test_came_xts7_gpu_draw2d_stretchblt_fixture(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_draw2d_alpha_blit_fixture(void)
+{
+    enum {
+        SURFACE_SIZE = 8 * 8 * sizeof(uint32_t),
+        SETUP_WORDS = 40,
+        RESUME_WORDS = 8,
+        ALPHA_MODES_WORD = 36,
+        EVENT_MASK = 1U << 5,
+    };
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest_address = RAM_BASE + 0x4000;
+    const uint64_t source_address = RAM_BASE + 0x6000;
+    g_autofree gchar *command_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-alpha-blit", "command.bin",
+        NULL);
+    g_autofree gchar *source_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-alpha-blit", "source.bin",
+        NULL);
+    g_autofree gchar *destination_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-alpha-blit",
+        "destination.bin", NULL);
+    g_autofree gchar *expected_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-alpha-blit", "expected.bin",
+        NULL);
+    g_autofree gchar *command = NULL;
+    g_autofree gchar *bad_command = NULL;
+    g_autofree gchar *source = NULL;
+    g_autofree gchar *destination = NULL;
+    g_autofree gchar *expected = NULL;
+    g_autofree gchar *actual = g_malloc(SURFACE_SIZE);
+    g_autofree gchar *resume_command = g_malloc(
+        RESUME_WORDS * sizeof(uint32_t));
+    g_autofree gchar *migration_path = NULL;
+    g_autofree gchar *migration_uri = NULL;
+    gsize command_size, source_size, destination_size, expected_size;
+    int migration_fd;
+    QTestState *dst;
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+
+    g_assert_true(g_file_get_contents(command_path, &command, &command_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(source_path, &source, &source_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(destination_path, &destination,
+                                      &destination_size, NULL));
+    g_assert_true(g_file_get_contents(expected_path, &expected, &expected_size,
+                                      NULL));
+    g_assert_cmpuint(command_size, ==, 192);
+    g_assert_cmpuint(source_size, ==, SURFACE_SIZE);
+    g_assert_cmpuint(destination_size, ==, SURFACE_SIZE);
+    g_assert_cmpuint(expected_size, ==, SURFACE_SIZE);
+    memcpy(resume_command, command + SETUP_WORDS * sizeof(uint32_t),
+           RESUME_WORDS * sizeof(uint32_t));
+
+    gpu_enable_gc320_clock(qts);
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_memwrite(qts, source_address, source, source_size);
+    qtest_memwrite(qts, dest_address, destination, destination_size);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)command,
+                        command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_ALPHA_MODES), ==,
+                    (1U << 24) | (3U << 28));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_COLOR_MULTIPLY_MODES), ==, 1);
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    migration_fd = g_file_open_tmp("came-xts7-gc320-alpha-migration-XXXXXX",
+                                   &migration_path, NULL);
+    g_assert_cmpint(migration_fd, >=, 0);
+    close(migration_fd);
+    g_assert_cmpint(unlink(migration_path), ==, 0);
+    migration_uri = g_strdup_printf("file:%s", migration_path);
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    pcf8563_migrate(qts, dst, migration_uri);
+    qtest_quit(qts);
+    qts = dst;
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+
+    /* Replay only the draw/event tail; blend state must come from migration. */
+    qtest_memwrite(qts, dest_address, destination, destination_size);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)resume_command,
+                        RESUME_WORDS * sizeof(uint32_t));
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_ALPHA_CONTROL), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_ALPHA_MODES), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_COLOR_MULTIPLY_MODES), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+
+    bad_command = g_memdup2(command, command_size);
+    stl_le_p((uint8_t *)bad_command + ALPHA_MODES_WORD * sizeof(uint32_t),
+             (1U << 8) | (1U << 24) | (3U << 28));
+    gpu_enable_gc320_clock(qts);
+    qtest_memwrite(qts, dest_address, destination, destination_size);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        command_size);
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, destination, destination_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    gpu_enable_gc320_clock(qts);
+    memcpy(bad_command, command, command_size);
+    stl_le_p((uint8_t *)bad_command + sizeof(uint32_t), RAM_BASE + 0x1000000);
+    qtest_memwrite(qts, dest_address, destination, destination_size);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        command_size);
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, destination, destination_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_draw2d_horizontal_filter_fixture(void)
 {
     enum {
@@ -24970,6 +25103,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_draw2d_bitblt);
     qtest_add_func("came-xts7/gpu-draw2d-stretchblt-fixture",
                    test_came_xts7_gpu_draw2d_stretchblt_fixture);
+    qtest_add_func("came-xts7/gpu-draw2d-alpha-blit-fixture",
+                   test_came_xts7_gpu_draw2d_alpha_blit_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-horizontal-filter-fixture",
                    test_came_xts7_gpu_draw2d_horizontal_filter_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-vertical-filter-fixture",

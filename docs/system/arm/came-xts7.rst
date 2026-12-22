@@ -2517,6 +2517,13 @@ References
   ``rnndb/state_2d.xml`` (``2D_SRC_CONFIG``, ``2D_SRC_COLOR_BG`` and
   ``2D_TRANSPARENCY_KIND``). The reference is mutable and does not establish
   that the captured target driver submits a color-key operation.
+* GC320 alpha factors and blend-state encoding: Etnaviv's public
+  ``rnndb/state_2d.xml`` (``2D_ALPHA_CONTROL``, ``2D_ALPHA_MODES`` and
+  ``2D_COLOR_MULTIPLY_MODES``), ``attic/test2d/bitblt2d_alpha.c``, NXP i.MX
+  6Solo/6DualLite Reference Manual, Rev. 3, §§32.4.1.15–32.4.1.16, and NXP
+  i.MX 6 Linux Reference Manual, Rev. L3.14.28_1.0.0-ga, §12.2.3. NXP defines
+  SRC_OVER factors and documents alpha-channel blits as accelerated; it does
+  not specify byte rounding or prove the XTS7's proprietary command stream.
 * GC880 occlusion-query result semantics: Etnaviv's public
   ``etnaviv_query_acc_occlusion.c`` uses 64-bit result slots, programs
   ``OCCLUSION_QUERY_ADDR`` on resume and writes ``0x1df5e76`` to
@@ -2587,3 +2594,19 @@ after migration using the migrated factors, origins and kernel. The fixed-point
 origin interpretation and sample rounding remain a source-derived model
 assumption; no physical XTS7 parity is claimed. Other GPU operations and full
 ``galcore`` compatibility remain incomplete.
+
+Round 334 adds a bounded GC320 A8R8G8B8 ``BIT_BLT`` Porter-Duff source-over
+path. It selects source factor ONE, destination factor inverse source alpha,
+and source-alpha premultiplication; output alpha follows ``As + Ad * (1-As)``.
+The implemented subset has linear surfaces, one rectangle, source-copy ROP
+state, no color keys or global alpha, and no destination premultiplication or
+demultiplication; other formats and blend states are rejected. Its deterministic
+Etnaviv-derived fixture checks every pixel and guard in a clipped 8x8 output,
+FE DMA and EVENT 5, IRQ acknowledgement, migrated blend-state reuse, reset
+register clearing with framebuffer retention, and pre-effect rejection for
+unsupported blend state and inaccessible source memory. The ``+127`` rounding
+rule is part of the fixture contract, not verified against the physical GC320.
+NXP's i.MX 6Solo/6DualLite Reference Manual defines the SRC_OVER factors, and
+the Linux Reference Manual lists per-pixel alpha blits among accelerated GC320
+features. The fixture remains source-derived rather than an XTS7 ``galcore``
+capture. Full GC320 behavior and AC5 remain open.
