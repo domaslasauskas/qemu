@@ -2340,6 +2340,9 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
     case 1: /* A8 */
         bytes_per_pixel = 1;
         break;
+    case 11: /* R5G6B5 */
+        bytes_per_pixel = 2;
+        break;
     case 7: /* A8R8G8B8 */
     case 8: /* X8R8G8B8 */
         bytes_per_pixel = 4;
@@ -2419,6 +2422,13 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
         color->c[1] = 0.0f;
         color->c[2] = 0.0f;
         color->c[3] = pixel[0] / 255.0f;
+    } else if (format == 11) {
+        uint16_t texel = lduw_le_p(pixel);
+
+        color->c[0] = ((texel >> 11) & 0x1f) / 31.0f;
+        color->c[1] = ((texel >> 5) & 0x3f) / 63.0f;
+        color->c[2] = (texel & 0x1f) / 31.0f;
+        color->c[3] = 1.0f;
     } else {
         color->c[0] = pixel[2] / 255.0f;
         color->c[1] = pixel[1] / 255.0f;

@@ -13879,6 +13879,9 @@ static size_t gpu_append_gc880_load_state(uint8_t *commands, size_t offset,
 
 static bool gpu_gc880_captured_starting_ui_mode;
 static bool gpu_gc880_use_sampler1;
+static bool gpu_gc880_r5g6b5_texture_mode;
+static bool gpu_gc880_r5g6b5_linear_mode;
+static bool gpu_gc880_texture_invalid_format_mode;
 
 /*
  * Replay the captured loader glyph draw with its original atlas, indices and
@@ -13938,8 +13941,8 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     uint32_t vertex_range = 0x00060000;
     uint32_t pixel_range = 0x01ff01f8;
     uint32_t texture_config = 0x00083152;
-    uint32_t texture_size = gpu_gc880_captured_starting_ui_mode ?
-                            0x006d0490 : 0x009802df;
+    uint32_t texture_size = gpu_gc880_r5g6b5_texture_mode ? 0x00010001 :
+        gpu_gc880_captured_starting_ui_mode ? 0x006d0490 : 0x009802df;
     uint32_t texture_config1 = 0x04321000;
     uint32_t texture_address = TEXTURE_BASE;
     uint32_t sampler1_config = 0x00083152;
@@ -14015,19 +14018,37 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
 
     qts = qtest_init("-machine came-xts7 -m 16M -display none");
     gpu_enable_gc880_clock(qts);
+    if (gpu_gc880_r5g6b5_texture_mode) {
+        qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+        qtest_writel(qts, GPU3D_IRQ_ENABLE, 1U << 29);
+    }
 
     for (unsigned int i = 0; i < 4; i++) {
-        g_autofree char *path = g_test_build_filename(
-            G_TEST_DIST, "vivante-gc880-loader-text", fixture_names[i], NULL);
+        g_autofree char *path = gpu_gc880_r5g6b5_texture_mode && i == 0 ?
+            g_test_build_filename(G_TEST_DIST, "vivante-etnaviv",
+                                  "gc880-r5g6b5-texture", "texture.bin",
+                                  NULL) :
+            g_test_build_filename(G_TEST_DIST, "vivante-gc880-loader-text",
+                                  fixture_names[i], NULL);
 
         g_assert_true(g_file_get_contents(path, &fixture_data[i],
                                           &fixture_size[i], NULL));
     }
     g_assert_cmpuint(fixture_size[0], ==,
+                     gpu_gc880_r5g6b5_texture_mode ? 128 :
                      gpu_gc880_captured_starting_ui_mode ? 130816 : 111872);
     g_assert_cmpuint(fixture_size[1], ==, 408);
     g_assert_cmpuint(fixture_size[2], ==, 2176);
     g_assert_cmpuint(fixture_size[3], ==, 544);
+    if (gpu_gc880_r5g6b5_texture_mode) {
+        g_autofree char *path = g_test_build_filename(
+            G_TEST_DIST, "vivante-etnaviv", "gc880-r5g6b5-texture",
+            "expected-rgba.bin", NULL);
+
+        g_assert_true(g_file_get_contents(path, &fixture_data[4],
+                                          &fixture_size[4], NULL));
+        g_assert_cmpuint(fixture_size[4], ==, sizeof(uint32_t));
+    }
     if (gpu_gc880_captured_starting_ui_mode) {
         static const char *roi_names[] = {
             "starting-ui-before-label-rgbx.bin",
@@ -14054,6 +14075,15 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     }
     qtest_memwrite(qts, TEXTURE_BASE, fixture_data[0], fixture_size[0]);
     memcpy(pixel_shader, ps, sizeof(pixel_shader));
+    if (gpu_gc880_r5g6b5_texture_mode) {
+        uint32_t format = gpu_gc880_texture_invalid_format_mode ? 31 : 11;
+
+        texture_config = (texture_config & ~(0x1fU << 13)) | (format << 13);
+        pixel_range = 0x01f801f8;
+        if (!gpu_gc880_r5g6b5_linear_mode) {
+            texture_config &= ~((3U << 7) | (3U << 11));
+        }
+    }
     if (gpu_gc880_use_sampler1) {
         /* Sampler 0 must be ignored; sampler 1 owns the captured atlas. */
         texture_address = RAM_BASE + 0x700000;
@@ -14245,11 +14275,20 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0x380c / 4, 1, false,
         &fragment_flush_color);
+    if (gpu_gc880_r5g6b5_texture_mode) {
+        uint32_t event = (1U << 5) | 29;
+
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0xe01, 1, false, &event);
+    }
     stl_le_p(commands + command_size, 2U << 27);
     stl_le_p(commands + command_size + 4, 0);
     command_size += 8;
 
     gpu_submit_gc880_commands(qts, COMMAND_BASE, commands, command_size);
+    if (gpu_gc880_r5g6b5_texture_mode) {
+        gpu_wait_gc880_pixel_event(qts);
+    }
 
     if (gpu_gc880_captured_starting_ui_mode) {
         const uint32_t resolve_config = 0x20000686;
@@ -14319,7 +14358,11 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
             }
         }
     }
-    g_assert_cmpuint(changed_pixels, >, 0);
+    if (gpu_gc880_texture_invalid_format_mode) {
+        g_assert_cmpuint(changed_pixels, ==, 0);
+    } else {
+        g_assert_cmpuint(changed_pixels, >, 0);
+    }
     if (gpu_gc880_captured_starting_ui_mode) {
         /* Compare against unit 111's physical ROI immediately after draw. */
         uint64_t error_sum = 0;
@@ -14405,7 +14448,7 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
             }
         }
 
-    } else {
+    } else if (!gpu_gc880_texture_invalid_format_mode) {
         for (unsigned int i = 0; i < ARRAY_SIZE(expected_pixels); i++) {
             unsigned int x = expected_pixels[i].x;
             unsigned int y = expected_pixels[i].y;
@@ -14419,7 +14462,9 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
             size_t offset = supertile * 16384 + (size_t)tile * 64 +
                             (y & 3) * 16 + (x & 3) * 4;
             uint32_t actual = ldl_le_p(target + offset);
-            uint32_t expected = expected_pixels[i].pixel;
+            uint32_t expected = gpu_gc880_r5g6b5_texture_mode ?
+                                ldl_le_p(fixture_data[4]) :
+                                expected_pixels[i].pixel;
 
             g_assert_cmphex(actual >> 24, ==, expected >> 24);
             g_assert_cmpuint(ABS((int)((actual >> 16) & 0xff) -
@@ -14456,6 +14501,32 @@ static void test_came_xts7_gpu_gc880_a8_starting_ui_sampler1(void)
     test_came_xts7_gpu_gc880_a8_glyph_reference();
     gpu_gc880_use_sampler1 = false;
     gpu_gc880_captured_starting_ui_mode = false;
+}
+
+static void test_came_xts7_gpu_gc880_r5g6b5_texture_nearest(void)
+{
+    gpu_gc880_r5g6b5_texture_mode = true;
+    gpu_gc880_r5g6b5_linear_mode = false;
+    test_came_xts7_gpu_gc880_a8_glyph_reference();
+    gpu_gc880_r5g6b5_texture_mode = false;
+}
+
+static void test_came_xts7_gpu_gc880_r5g6b5_texture_bilinear(void)
+{
+    gpu_gc880_r5g6b5_texture_mode = true;
+    gpu_gc880_r5g6b5_linear_mode = true;
+    test_came_xts7_gpu_gc880_a8_glyph_reference();
+    gpu_gc880_r5g6b5_texture_mode = false;
+    gpu_gc880_r5g6b5_linear_mode = false;
+}
+
+static void test_came_xts7_gpu_gc880_texture_invalid_format(void)
+{
+    gpu_gc880_r5g6b5_texture_mode = true;
+    gpu_gc880_texture_invalid_format_mode = true;
+    test_came_xts7_gpu_gc880_a8_glyph_reference();
+    gpu_gc880_texture_invalid_format_mode = false;
+    gpu_gc880_r5g6b5_texture_mode = false;
 }
 
 static void gpu_enable_gc320_clock(QTestState *qts)
@@ -26777,6 +26848,12 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_gc880_a8_starting_ui_reference);
     qtest_add_func("came-xts7/gpu-gc880-a8-starting-ui-sampler1",
                    test_came_xts7_gpu_gc880_a8_starting_ui_sampler1);
+    qtest_add_func("came-xts7/gpu-gc880-r5g6b5-texture-nearest",
+                   test_came_xts7_gpu_gc880_r5g6b5_texture_nearest);
+    qtest_add_func("came-xts7/gpu-gc880-r5g6b5-texture-bilinear",
+                   test_came_xts7_gpu_gc880_r5g6b5_texture_bilinear);
+    qtest_add_func("came-xts7/gpu-gc880-texture-invalid-format",
+                   test_came_xts7_gpu_gc880_texture_invalid_format);
     qtest_add_func("came-xts7/gpu-frame695-tiled-color-target-render",
                    test_came_xts7_gpu_frame695_tiled_color_target);
     qtest_add_func("came-xts7/gpu-frame695-tiled-color-depth-disabled-render",

@@ -2764,3 +2764,18 @@ guest-visible draw. Mesa's Etnaviv driver builds sampler state per view in
 ``src/gallium/drivers/etnaviv/etnaviv_texture_state.c``. The capture remains
 proprietary XTS evidence. Vertex-shader texture sampling, additional
 simultaneous slots, complete screen output and AC5 remain open.
+
+Round365 adds GC880 pixel-texture format ``R5G6B5`` (format code ``0x0b``),
+using little-endian 16-bit texels expanded to normalized RGB and opaque alpha.
+The focused FE draw tests the format through nearest and bilinear sampling
+with an independently generated packed texel, exact guest output, guards,
+FE completion and EVENT 5. The 1x1 fixture makes both filter modes return the
+same texel, so it checks format decoding through each path but does not measure
+interpolation between texels. An unsupported format leaves the color target
+unchanged while the FE command itself still completes. Etnaviv's register
+database defines code ``0x0b`` and its Gallium translation maps
+``PIPE_FORMAT_B5G6R5_UNORM`` to this code. This fixture uses Etnaviv-derived
+format semantics with XTS7-captured geometry and vertex state; it is not a
+captured XTS7 RGB565 workload. It does not establish that the proprietary
+``galcore`` driver uses this format. Other texture formats, broader filtering,
+complete screen output and AC5 remain open.
