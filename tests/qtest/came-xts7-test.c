@@ -40,6 +40,8 @@
 #define GPU2D_DE_SRC_COLOR_BG (IMX6_GPU_2D_BASE + 0x1218)
 #define GPU2D_DE_PE_TRANSPARENCY (IMX6_GPU_2D_BASE + 0x12d4)
 #define GPU2D_DE_PE_CONTROL (IMX6_GPU_2D_BASE + 0x12d8)
+#define GPU2D_DE_UPLANE_ADDRESS (IMX6_GPU_2D_BASE + 0x1284)
+#define GPU2D_DE_VPLANE_ADDRESS (IMX6_GPU_2D_BASE + 0x128c)
 #define GPU2D_DE_SRC_COLOR_KEY_HIGH (IMX6_GPU_2D_BASE + 0x12dc)
 #define GPU2D_DE_DEST_COLOR_KEY (IMX6_GPU_2D_BASE + 0x12c4)
 #define GPU2D_DE_DEST_COLOR_KEY_HIGH (IMX6_GPU_2D_BASE + 0x12e0)
@@ -21474,6 +21476,171 @@ static void test_came_xts7_gpu_draw2d_packed_vertical_filter_fixture(void)
     unlink(migration_path);
 }
 
+static void test_came_xts7_gpu_draw2d_yv12_vertical_filter_fixture(void)
+{
+    enum {
+        SURFACE_SIZE = 8 * 8 * sizeof(uint32_t),
+        Y_SIZE = 8 * 16,
+        CHROMA_SIZE = 4 * 8,
+        VPLANE_WORD = 36,
+        SETUP_WORDS = 46,
+        RESUME_WORD = 126,
+        RESUME_WORDS = 6,
+        EVENT_MASK = 1U << 5,
+    };
+    static const char *const matrices[] = { "bt601", "bt709" };
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t dest_address = RAM_BASE + 0x4000;
+    const uint64_t y_address = RAM_BASE + 0x6000;
+    const uint64_t v_address = RAM_BASE + 0x7000;
+    const uint64_t u_address = RAM_BASE + 0x8000;
+    g_autofree gchar *directory = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-vertical-filter", NULL);
+    g_autofree gchar *y_path = g_build_filename(directory, "y-plane.bin", NULL);
+    g_autofree gchar *v_path = g_build_filename(directory, "v-plane.bin", NULL);
+    g_autofree gchar *u_path = g_build_filename(directory, "u-plane.bin", NULL);
+    g_autofree gchar *y_plane = NULL;
+    g_autofree gchar *v_plane = NULL;
+    g_autofree gchar *u_plane = NULL;
+    g_autofree gchar *actual = g_malloc(SURFACE_SIZE);
+    g_autofree gchar *initial = g_malloc(SURFACE_SIZE);
+    g_autofree gchar *bad_command = NULL;
+    g_autofree gchar *migrated_command = NULL;
+    g_autofree gchar *migrated_expected = NULL;
+    g_autofree gchar *resume_command = NULL;
+    g_autofree gchar *migration_path = NULL;
+    g_autofree gchar *migration_uri = NULL;
+    gsize y_size, v_size, u_size;
+    gsize migrated_command_size, migrated_expected_size;
+    QTestState *dst;
+    int migration_fd;
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    unsigned int i;
+
+    g_assert_true(g_file_get_contents(y_path, &y_plane, &y_size, NULL));
+    g_assert_true(g_file_get_contents(v_path, &v_plane, &v_size, NULL));
+    g_assert_true(g_file_get_contents(u_path, &u_plane, &u_size, NULL));
+    g_assert_cmpuint(y_size, ==, Y_SIZE);
+    g_assert_cmpuint(v_size, ==, CHROMA_SIZE);
+    g_assert_cmpuint(u_size, ==, CHROMA_SIZE);
+    memset(initial, 0xa5, SURFACE_SIZE);
+
+    gpu_enable_gc320_clock(qts);
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_memwrite(qts, y_address, y_plane, y_size);
+    qtest_memwrite(qts, v_address, v_plane, v_size);
+    qtest_memwrite(qts, u_address, u_plane, u_size);
+    for (i = 0; i < ARRAY_SIZE(matrices); i++) {
+        g_autofree gchar *command_name = g_strdup_printf("command-%s.bin",
+                                                          matrices[i]);
+        g_autofree gchar *expected_name = g_strdup_printf("expected-%s.bin",
+                                                           matrices[i]);
+        g_autofree gchar *command_path = g_test_build_filename(
+            G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-vertical-filter",
+            command_name, NULL);
+        g_autofree gchar *expected_path = g_test_build_filename(
+            G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-vertical-filter",
+            expected_name, NULL);
+        g_autofree gchar *command = NULL;
+        g_autofree gchar *expected = NULL;
+        gsize command_size, expected_size;
+
+        g_assert_true(g_file_get_contents(command_path, &command,
+                                          &command_size, NULL));
+        g_assert_true(g_file_get_contents(expected_path, &expected,
+                                          &expected_size, NULL));
+        g_assert_cmpuint(command_size, ==, 528);
+        g_assert_cmpuint(expected_size, ==, SURFACE_SIZE);
+        qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
+        qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+        gpu_submit_commands(qts, command_address, (const uint8_t *)command,
+                            command_size);
+        qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+        g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+        g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                        command_address + command_size);
+        g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ADDRESS), ==, y_address);
+        g_assert_cmphex(qtest_readl(qts, GPU2D_DE_UPLANE_ADDRESS), ==,
+                        u_address);
+        g_assert_cmphex(qtest_readl(qts, GPU2D_DE_VPLANE_ADDRESS), ==,
+                        v_address);
+        g_assert_true(qtest_get_irq(qts, 10));
+        g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==,
+                        EVENT_MASK);
+        g_assert_false(qtest_get_irq(qts, 10));
+        qtest_system_reset(qts);
+        qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+        g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+        g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+        if (i == ARRAY_SIZE(matrices) - 1) {
+            migrated_command = g_steal_pointer(&command);
+            migrated_expected = g_steal_pointer(&expected);
+            migrated_command_size = command_size;
+            migrated_expected_size = expected_size;
+        }
+        gpu_enable_gc320_clock(qts);
+    }
+
+    qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address,
+                        (const uint8_t *)migrated_command,
+                        migrated_command_size);
+    qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE);
+    migration_fd = g_file_open_tmp("came-gc320-yv12-vertical-XXXXXX",
+                                   &migration_path, NULL);
+    g_assert_cmpint(migration_fd, >=, 0);
+    close(migration_fd);
+    g_assert_cmpint(unlink(migration_path), ==, 0);
+    migration_uri = g_strdup_printf("file:%s", migration_path);
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    pcf8563_migrate(qts, dst, migration_uri);
+    qtest_quit(qts);
+    qts = dst;
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_CONFIG), ==,
+                    (15U << 24) | 15U);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_UPLANE_ADDRESS), ==,
+                    u_address);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_VPLANE_ADDRESS), ==,
+                    v_address);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_PE_CONTROL), ==, 1);
+    resume_command = g_malloc((SETUP_WORDS + RESUME_WORDS) * sizeof(uint32_t));
+    memcpy(resume_command, migrated_command, SETUP_WORDS * sizeof(uint32_t));
+    memcpy(resume_command + SETUP_WORDS * sizeof(uint32_t),
+           migrated_command + RESUME_WORD * sizeof(uint32_t),
+           RESUME_WORDS * sizeof(uint32_t));
+    qtest_memwrite(qts, y_address, y_plane, y_size);
+    qtest_memwrite(qts, v_address, v_plane, v_size);
+    qtest_memwrite(qts, u_address, u_plane, u_size);
+    qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)resume_command,
+                        (SETUP_WORDS + RESUME_WORDS) * sizeof(uint32_t));
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, migrated_expected,
+                    migrated_expected_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    bad_command = g_memdup2(migrated_command, migrated_command_size);
+    stl_le_p((uint8_t *)bad_command + VPLANE_WORD * sizeof(uint32_t),
+             0xfffffff0);
+    gpu_enable_gc320_clock(qts);
+    qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        migrated_command_size);
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, initial, SURFACE_SIZE);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+    qtest_quit(qts);
+    unlink(migration_path);
+}
+
 static void test_came_xts7_gpu_draw2d_uyvy_horizontal_filter_fixture(void)
 {
     enum {
@@ -24579,6 +24746,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_draw2d_yuy2_horizontal_filter_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-packed-vertical-filter-fixture",
                    test_came_xts7_gpu_draw2d_packed_vertical_filter_fixture);
+    qtest_add_func("came-xts7/gpu-draw2d-yv12-vertical-filter-fixture",
+                   test_came_xts7_gpu_draw2d_yv12_vertical_filter_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-uyvy-horizontal-filter-fixture",
                    test_came_xts7_gpu_draw2d_uyvy_horizontal_filter_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-bitblt-color-key",

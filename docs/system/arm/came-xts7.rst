@@ -2547,3 +2547,16 @@ misaligned and wrapping source addresses. Packed rows use pair-aligned four-
 byte reads. This is Etnaviv-format qtest coverage rather than an XTS7 capture;
 mirrored phases 17–31, other vertical source formats, physical pixel parity,
 and proprietary ``galcore`` compatibility remain unverified.
+
+Round 331 adds planar YV12 4:2:0 input to the GC320 vertical filter. Each tap
+uses one luma sample and subsampled U/V at half the source x/y coordinates;
+PE_CONTROL selects limited-range BT.601 or BT.709 conversion before the nine-tap
+kernel. The deterministic fixture checks full guarded output in both color
+spaces, FE DMA/EVENT5, migrated format/plane pointers/color selector and kernel
+reuse, reset retention, and no-effect rejection for a wrapping V-plane span.
+This remains Etnaviv-format qtest coverage, not an XTS7 proprietary submission;
+other vertical formats, mirrored phases, physical pixel parity, and `galcore`
+compatibility remain unverified. YV12 plane mapping is also unresolved: the
+Etnaviv planar example assigns its second file plane to UPLANE and third to
+VPLANE, opposite Linux YV12 order, and neither that example nor a physical
+capture validates the mapping used by this fixture.
