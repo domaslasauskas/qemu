@@ -2524,6 +2524,12 @@ References
   i.MX 6 Linux Reference Manual, Rev. L3.14.28_1.0.0-ga, §12.2.3. NXP defines
   SRC_OVER factors and documents alpha-channel blits as accelerated; it does
   not specify byte rounding or prove the XTS7's proprietary command stream.
+* GC320 source rotation: Etnaviv's public ``rnndb/state_2d.xml`` defines the
+  ``DE_ROT_MODE`` values, ``DE_ROT_ANGLE.SRC`` field and ``ROT_ANGLE`` register
+  at 0x12bc. ``attic/test2d/bitblt2d_rotate.c`` demonstrates the FE/GC320
+  ``BIT_BLT`` rotation workload using the dedicated 90-degree source
+  configuration. Round 335 uses the documented ``ROT180`` source encoding;
+  its pixel mapping has not been compared against physical GC320 output.
 * GC880 occlusion-query result semantics: Etnaviv's public
   ``etnaviv_query_acc_occlusion.c`` uses 64-bit result slots, programs
   ``OCCLUSION_QUERY_ADDR`` on resume and writes ``0x1df5e76`` to
@@ -2610,3 +2616,15 @@ NXP's i.MX 6Solo/6DualLite Reference Manual defines the SRC_OVER factors, and
 the Linux Reference Manual lists per-pixel alpha blits among accelerated GC320
 features. The fixture remains source-derived rather than an XTS7 ``galcore``
 capture. Full GC320 behavior and AC5 remain open.
+
+Round 335 adds one bounded GC320 source transform for linear A8R8G8B8
+``BIT_BLT``: ``ROT_ANGLE.SRC=ROT180`` (5), with all other rotation fields
+disabled. The command stages reversed source pixels into a 3x2 rectangle and
+the Etnaviv-derived fixture checks every destination pixel and stride guard,
+FE DMA, EVENT 5 IRQ acknowledgement, migrated rotation state, reset clearing
+and no-effect rejection of destination rotation. Other angle encodings and
+rotation on existing clear/line/stretch/filter operations are rejected. The
+stretch fixture also checks the no-effect FE/EVENT behavior when ROT180 is
+preloaded. The enum and register field are documented by Etnaviv; pixel mapping
+and XTS7 ``galcore`` compatibility still need hardware comparison. AC5 remains
+open.

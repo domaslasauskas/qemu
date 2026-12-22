@@ -232,6 +232,7 @@
 #define GPU_2D_SRC_ADDRESS           0x1200
 #define GPU_2D_SRC_STRIDE            0x1204
 #define GPU_2D_SRC_ROTATION_CONFIG   0x1208
+#define GPU_2D_ROT_ANGLE             0x12bc
 #define GPU_2D_SRC_CONFIG            0x120c
 #define GPU_2D_SRC_ORIGIN            0x1210
 #define GPU_2D_SRC_COLOR_BG          0x1218
@@ -284,6 +285,7 @@
 #define GPU_2D_FORMAT_YV12            15
 #define GPU_2D_FORMAT_YUY2            7
 #define GPU_2D_FORMAT_UYVY            8
+#define GPU_2D_ROT_ANGLE_SRC_180      5
 #define GPU_2D_COMMAND_SHIFT         12
 #define GPU_2D_COMMAND_MASK          0xf
 #define GPU_2D_CLEAR_COMMAND         0
@@ -4694,6 +4696,7 @@ static bool imx6_gpu_clear_rects(IMX6GPUCore *core,
         command != GPU_2D_CLEAR_COMMAND ||
         (config & ~(GPU_2D_FORMAT_MASK | (GPU_2D_COMMAND_MASK <<
                                           GPU_2D_COMMAND_SHIFT))) ||
+        regs[GPU_2D_ROT_ANGLE / 4] ||
         stride > 0x3ffff || !stride || (stride & (8 * pixel_bytes - 1)) ||
         (dest & (pixel_bytes - 1)) ||
         regs[GPU_2D_CLEAR_BYTE_MASK / 4] != 0xff ||
@@ -4854,6 +4857,7 @@ static bool imx6_gpu_line_rects(IMX6GPUCore *core,
          format != GPU_2D_FORMAT_A8R8G8B8) ||
         config != ((GPU_2D_LINE_COMMAND << GPU_2D_COMMAND_SHIFT) | format) ||
         regs[GPU_2D_PATTERN_CONFIG / 4] != format ||
+        regs[GPU_2D_ROT_ANGLE / 4] ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_PATTERN_COPY ||
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
@@ -5089,6 +5093,10 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
          (!source_over || count != 1 ||
           format != GPU_2D_FORMAT_A8R8G8B8 || source_color_key_enabled ||
           dest_color_key_enabled)) ||
+        (regs[GPU_2D_ROT_ANGLE / 4] &&
+         (regs[GPU_2D_ROT_ANGLE / 4] != GPU_2D_ROT_ANGLE_SRC_180 ||
+          count != 1 || format != GPU_2D_FORMAT_A8R8G8B8 || alpha_control ||
+          source_color_key_enabled || dest_color_key_enabled)) ||
         (source_color_key_enabled && color_key > color_key_high) ||
         (dest_color_key_enabled &&
          dest_color_key > dest_color_key_high) ||
@@ -5136,8 +5144,13 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
             continue;
         }
 
-        source_left = src_origin_x + left - rects[i].left;
-        source_top = src_origin_y + top - rects[i].top;
+        if (regs[GPU_2D_ROT_ANGLE / 4] == GPU_2D_ROT_ANGLE_SRC_180) {
+            source_left = src_origin_x + rects[i].right - right;
+            source_top = src_origin_y + rects[i].bottom - bottom;
+        } else {
+            source_left = src_origin_x + left - rects[i].left;
+            source_top = src_origin_y + top - rects[i].top;
+        }
         source_right = source_left + right - left;
         source_bottom = source_top + bottom - top;
         if (packed_422 &&
@@ -5184,6 +5197,74 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: overlapping GC320 bitblt surfaces unsupported\n");
         return false;
+    }
+
+    if (regs[GPU_2D_ROT_ANGLE / 4] == GPU_2D_ROT_ANGLE_SRC_180 &&
+        total_pixels) {
+        uint8_t *staged = g_malloc(total_pixels * pixel_bytes);
+        uint64_t staged_index = 0;
+
+        for (i = 0; i < count; i++) {
+            uint32_t left = MAX(rects[i].left, clip_left);
+            uint32_t top = MAX(rects[i].top, clip_top);
+            uint32_t right = MIN(rects[i].right, clip_right);
+            uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+            uint32_t y;
+
+            for (y = top; y < bottom && left < right; y++) {
+                uint32_t x;
+
+                for (x = left; x < right; x++) {
+                    uint32_t source_x = src_origin_x +
+                                        rects[i].right - 1 - x;
+                    uint32_t source_y = src_origin_y +
+                                        rects[i].bottom - 1 - y;
+                    hwaddr address = (hwaddr)src +
+                                     (hwaddr)source_y * src_stride +
+                                     (hwaddr)source_x * pixel_bytes;
+
+                    if (address_space_read(&address_space_memory, address,
+                            MEMTXATTRS_UNSPECIFIED,
+                            staged + staged_index * pixel_bytes,
+                            pixel_bytes) != MEMTX_OK) {
+                        qemu_log_mask(LOG_GUEST_ERROR,
+                                      "imx6-gpu: GC320 rotated source read failed\n");
+                        g_free(staged);
+                        return false;
+                    }
+                    staged_index++;
+                }
+            }
+        }
+
+        staged_index = 0;
+        for (i = 0; i < count; i++) {
+            uint32_t left = MAX(rects[i].left, clip_left);
+            uint32_t top = MAX(rects[i].top, clip_top);
+            uint32_t right = MIN(rects[i].right, clip_right);
+            uint32_t bottom = MIN(rects[i].bottom, clip_bottom);
+            uint32_t y;
+
+            for (y = top; y < bottom && left < right; y++) {
+                uint32_t row_pixels = right - left;
+
+                if (address_space_write(&address_space_memory,
+                        (hwaddr)dest + (hwaddr)y * dest_stride +
+                        (hwaddr)left * pixel_bytes,
+                        MEMTXATTRS_UNSPECIFIED,
+                        staged + staged_index * pixel_bytes,
+                        row_pixels * pixel_bytes) != MEMTX_OK) {
+                    qemu_log_mask(LOG_GUEST_ERROR,
+                                  "imx6-gpu: GC320 rotated destination write failed\n");
+                    g_free(staged);
+                    return false;
+                }
+                staged_index += row_pixels;
+            }
+        }
+        g_free(staged);
+        trace_imx6_gpu_bitblt(core->index, src, dest, count, total_pixels);
+        return true;
     }
 
     if (source_over && total_pixels) {
@@ -5432,6 +5513,7 @@ static bool imx6_gpu_stretchblt_rects(IMX6GPUCore *core,
                          GPU_2D_COMMAND_SHIFT) | GPU_2D_FORMAT_A8R8G8B8) ||
         (factor_x & 0x8000ffff) || (factor_y & 0x8000ffff) ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_ROT_ANGLE / 4] ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_ROP / 4] != GPU_2D_ROP2_SOURCE_COPY ||
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
@@ -5686,6 +5768,7 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
         regs[GPU_2D_PE_TRANSPARENCY / 4] ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_ROT_ANGLE / 4] ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_VR_CONFIG_EX / 4] ||
         !src_stride || src_stride > 0x3ffff ||
@@ -5979,6 +6062,7 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
         regs[GPU_2D_CONFIG / 4] || regs[GPU_2D_ALPHA_CONTROL / 4] ||
         regs[GPU_2D_PE_TRANSPARENCY / 4] ||
         regs[GPU_2D_SRC_ROTATION_CONFIG / 4] ||
+        regs[GPU_2D_ROT_ANGLE / 4] ||
         regs[GPU_2D_DEST_ROTATION_CONFIG / 4] ||
         regs[GPU_2D_VR_CONFIG_EX / 4] ||
         !src_stride || src_stride > 0x3ffff ||
