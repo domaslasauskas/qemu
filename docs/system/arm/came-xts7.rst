@@ -2668,3 +2668,14 @@ The 16-bit enabled path is therefore an explicit model assumption. Physical
 direction and XTS7 ``galcore`` parity remain unverified; AC5 stays open. Packed
 YUY2/UYVY requests are rejected before framebuffer, FE or interrupt effects;
 their shared-chroma rotation semantics are not implemented.
+
+Round 339 extends PE2.0 source and destination color-key range handling to
+R5G6B5, A4R4G4B4 and A1R5G5B5 BIT_BLT operations. A source pixel inside the
+inclusive source range is transparent; a destination pixel outside the
+inclusive destination range is preserved. The implementation compares packed
+16-bit pixels and rejects key values above 0xffff, malformed ranges and packed
+YUY2/UYVY before memory, FE or IRQ effects. Deterministic fixtures check exact
+guarded output, FE/EVENT 5, migration replay and reset retention for all three
+formats. Etnaviv describes keys in the corresponding surface format but its
+public BIT_BLT sample disables transparency, so enabled RGB16 key output is a
+QEMU model assumption. XTS7 ``galcore`` parity and AC5 remain open.

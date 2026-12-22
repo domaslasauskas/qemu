@@ -5038,6 +5038,12 @@ static bool imx6_gpu_bitblt_pixel_copy(bool source_key_enabled,
     return true;
 }
 
+static uint32_t imx6_gpu_bitblt_load_pixel(const uint8_t *pixel,
+                                           uint32_t pixel_bytes)
+{
+    return pixel_bytes == 2 ? lduw_le_p(pixel) : ldl_le_p(pixel);
+}
+
 static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                                   const IMX6GPURect *rects, unsigned int count)
 {
@@ -5099,6 +5105,11 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                                 format == GPU_2D_FORMAT_R5G6B5 ||
                                 format == GPU_2D_FORMAT_A4R4G4B4 ||
                                 format == GPU_2D_FORMAT_A1R5G5B5;
+    bool color_key_format = format == GPU_2D_FORMAT_X8R8G8B8 ||
+                            format == GPU_2D_FORMAT_A8R8G8B8 ||
+                            format == GPU_2D_FORMAT_R5G6B5 ||
+                            format == GPU_2D_FORMAT_A4R4G4B4 ||
+                            format == GPU_2D_FORMAT_A1R5G5B5;
     uint32_t src_row_pixels, dest_row_pixels, i;
     uint64_t total_pixels = 0;
     uint64_t src_min = UINT64_MAX, src_max = 0;
@@ -5112,8 +5123,13 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
          ((source_color_key_enabled ? GPU_2D_PE_SRC_TRANSPARENCY_KEY : 0) |
           (dest_color_key_enabled ? GPU_2D_PE_DEST_TRANSPARENCY_KEY : 0))) ||
         ((source_color_key_enabled || dest_color_key_enabled) &&
-         format != GPU_2D_FORMAT_X8R8G8B8 &&
-         format != GPU_2D_FORMAT_A8R8G8B8) ||
+         !color_key_format) ||
+        (pixel_bytes == 2 &&
+         ((source_color_key_enabled &&
+           (color_key > UINT16_MAX || color_key_high > UINT16_MAX)) ||
+          (dest_color_key_enabled &&
+           (dest_color_key > UINT16_MAX ||
+            dest_color_key_high > UINT16_MAX)))) ||
         (alpha_control &&
          (!source_over || count != 1 ||
           format != GPU_2D_FORMAT_A8R8G8B8 || source_color_key_enabled ||
@@ -5515,11 +5531,14 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                         uint32_t first;
 
                         while (pixel < pixels_now) {
-                            uint32_t source_pixel = ldl_le_p(
-                                pixels + pixel * pixel_bytes);
+                            uint32_t source_pixel =
+                                imx6_gpu_bitblt_load_pixel(
+                                    pixels + pixel * pixel_bytes,
+                                    pixel_bytes);
                             uint32_t dest_pixel = dest_color_key_enabled ?
-                                ldl_le_p(dest_pixels + pixel * pixel_bytes) :
-                                0;
+                                imx6_gpu_bitblt_load_pixel(
+                                    dest_pixels + pixel * pixel_bytes,
+                                    pixel_bytes) : 0;
 
                             if (imx6_gpu_bitblt_pixel_copy(
                                     source_color_key_enabled, source_pixel,
@@ -5533,11 +5552,14 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                         }
                         first = pixel;
                         while (pixel < pixels_now) {
-                            uint32_t source_pixel = ldl_le_p(
-                                pixels + pixel * pixel_bytes);
+                            uint32_t source_pixel =
+                                imx6_gpu_bitblt_load_pixel(
+                                    pixels + pixel * pixel_bytes,
+                                    pixel_bytes);
                             uint32_t dest_pixel = dest_color_key_enabled ?
-                                ldl_le_p(dest_pixels + pixel * pixel_bytes) :
-                                0;
+                                imx6_gpu_bitblt_load_pixel(
+                                    dest_pixels + pixel * pixel_bytes,
+                                    pixel_bytes) : 0;
 
                             if (!imx6_gpu_bitblt_pixel_copy(
                                     source_color_key_enabled, source_pixel,
