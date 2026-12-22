@@ -2063,7 +2063,14 @@ for each color space, FE completion/EVENT 5, migrated selector and kernel,
 reset retention, and pre-effect rejection for source-address wrap and
 unsupported control bits. This is source-derived format coverage, not an XTS7
 capture; proprietary driver compatibility and physical pixel parity remain
-unverified. Other planar/packed YUV formats and YUV output remain unsupported.
+unverified. Other planar formats and YUV output remain unsupported.
+Round 329 adds packed UYVY 4:2:2 input (``Cb Y0 Cr Y1``) alongside YUY2 in the
+horizontal filter. The format-specific fixture checks BT.601/BT.709 output,
+guards, FE completion/EVENT 5, migration of color selector and kernel, reset
+retention, and pre-effect rejection for source-address wrap and unsupported
+control bits. This is source-derived Etnaviv-format coverage, not an XTS7
+capture; proprietary-driver compatibility and physical pixel parity remain
+unverified.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
