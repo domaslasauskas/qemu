@@ -1772,10 +1772,10 @@ complete shader behavior, touch and AC5 remain open.
 Round 299 accepts the captured GC880 ``PA_ZERO_SETUP_6`` values as the
 width-derived viewport parameter described by the Vivante register reference,
 bounded to finite integral viewport widths from 1 through 1024. It also accepts
-the captured linear color-target format ``0x06010f10`` alongside the previously
-used tiled formats. The frame695 qtest submits the complete vertex, shader,
+the captured color-target format ``0x06010f10`` alongside the previously
+used supertiled format. The frame695 qtest submits the complete vertex, shader,
 texture and draw sequence with that target format, verifies the changed guest
-surface against the captured center reference, resolves the linear surface to
+surface against the captured center reference, resolves the tiled surface to
 guest memory, checks every output pixel and guard bytes, and observes FE
 completion with EVENT IRQ acknowledgement. A rejected out-of-range viewport
 sample leaves FE state and IRQ unchanged. The original firmware diagnostic boot
@@ -1784,13 +1784,16 @@ this headless run does not establish that the Qt home screen rendered. The
 physical device could not be queried during this round, and the synthetic
 frame695 replay is not a full capture of that firmware frame. Full shader and
 surface coverage, displayed home-screen parity, touch and AC5 remain open.
+Round 361 corrects the former layout classification: with
+``PE_COLOR_FORMAT.SUPER_TILED`` clear, GC880 render-target pixels use the normal
+4x4 tiled layout, not linear rows.
 
 Round 300 accepts the captured GC880 ``DEPTH_CONFIG=0x01010710`` state. Its
 depth mode is ``NONE`` and ``DISABLE_ZS`` is set, so the renderer completes the
 color draw without reading or writing the configured depth surface. The
-``gpu-frame695-linear-color-depth-disabled-render`` qtest replays the captured
+``gpu-frame695-tiled-color-depth-disabled-render`` qtest replays the captured
 frame's shader, texture, vertex and indexed-draw inputs with this depth state
-and the captured linear color target. It verifies changed color pixels, an
+and the captured 4x4 tiled color target. It verifies changed color pixels, an
 unchanged depth surface, the resolved output pixels, FE completion and EVENT
 IRQ acknowledgement. The original-firmware trace now passes this state; later
 firmware commands may still stop on unsupported GC880 behavior, and home-screen
@@ -1800,7 +1803,7 @@ the physical GC880 rejects them.
 
 Round 301 also consumes the captured ``HDEPTH_CONTROL=0x7000`` word at FE
 state offset ``0x0e20``. The new
-``gpu-frame695-captured-hdepth-linear-color`` qtest includes this word in the
+``gpu-frame695-captured-hdepth-tiled-color`` qtest includes this word in the
 frame695-derived indexed draw with the depth-disabled color configuration. It
 verifies the captured state readback, pixel output, unchanged depth memory,
 resolve and FE EVENT completion/IRQ. The register XML identifies the compare
@@ -2726,3 +2729,21 @@ matches the QMP screenshot pixel for pixel. Current captured text is crisp, so
 the observed swap is not evidence of the reported text corruption. The
 proprietary workload's remaining visual issues and other GC880 rendering
 differences still need separate captures and diagnosis; AC5 remains open.
+
+Round 361 corrects GC880 render-target layout handling. Etnaviv documents
+renderable surfaces as 4x4 tiled or 64x64 supertiled; ``PE_COLOR_FORMAT`` bit
+20 selects the latter. The renderer previously treated bit 20 clear as a
+linear surface, so it wrote ordinary tiled targets with the wrong memory
+layout. This affected the captured atlas producer at ``0xffec0b64``: its
+``0x06010f10`` target at ``0x2d1d67c0`` is later sampled as a tiled A8 texture.
+The model now writes and reads normal 4x4 tiled render targets, while preserving
+the captured supertile path. Frame695 qtests compare rendered output pixels,
+the complete tiled-to-linear resolve, memory guards, FE completion and EVENT
+IRQ against Etnaviv-derived expectations. The captured A8 glyph qtest checks
+five independent shader/sampler output samples with at most one RGB code value
+of fixed-point tolerance. NXP's i.MX6Solo/6DualLite Reference Manual Rev. 3,
+Table 33-5, page 1631 gives five texture-coordinate fraction bits; the exact
+``ROUND_UV`` operation remains a fixture-calibrated interpretation, not a
+physical-GPU parity claim. The old atlas fixture came from a pre-fix QEMU run.
+Refreshed target atlas contents and the visible Qt homescreen remain unverified,
+and AC5 remains open.

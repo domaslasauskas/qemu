@@ -792,11 +792,17 @@ static bool imx6_gpu_gc880_resolve_dma(IMX6GPUCore *core, uint32_t address,
     return true;
 }
 
+typedef enum IMX6GPUSurfaceLayout {
+    IMX6_GPU_SURFACE_TILED,
+    IMX6_GPU_SURFACE_SUPERTILED,
+    IMX6_GPU_SURFACE_LINEAR,
+} IMX6GPUSurfaceLayout;
+
 static bool imx6_gpu_render_surface_address(uint32_t base, uint32_t stride,
                                             uint32_t width, uint32_t x,
                                             uint32_t y,
                                             uint32_t bytes_per_pixel,
-                                            bool supertiled,
+                                            IMX6GPUSurfaceLayout layout,
                                             hwaddr *address);
 
 static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
@@ -936,7 +942,9 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
                     } else if (!imx6_gpu_render_surface_address(
                                    source,
                                    GPU_FE_3D_RESOLVE_SUPERTILE_BYTES,
-                                   width, x, y, 4, true, &pixel_address)) {
+                                   width, x, y, 4,
+                                   IMX6_GPU_SURFACE_SUPERTILED,
+                                   &pixel_address)) {
                         qemu_log_mask(LOG_GUEST_ERROR,
                                       "imx6-gpu: invalid GC880 tiled source\n");
                         return false;
@@ -2466,14 +2474,15 @@ static bool imx6_gpu_render_sample_texture(IMX6GPURendererState *s,
     x = u * width - (linear ? 0.5f : 0.0f);
     y = v * height - (linear ? 0.5f : 0.0f);
     /*
-     * Etnaviv enables ROUND_UV only for non-nearest sampling and describes it
-     * as improving precision. The public register definitions do not specify
-     * the coordinate precision, so use an 8-bit subtexel approximation for
-     * the captured GC880 path. Keep it isolated here for hardware calibration.
+     * The i.MX6 reference manual specifies five fractional bits for texture
+     * coordinates. It does not define ROUND_UV's exact rounding operation;
+     * this five-bit rounding is the current fixture-calibrated interpretation.
+     * Etnaviv enables ROUND_UV for the non-nearest filters used by the
+     * captured glyph draw. Physical parity remains unverified.
      */
     if (linear && round_uv) {
-        x = roundf(x * 256.0f) / 256.0f;
-        y = roundf(y * 256.0f) / 256.0f;
+        x = roundf(x * 32.0f) / 32.0f;
+        y = roundf(y * 32.0f) / 32.0f;
     }
     if (!isfinite(x) || !isfinite(y)) {
         return false;
@@ -2899,15 +2908,22 @@ static bool imx6_gpu_render_fetch_vertex(IMX6GPURendererState *s,
 static bool imx6_gpu_render_surface_address(uint32_t base, uint32_t stride,
                                        uint32_t width, uint32_t x,
                                        uint32_t y, uint32_t bytes_per_pixel,
-                                       bool supertiled, hwaddr *address)
+                                       IMX6GPUSurfaceLayout layout,
+                                       hwaddr *address)
 {
     uint64_t offset;
 
     if (x >= width || !stride || !bytes_per_pixel) {
         return false;
     }
-    if (!supertiled) {
+    if (layout == IMX6_GPU_SURFACE_LINEAR) {
         offset = (uint64_t)y * stride + (uint64_t)x * bytes_per_pixel;
+    } else if (layout == IMX6_GPU_SURFACE_TILED) {
+        uint64_t tile_row_pitch = (uint64_t)stride * 4;
+
+        offset = (uint64_t)(y / 4) * tile_row_pitch +
+                 (uint64_t)(x / 4) * 16 * bytes_per_pixel +
+                 (uint64_t)((y & 3) * 4 + (x & 3)) * bytes_per_pixel;
     } else {
         uint32_t tiles_per_supertile_row = DIV_ROUND_UP(width, 64);
         uint32_t tile_x = x >> 2;
@@ -3163,7 +3179,9 @@ static bool imx6_gpu_render_depth_test(IMX6GPURendererState *s, uint32_t x,
     s->draw_depth_samples++;
     if ((config & (1U << 4)) == 0 || !address ||
         !imx6_gpu_render_surface_address(address, stride, width, x, y, 4,
-                                     config & (1U << 26), &target)) {
+                                     config & (1U << 26) ?
+                                     IMX6_GPU_SURFACE_SUPERTILED :
+                                     IMX6_GPU_SURFACE_TILED, &target)) {
         return false;
     }
     if (ts_enabled) {
@@ -3315,7 +3333,9 @@ static bool imx6_gpu_render_write_color(IMX6GPURendererState *s, uint32_t x,
 
     if ((format != 5 && format != 6) || stride < width * 4 || !base ||
         !imx6_gpu_render_surface_address(base, stride, width, x, y, 4,
-                                     config & (1U << 20), &target)) {
+                                     config & (1U << 20) ?
+                                     IMX6_GPU_SURFACE_SUPERTILED :
+                                     IMX6_GPU_SURFACE_TILED, &target)) {
         trace_imx6_gpu_render_color_reject(1, x, y, config, base, stride,
                                        blend, format, target);
         return false;
