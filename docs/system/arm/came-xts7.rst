@@ -2643,3 +2643,16 @@ clearing and no-effect rejects for bad source dimensions or simultaneous
 rotation direction or expected pixels. The selected clockwise mapping is an
 unverified model assumption; a read-only SSH check of the target timed out.
 XTS7 ``galcore`` parity and AC5 remain open.
+
+Round 337 adds a bounded GC320 90-degree destination transform for one linear
+A8R8G8B8 ``BIT_BLT`` rectangle. It requires the destination rotation-enable
+bit and surface width at ``0x1230``, plus surface height at ``0x12b4``; source
+rotation and ``ROT_ANGLE`` must be clear. The destination address is treated as
+the backing surface, and each logical source-copy pixel is written at the
+candidate clockwise transposed coordinate. A generated 3x2 workload checks all
+pixels in an 8x8 guarded destination, FE DMA, EVENT 5 IRQ acknowledgement,
+migrated register reuse, reset clearing and no-effect rejects for invalid
+surface dimensions and simultaneous source rotation. Etnaviv documents the
+registers but its public sample disables destination rotation and gives no
+expected output or direction. Clockwise mapping remains an unverified model
+assumption; XTS7 ``galcore`` parity and AC5 remain open.
