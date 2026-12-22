@@ -6,16 +6,16 @@ linear A8R8G8B8 source and destination surfaces, the VR source and destination
 windows, a 1.0 horizontal step in 15.16 format, and the 17 stored rows of nine
 signed 1.14 filter coefficients. The successful pass uses phase 8 and an
 asymmetric two-tap kernel; the other stored phases use an identity center tap.
-Phase 24 is tested as an unsupported mirrored phase because available sources
-do not establish its exact tap anchoring.
+Mirrored phases 17–31 are covered by the dedicated
+`gc320-mirrored-filter` fixture.
 
 The 520-byte stream contains FE `LOAD_STATE` packets, the VR horizontal start,
 EVENT 5, and END. The fixture samples a 16x2 source into a guarded 8x4 output
 window. The qtest compares the whole destination, including untouched guards,
 then checks FE completion and event IRQ acknowledgement. It also migrates the
 coefficient table and replays without rewriting it, narrows the advertised
-source window so the final filter taps exceed it, and rejects phase 24. Both
-rejections stop before changing destination memory or raising EVENT 5.
+source window so the final filter taps exceed it. The rejection stops before
+changing destination memory or raising EVENT 5.
 
 `generate.py` regenerates `command.bin`, `source.bin`, and `expected.bin` with
 Python's standard library. The test uses these files directly, without Etnaviv,

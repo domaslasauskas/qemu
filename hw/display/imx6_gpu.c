@@ -5481,6 +5481,11 @@ static int16_t imx6_gpu_filter_coefficient(const uint32_t *regs,
                                             unsigned int phase,
                                             unsigned int tap)
 {
+    /* Etnaviv stores 17 rows; exact phase orientation remains an inference. */
+    if (phase > GPU_2D_FILTER_KERNEL_ROWS - 1) {
+        phase = 2 * (GPU_2D_FILTER_KERNEL_ROWS - 1) - phase;
+        tap = GPU_2D_FILTER_KERNEL_TAPS - 1 - tap;
+    }
     unsigned int index = phase * GPU_2D_FILTER_KERNEL_TAPS + tap;
     uint32_t word = regs[(GPU_2D_FILTER_KERNEL_BASE +
                           (index / 2) * sizeof(uint32_t)) / 4];
@@ -5612,18 +5617,11 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
         for (x = target_left; x < target_right; x++) {
             uint64_t source_x = ((uint64_t)src_left << 16) + origin_x +
                                 (uint64_t)(x - target_left) * factor;
-            unsigned int phase = (source_x >> 11) & 31;
             uint64_t source_pixel = source_x >> 16;
             uint64_t first = source_pixel - 4;
             uint64_t last = source_pixel + 4;
             uint64_t first_addr, last_addr;
 
-            if (phase > 16) {
-                qemu_log_mask(LOG_UNIMP,
-                              "imx6-gpu: unsupported GC320 mirrored filter "
-                              "phase %u\n", phase);
-                return false;
-            }
             if (source_pixel < 4 || first < src_left || last >= src_right) {
                 qemu_log_mask(LOG_GUEST_ERROR,
                               "imx6-gpu: GC320 horizontal filter tap exceeds source window\n");
@@ -5763,7 +5761,8 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
                 }
                 for (channel = 0; channel < 4; channel++) {
                     accum[channel] +=
-                        ((pixel >> (channel * 8)) & 0xff) * coefficient;
+                        (int64_t)((pixel >> (channel * 8)) & 0xff) *
+                        coefficient;
                 }
             }
 
@@ -5901,18 +5900,11 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
     for (y = target_top; y < target_bottom; y++) {
         uint64_t source_y_fixed = ((uint64_t)src_top << 16) + origin_y +
                                   (uint64_t)(y - target_top) * factor;
-        unsigned int phase = (source_y_fixed >> 11) & 31;
         uint64_t center = source_y_fixed >> 16;
         uint64_t first = center - 4;
         uint64_t last = center + 4;
         uint32_t x;
 
-        if (phase > 16) {
-            qemu_log_mask(LOG_UNIMP,
-                          "imx6-gpu: unsupported GC320 mirrored filter "
-                          "phase %u\n", phase);
-            return false;
-        }
         if (center < 4 || first < src_top || last >= src_bottom) {
             qemu_log_mask(LOG_GUEST_ERROR,
                           "imx6-gpu: GC320 vertical filter tap exceeds source window\n");
@@ -6055,7 +6047,8 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
                 }
                 for (channel = 0; channel < 4; channel++) {
                     accum[channel] +=
-                        ((pixel >> (channel * 8)) & 0xff) * coefficient;
+                        (int64_t)((pixel >> (channel * 8)) & 0xff) *
+                        coefficient;
                 }
             }
             pixels[pixel_index++] =

@@ -2033,10 +2033,10 @@ the taps before output or event completion. Round 325 adds a bounded vertical
 windows, and the same stored phases 0–16. Its deterministic Etnaviv-derived
 fixture checks every output pixel and guard for an asymmetric phase-8 kernel,
 FE completion and EVENT 5 acknowledgement, kernel-table migration and reuse,
-reset retention, and no-write/no-IRQ rejection for an out-of-window tap span,
-phase 24, and a non-unity horizontal factor. Mirrored phases 17–31 remain
-unsupported because the available sources do not establish their tap
-anchoring. One-pass filtering, other formats, tiling, rotation,
+reset retention, and no-write/no-IRQ rejection for an out-of-window tap span
+and a non-unity horizontal factor. Mirrored phases 17–31 were unsupported at
+that round and are added in Round 332 below. One-pass filtering, other formats,
+tiling, rotation,
 blending, asynchronous execution,
 and XTS proprietary stream compatibility remain unsupported. These are
 source-derived protocol fixtures; they do not demonstrate that the target
@@ -2560,3 +2560,16 @@ compatibility remain unverified. YV12 plane mapping is also unresolved: the
 Etnaviv planar example assigns its second file plane to UPLANE and third to
 VPLANE, opposite Linux YV12 order, and neither that example nor a physical
 capture validates the mapping used by this fixture.
+
+Round 332 adds mirrored polyphase rows 17–31 to both GC320 horizontal and
+vertical filtering. The five fractional coordinate bits select one of 32
+nine-tap rows; Etnaviv documents 17 stored rows with the second half mirrored.
+The model maps phase ``p`` to stored row ``32 - p`` and reverses the tap order.
+An Etnaviv-format fixture checks exact guarded A8R8G8B8 output at phases 17,
+24, and 31 on both axes, FE DMA and EVENT5, reset followed by full kernel
+reload, and migrated kernel-table reuse. This does not establish proprietary
+``galcore`` compatibility or physical pixel parity. The exact mapping remains
+a hypothesis: Etnaviv's sample generator builds stored row 0 at offset 0.5 and
+row 16 at offset 0, while the documentation does not state the hardware phase
+orientation or tap reversal. The qtest proves the chosen implementation's
+output against its candidate reference only.
