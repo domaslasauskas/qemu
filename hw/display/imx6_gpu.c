@@ -5095,6 +5095,10 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         src_rotation_config & GPU_2D_ROTATION_ENABLE;
     bool source_rotate_180 = rot_angle == GPU_2D_ROT_ANGLE_SRC_180;
     bool dest_rotate_90 = dest_rotation_config & GPU_2D_ROTATION_ENABLE;
+    bool dest_rotation_format = format == GPU_2D_FORMAT_A8R8G8B8 ||
+                                format == GPU_2D_FORMAT_R5G6B5 ||
+                                format == GPU_2D_FORMAT_A4R4G4B4 ||
+                                format == GPU_2D_FORMAT_A1R5G5B5;
     uint32_t src_row_pixels, dest_row_pixels, i;
     uint64_t total_pixels = 0;
     uint64_t src_min = UINT64_MAX, src_max = 0;
@@ -5128,7 +5132,7 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
          (!dest_rotate_90 || (dest_rotation_config & ~0x1ffff) ||
           !dest_rotation_width || !dest_rotation_height ||
           source_rotate_90 || source_rotate_180 || rot_angle || count != 1 ||
-          format != GPU_2D_FORMAT_A8R8G8B8 || alpha_control ||
+          !dest_rotation_format || alpha_control ||
           source_color_key_enabled || dest_color_key_enabled)) ||
         (dest_rotate_90 &&
          (regs[GPU_2D_DEST_ROTATION_HEIGHT / 4] & ~0xffff)) ||

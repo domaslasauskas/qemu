@@ -2656,3 +2656,15 @@ surface dimensions and simultaneous source rotation. Etnaviv documents the
 registers but its public sample disables destination rotation and gives no
 expected output or direction. Clockwise mapping remains an unverified model
 assumption; XTS7 ``galcore`` parity and AC5 remain open.
+
+Round 338 extends that candidate destination-rotation BIT_BLT to the three
+supported 16-bit source/destination formats R5G6B5, A4R4G4B4 and A1R5G5B5.
+Each generated 3x2 logical source workload checks every 8x8 backing pixel and
+guard, FE DMA, EVENT 5 acknowledgement, migrated register reuse, reset and
+no-effect rejection for invalid dimensions or simultaneous source rotation.
+The Etnaviv register description does not restrict destination rotation by
+format, but the public sample uses A8R8G8B8 and disables destination rotation.
+The 16-bit enabled path is therefore an explicit model assumption. Physical
+direction and XTS7 ``galcore`` parity remain unverified; AC5 stays open. Packed
+YUY2/UYVY requests are rejected before framebuffer, FE or interrupt effects;
+their shared-chroma rotation semantics are not implemented.
