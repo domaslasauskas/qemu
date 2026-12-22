@@ -2644,6 +2644,15 @@ rotation direction or expected pixels. The selected clockwise mapping is an
 unverified model assumption; a read-only SSH check of the target timed out.
 XTS7 ``galcore`` parity and AC5 remain open.
 
+Round 341 extends this dedicated source ROT90 operation to X8R8G8B8, R5G6B5,
+A4R4G4B4 and A1R5G5B5. Five format-specific fixtures check exact guarded
+3x2-to-2x3 pixels, FE DMA, EVENT 5 acknowledgement, migrated source-rotation
+state, reset retention, and no-effect rejects for invalid source dimensions
+and packed YUY2/UYVY. The Etnaviv source sample gives register and workload
+setup but no enabled output pixels, direction or format matrix. Format
+extension and clockwise output remain model assumptions without physical
+GC320 comparison; XTS7 ``galcore`` parity and AC5 remain open.
+
 Round 337 adds a bounded GC320 90-degree destination transform for one linear
 A8R8G8B8 ``BIT_BLT`` rectangle. It requires the destination rotation-enable
 bit and surface width at ``0x1230``, plus surface height at ``0x12b4``; source

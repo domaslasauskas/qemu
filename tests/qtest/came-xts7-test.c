@@ -20957,41 +20957,46 @@ static void test_came_xts7_gpu_draw2d_rotate_180_fixture(void)
     qtest_quit(qts);
 }
 
-static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
+static void test_came_xts7_gpu_draw2d_rotate_90_fixture(
+    gconstpointer opaque)
 {
     enum {
-        SURFACE_SIZE = 8 * 8 * sizeof(uint32_t),
+        MAX_SURFACE_SIZE = 8 * 8 * sizeof(uint32_t),
         SETUP_WORDS = 36,
         TAIL_WORDS = 8,
+        SRC_CONFIG_WORD = 4,
+        DEST_CONFIG_WORD = 14,
         ROT_HEIGHT_WORD = 35,
+        FORMAT_YUY2 = 7,
+        FORMAT_UYVY = 8,
+        BIT_BLT_COMMAND = 2,
+        COMMAND_SHIFT = 12,
         EVENT_MASK = 1U << 5,
     };
+    const char *fixture = opaque;
     const uint64_t command_address = RAM_BASE + 0x1000;
     const uint64_t dest_address = RAM_BASE + 0x4000;
     const uint64_t source_address = RAM_BASE + 0x6000;
     g_autofree gchar *command_path = g_test_build_filename(
-        G_TEST_DIST, "vivante-etnaviv", "gc320-rotate-90", "command.bin",
-        NULL);
+        G_TEST_DIST, "vivante-etnaviv", fixture, "command.bin", NULL);
     g_autofree gchar *source_path = g_test_build_filename(
-        G_TEST_DIST, "vivante-etnaviv", "gc320-rotate-90", "source.bin",
-        NULL);
+        G_TEST_DIST, "vivante-etnaviv", fixture, "source.bin", NULL);
     g_autofree gchar *destination_path = g_test_build_filename(
-        G_TEST_DIST, "vivante-etnaviv", "gc320-rotate-90", "destination.bin",
-        NULL);
+        G_TEST_DIST, "vivante-etnaviv", fixture, "destination.bin", NULL);
     g_autofree gchar *expected_path = g_test_build_filename(
-        G_TEST_DIST, "vivante-etnaviv", "gc320-rotate-90", "expected.bin",
-        NULL);
+        G_TEST_DIST, "vivante-etnaviv", fixture, "expected.bin", NULL);
     g_autofree gchar *command = NULL;
     g_autofree gchar *bad_command = NULL;
     g_autofree gchar *source = NULL;
     g_autofree gchar *destination = NULL;
     g_autofree gchar *expected = NULL;
-    g_autofree gchar *actual = g_malloc(SURFACE_SIZE);
+    g_autofree gchar *actual = g_malloc(MAX_SURFACE_SIZE);
     g_autofree gchar *resume = g_malloc(TAIL_WORDS * sizeof(uint32_t));
     g_autofree gchar *migration_path = NULL;
     g_autofree gchar *migration_uri = NULL;
     gsize command_size, source_size, destination_size, expected_size;
     uint8_t angle_state[2 * sizeof(uint32_t)];
+    uint32_t source_config, dest_config;
     int migration_fd;
     QTestState *dst;
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
@@ -21006,9 +21011,13 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
                                       NULL));
     g_assert_cmpuint(command_size, ==,
                      (SETUP_WORDS + TAIL_WORDS) * sizeof(uint32_t));
-    g_assert_cmpuint(source_size, ==, SURFACE_SIZE);
-    g_assert_cmpuint(destination_size, ==, SURFACE_SIZE);
-    g_assert_cmpuint(expected_size, ==, SURFACE_SIZE);
+    g_assert_cmpuint(source_size, ==, destination_size);
+    g_assert_cmpuint(source_size, ==, expected_size);
+    g_assert_cmpuint(expected_size, <=, MAX_SURFACE_SIZE);
+    source_config = ldl_le_p((uint8_t *)command +
+                             SRC_CONFIG_WORD * sizeof(uint32_t));
+    dest_config = ldl_le_p((uint8_t *)command +
+                           DEST_CONFIG_WORD * sizeof(uint32_t));
     memcpy(resume, command + SETUP_WORDS * sizeof(uint32_t),
            TAIL_WORDS * sizeof(uint32_t));
 
@@ -21020,10 +21029,13 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
     gpu_submit_commands(qts, command_address, (const uint8_t *)command,
                         command_size);
     g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ROTATION_CONFIG), ==,
-                    (1U << 16) | 8);
+                    ldl_le_p((uint8_t *)command + 3 * sizeof(uint32_t)));
     g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ROTATION_HEIGHT), ==, 8);
-    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_CONFIG), ==,
+                    source_config);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_CONFIG), ==, dest_config);
+    qtest_memread(qts, dest_address, actual, expected_size);
+    g_assert_cmpmem(actual, expected_size, expected, expected_size);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
                     command_address + command_size);
     g_assert_true(qtest_get_irq(qts, 10));
@@ -21045,8 +21057,8 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
     qtest_memwrite(qts, dest_address, destination, destination_size);
     gpu_submit_commands(qts, command_address, (const uint8_t *)resume,
                         TAIL_WORDS * sizeof(uint32_t));
-    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    qtest_memread(qts, dest_address, actual, expected_size);
+    g_assert_cmpmem(actual, expected_size, expected, expected_size);
     g_assert_true(qtest_get_irq(qts, 10));
     g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
     g_assert_false(qtest_get_irq(qts, 10));
@@ -21055,8 +21067,8 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
     g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ROTATION_CONFIG), ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ROTATION_HEIGHT), ==, 0);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
-    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    qtest_memread(qts, dest_address, actual, expected_size);
+    g_assert_cmpmem(actual, expected_size, expected, expected_size);
 
     bad_command = g_memdup2(command, command_size);
     stl_le_p((uint8_t *)bad_command +
@@ -21066,8 +21078,8 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
     qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
     gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
                         command_size);
-    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, destination, destination_size);
+    qtest_memread(qts, dest_address, actual, expected_size);
+    g_assert_cmpmem(actual, destination_size, destination, destination_size);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
     g_assert_false(qtest_get_irq(qts, 10));
 
@@ -21081,10 +21093,31 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
     qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
     gpu_submit_commands(qts, command_address, (const uint8_t *)command,
                         command_size);
-    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, destination, destination_size);
+    qtest_memread(qts, dest_address, actual, expected_size);
+    g_assert_cmpmem(actual, destination_size, destination, destination_size);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
     g_assert_false(qtest_get_irq(qts, 10));
+
+    for (uint32_t format = FORMAT_YUY2; format <= FORMAT_UYVY; format++) {
+        qtest_system_reset(qts);
+        g_clear_pointer(&bad_command, g_free);
+        bad_command = g_memdup2(command, command_size);
+        stl_le_p((uint8_t *)bad_command +
+                 SRC_CONFIG_WORD * sizeof(uint32_t), format);
+        stl_le_p((uint8_t *)bad_command +
+                 DEST_CONFIG_WORD * sizeof(uint32_t),
+                 (BIT_BLT_COMMAND << COMMAND_SHIFT) | format);
+        gpu_enable_gc320_clock(qts);
+        qtest_memwrite(qts, dest_address, destination, destination_size);
+        qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+        gpu_submit_commands(qts, command_address,
+                            (const uint8_t *)bad_command, command_size);
+        qtest_memread(qts, dest_address, actual, destination_size);
+        g_assert_cmpmem(actual, destination_size, destination,
+                        destination_size);
+        g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+        g_assert_false(qtest_get_irq(qts, 10));
+    }
     qtest_quit(qts);
 }
 
@@ -25849,8 +25882,16 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_draw2d_alpha_blit_fixture);
     qtest_add_func("came-xts7/gpu-draw2d-rotate-180-fixture",
                    test_came_xts7_gpu_draw2d_rotate_180_fixture);
-    qtest_add_func("came-xts7/gpu-draw2d-rotate-90-fixture",
-                   test_came_xts7_gpu_draw2d_rotate_90_fixture);
+#define GPU_SOURCE_ROTATE_CASE(format) \
+    qtest_add_data_func("came-xts7/gpu-draw2d-rotate-90-" #format, \
+                        "gc320-source-rotate-90-formats/" #format, \
+                        test_came_xts7_gpu_draw2d_rotate_90_fixture)
+    GPU_SOURCE_ROTATE_CASE(x8r8g8b8);
+    GPU_SOURCE_ROTATE_CASE(a8r8g8b8);
+    GPU_SOURCE_ROTATE_CASE(r5g6b5);
+    GPU_SOURCE_ROTATE_CASE(a4r4g4b4);
+    GPU_SOURCE_ROTATE_CASE(a1r5g5b5);
+#undef GPU_SOURCE_ROTATE_CASE
     qtest_add_data_func("came-xts7/gpu-draw2d-dest-rotate-90-fixture",
                         "gc320-dest-rotate-90",
                         test_came_xts7_gpu_draw2d_dest_rotate_90_fixture);
