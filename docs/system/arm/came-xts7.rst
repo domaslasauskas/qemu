@@ -2056,6 +2056,14 @@ UPLANE and VPLANE registers plus the Linux format order. The Etnaviv example
 appears to assign those addresses in the reverse order, so its plane writes do
 not validate the fixture's mapping; no physical XTS7 submission has been
 captured.
+Round 328 adds packed YUY2 4:2:2 input (``Y0 Cb Y1 Cr``) to the same horizontal
+filter, with shared chroma per pixel pair and both limited-range BT.601 and
+BT.709 conversion. Its deterministic fixture checks complete guarded output
+for each color space, FE completion/EVENT 5, migrated selector and kernel,
+reset retention, and pre-effect rejection for source-address wrap and
+unsupported control bits. This is source-derived format coverage, not an XTS7
+capture; proprietary driver compatibility and physical pixel parity remain
+unverified. Other planar/packed YUV formats and YUV output remain unsupported.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.
