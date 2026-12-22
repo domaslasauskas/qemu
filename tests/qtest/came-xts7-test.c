@@ -20968,8 +20968,8 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
         VPLANE_WORD = 36,
         PE_CONTROL_WORD = 125,
         SETUP_WORDS = 46,
-        RESUME_WORD = 124,
-        RESUME_WORDS = 8,
+        RESUME_WORD = 126,
+        RESUME_WORDS = 6,
         EVENT_MASK = 1U << 5,
     };
     const uint64_t command_address = RAM_BASE + 0x1000;
@@ -20980,6 +20980,9 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
     g_autofree gchar *command_path = g_test_build_filename(
         G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-horizontal-filter",
         "command.bin", NULL);
+    g_autofree gchar *bt709_command_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-horizontal-filter",
+        "command-bt709.bin", NULL);
     g_autofree gchar *y_path = g_test_build_filename(
         G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-horizontal-filter",
         "y-plane.bin", NULL);
@@ -20992,35 +20995,47 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
     g_autofree gchar *expected_path = g_test_build_filename(
         G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-horizontal-filter",
         "expected.bin", NULL);
+    g_autofree gchar *expected_bt709_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", "gc320-yv12-horizontal-filter",
+        "expected-bt709.bin", NULL);
     g_autofree gchar *command = NULL;
+    g_autofree gchar *bt709_command = NULL;
     g_autofree gchar *bad_command = NULL;
     g_autofree gchar *y_plane = NULL;
     g_autofree gchar *v_plane = NULL;
     g_autofree gchar *u_plane = NULL;
     g_autofree gchar *expected = NULL;
+    g_autofree gchar *expected_bt709 = NULL;
     g_autofree gchar *actual = g_malloc(SURFACE_SIZE);
     g_autofree gchar *initial = g_malloc(SURFACE_SIZE);
     g_autofree gchar *migration_path = NULL;
     g_autofree gchar *migration_uri = NULL;
     g_autofree gchar *resume_command = g_malloc(
         (SETUP_WORDS + RESUME_WORDS) * sizeof(uint32_t));
-    gsize command_size, y_size, v_size, u_size, expected_size;
+    gsize command_size, bt709_command_size, y_size, v_size, u_size;
+    gsize expected_size, expected_bt709_size;
     QTestState *dst;
     int migration_fd;
     QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
 
     g_assert_true(g_file_get_contents(command_path, &command, &command_size,
                                       NULL));
+    g_assert_true(g_file_get_contents(bt709_command_path, &bt709_command,
+                                      &bt709_command_size, NULL));
     g_assert_true(g_file_get_contents(y_path, &y_plane, &y_size, NULL));
     g_assert_true(g_file_get_contents(v_path, &v_plane, &v_size, NULL));
     g_assert_true(g_file_get_contents(u_path, &u_plane, &u_size, NULL));
     g_assert_true(g_file_get_contents(expected_path, &expected, &expected_size,
                                       NULL));
+    g_assert_true(g_file_get_contents(expected_bt709_path, &expected_bt709,
+                                      &expected_bt709_size, NULL));
     g_assert_cmpuint(command_size, ==, 528);
+    g_assert_cmpuint(bt709_command_size, ==, command_size);
     g_assert_cmpuint(y_size, ==, Y_SIZE);
     g_assert_cmpuint(v_size, ==, CHROMA_SIZE);
     g_assert_cmpuint(u_size, ==, CHROMA_SIZE);
     g_assert_cmpuint(expected_size, ==, SURFACE_SIZE);
+    g_assert_cmpuint(expected_bt709_size, ==, SURFACE_SIZE);
     memset(initial, 0xa5, SURFACE_SIZE);
 
     gpu_enable_gc320_clock(qts);
@@ -21043,6 +21058,21 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
     g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
     g_assert_false(qtest_get_irq(qts, 10));
 
+    memset(initial, 0xa5, SURFACE_SIZE);
+    qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address,
+                        (const uint8_t *)bt709_command,
+                        bt709_command_size);
+    qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
+    g_assert_cmpmem(actual, SURFACE_SIZE, expected_bt709,
+                    expected_bt709_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + bt709_command_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
     migration_fd = g_file_open_tmp("came-xts7-gc320-yv12-migration-XXXXXX",
                                    &migration_path, NULL);
     g_assert_cmpint(migration_fd, >=, 0);
@@ -21055,9 +21085,10 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
     qts = dst;
     qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
 
-    memcpy(resume_command, command, SETUP_WORDS * sizeof(uint32_t));
+    /* Restore FE setup, then resume after migrated kernel/PE_CONTROL state. */
+    memcpy(resume_command, bt709_command, SETUP_WORDS * sizeof(uint32_t));
     memcpy(resume_command + SETUP_WORDS * sizeof(uint32_t),
-           command + RESUME_WORD * sizeof(uint32_t),
+           bt709_command + RESUME_WORD * sizeof(uint32_t),
            RESUME_WORDS * sizeof(uint32_t));
     memset(initial, 0xa5, SURFACE_SIZE);
     qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
@@ -21065,7 +21096,8 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
     gpu_submit_commands(qts, command_address, (const uint8_t *)resume_command,
                         (SETUP_WORDS + RESUME_WORDS) * sizeof(uint32_t));
     qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    g_assert_cmpmem(actual, SURFACE_SIZE, expected_bt709,
+                    expected_bt709_size);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
                     command_address +
                     (SETUP_WORDS + RESUME_WORDS) * sizeof(uint32_t));
@@ -21075,10 +21107,11 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
 
     qtest_system_reset(qts);
     qtest_memread(qts, dest_address, actual, SURFACE_SIZE);
-    g_assert_cmpmem(actual, SURFACE_SIZE, expected, expected_size);
+    g_assert_cmpmem(actual, SURFACE_SIZE, expected_bt709,
+                    expected_bt709_size);
     g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
 
-    bad_command = g_memdup2(command, command_size);
+    bad_command = g_memdup2(bt709_command, bt709_command_size);
     stl_le_p((uint8_t *)bad_command + VPLANE_WORD * sizeof(uint32_t),
              0xfffffff0); /* last V samples wrap the 32-bit address space */
     gpu_enable_gc320_clock(qts);
@@ -21093,8 +21126,8 @@ static void test_came_xts7_gpu_draw2d_yv12_horizontal_filter_fixture(void)
 
     qtest_system_reset(qts);
     gpu_enable_gc320_clock(qts);
-    memcpy(bad_command, command, command_size);
-    stl_le_p((uint8_t *)bad_command + PE_CONTROL_WORD * sizeof(uint32_t), 1);
+    memcpy(bad_command, bt709_command, bt709_command_size);
+    stl_le_p((uint8_t *)bad_command + PE_CONTROL_WORD * sizeof(uint32_t), 2);
     qtest_memwrite(qts, dest_address, initial, SURFACE_SIZE);
     qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
     gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,

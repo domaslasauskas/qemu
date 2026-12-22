@@ -2046,12 +2046,16 @@ Y/V/U planes, subsampled chroma and the reference manual's limited-range BT.601
 conversion to A8R8G8B8 before the filter kernel. Its fixture checks complete
 guarded output, FE completion/EVENT 5, kernel-table migration/reuse, reset
 retention, and pre-effect rejection for a wrapping V-plane address and
-unsupported BT.709 state. This is a source-derived format test, not an XTS7
-capture. Other planar/packed YUV formats, BT.709 and YUV output remain
-unsupported. The fixture maps YV12 planes according to the named UPLANE and
-VPLANE registers plus the Linux format order. The Etnaviv example appears to
-assign those addresses in the reverse order, so its plane writes do not
-validate the fixture's mapping; no physical XTS7 submission has been captured.
+unsupported color-control bits. Round 327 adds the reference manual's
+limited-range BT.709 equations, selected by PE_CONTROL bit 0; its deterministic
+fixture checks a second complete guarded output, FE completion/EVENT 5, and
+rejects unsupported PE_CONTROL bits before effects. These are source-derived
+format tests, not XTS7 captures. Other planar/packed YUV formats and YUV output
+remain unsupported. The fixture maps YV12 planes according to the named
+UPLANE and VPLANE registers plus the Linux format order. The Etnaviv example
+appears to assign those addresses in the reverse order, so its plane writes do
+not validate the fixture's mapping; no physical XTS7 submission has been
+captured.
 The captured SDL clock driver declares the
 GPU2D selector's parents as AXI, PLL3 USB OTG, PLL2 PFD0 and PLL2 PFD2, then
 requests PLL2 PFD1 during initialization; the request returns ``-EINVAL``.

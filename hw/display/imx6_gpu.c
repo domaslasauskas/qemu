@@ -5488,7 +5488,8 @@ static int16_t imx6_gpu_filter_coefficient(const uint32_t *regs,
     return (int16_t)(word >> ((index & 1) * 16));
 }
 
-static uint32_t imx6_gpu_yuv601_to_argb(uint8_t y, uint8_t u, uint8_t v)
+static uint32_t imx6_gpu_yuv_to_argb(uint8_t y, uint8_t u, uint8_t v,
+                                     bool bt709)
 {
     int a, b, c;
     int r, g, blue;
@@ -5496,9 +5497,10 @@ static uint32_t imx6_gpu_yuv601_to_argb(uint8_t y, uint8_t u, uint8_t v)
     a = CLAMP(y, 16, 235) - 16;
     b = CLAMP(u, 16, 240) - 128;
     c = CLAMP(v, 16, 240) - 128;
-    r = CLAMP((298 * a + 410 * c + 128) >> 8, 0, 255);
-    g = CLAMP((298 * a - 101 * b - 209 * c + 128) >> 8, 0, 255);
-    blue = CLAMP((298 * a + 519 * b + 128) >> 8, 0, 255);
+    r = CLAMP((298 * a + (bt709 ? 461 : 410) * c + 128) >> 8, 0, 255);
+    g = CLAMP((298 * a - (bt709 ? 55 : 101) * b -
+               (bt709 ? 137 : 209) * c + 128) >> 8, 0, 255);
+    blue = CLAMP((298 * a + (bt709 ? 543 : 519) * b + 128) >> 8, 0, 255);
 
     return 0xff000000 | (r << 16) | (g << 8) | blue;
 }
@@ -5549,7 +5551,7 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
              GPU_2D_FORMAT_A8R8G8B8) ||
         (yv12 ? (src_config != ((GPU_2D_FORMAT_YV12 << 24) |
                                 GPU_2D_FORMAT_YV12) ||
-                 regs[GPU_2D_PE_CONTROL / 4] != 0 || !uplane || !vplane ||
+                 (regs[GPU_2D_PE_CONTROL / 4] & ~1) || !uplane || !vplane ||
                  !u_stride || !v_stride || u_stride > 0x3ffff ||
                  v_stride > 0x3ffff ||
                  ((src_right + 1) / 2) > u_stride ||
@@ -5705,6 +5707,7 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
                     uint8_t u, v;
                     uint64_t chroma_x = sample_x >> 1;
                     uint64_t chroma_y = source_y >> 1;
+                    bool bt709 = regs[GPU_2D_PE_CONTROL / 4] & 1;
 
                     if (address_space_read(&address_space_memory,
                                            (uint64_t)uplane +
@@ -5721,7 +5724,7 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
                         g_free(pixels);
                         return false;
                     }
-                    pixel = imx6_gpu_yuv601_to_argb(raw[0], u, v);
+                    pixel = imx6_gpu_yuv_to_argb(raw[0], u, v, bt709);
                 } else {
                     pixel = ldl_le_p(raw);
                 }

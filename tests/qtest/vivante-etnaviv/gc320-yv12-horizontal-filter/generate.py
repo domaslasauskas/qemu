@@ -31,13 +31,16 @@ def clamp(value, minimum, maximum):
     return max(minimum, min(maximum, value))
 
 
-def yv12_pixel(y, u, v):
+def yv12_pixel(y, u, v, bt709=False):
     a = clamp(y, 16, 235) - 16
     b = clamp(u, 16, 240) - 128
     c = clamp(v, 16, 240) - 128
-    red = clamp((298 * a + 410 * c + 128) >> 8, 0, 255)
-    green = clamp((298 * a - 101 * b - 209 * c + 128) >> 8, 0, 255)
-    blue = clamp((298 * a + 519 * b + 128) >> 8, 0, 255)
+    red = clamp((298 * a + (461 if bt709 else 410) * c + 128) >> 8,
+                0, 255)
+    green = clamp((298 * a - (55 if bt709 else 101) * b -
+                   (137 if bt709 else 209) * c + 128) >> 8, 0, 255)
+    blue = clamp((298 * a + (543 if bt709 else 519) * b + 128) >> 8,
+                 0, 255)
     return 0xff000000 | (red << 16) | (green << 8) | blue
 
 
@@ -74,30 +77,35 @@ for phase in range(17):
         coeffs[4] = 0x4000
     kernels.extend(coeffs)
 
-expected = bytearray([0xA5] * (DEST_STRIDE * DEST_HEIGHT))
-left, top, right, bottom = TARGET
-for y in range(top, bottom):
-    for x in range(left, right):
-        coordinate = ORIGIN_X + (x - left) * FACTOR_X
-        phase = (coordinate >> 11) & 31
-        center = coordinate >> 16
-        accum = [0, 0, 0, 0]
-        for tap, coefficient in enumerate(kernels[phase * 9:(phase + 1) * 9]):
-            signed = coefficient if coefficient < 0x8000 else coefficient - 0x10000
-            sample_x = center + tap - 4
-            sample_y = y
-            pixel = yv12_pixel(
-                y_plane[sample_y * Y_STRIDE + sample_x],
-                u_plane[(sample_y // 2) * CHROMA_STRIDE + sample_x // 2],
-                v_plane[(sample_y // 2) * CHROMA_STRIDE + sample_x // 2],
-            )
-            for channel in range(4):
-                accum[channel] += ((pixel >> (channel * 8)) & 0xff) * signed
-        output = 0
-        for channel, value in enumerate(accum):
-            output |= clamp((value + 0x2000) >> 14, 0, 255) << (channel * 8)
-        struct.pack_into("<I", expected, y * DEST_STRIDE + x * 4, output)
+def expected_surface(bt709=False):
+    expected = bytearray([0xA5] * (DEST_STRIDE * DEST_HEIGHT))
+    left, top, right, bottom = TARGET
+    for y in range(top, bottom):
+        for x in range(left, right):
+            coordinate = ORIGIN_X + (x - left) * FACTOR_X
+            phase = (coordinate >> 11) & 31
+            center = coordinate >> 16
+            accum = [0, 0, 0, 0]
+            for tap, coefficient in enumerate(
+                    kernels[phase * 9:(phase + 1) * 9]):
+                signed = coefficient if coefficient < 0x8000 else coefficient - 0x10000
+                sample_x = center + tap - 4
+                sample_y = y
+                pixel = yv12_pixel(
+                    y_plane[sample_y * Y_STRIDE + sample_x],
+                    u_plane[(sample_y // 2) * CHROMA_STRIDE + sample_x // 2],
+                    v_plane[(sample_y // 2) * CHROMA_STRIDE + sample_x // 2],
+                    bt709,
+                )
+                for channel in range(4):
+                    accum[channel] += ((pixel >> (channel * 8)) & 0xff) * signed
+            output = 0
+            for channel, value in enumerate(accum):
+                output |= clamp((value + 0x2000) >> 14, 0, 255) << (channel * 8)
+            struct.pack_into("<I", expected, y * DEST_STRIDE + x * 4, output)
+    return expected
 
+left, top, right, bottom = TARGET
 state = [0] * 37
 state[0] = Y_ADDRESS
 state[1] = Y_STRIDE
@@ -140,10 +148,18 @@ words.extend([
     0,
 ])
 
+words_bt709 = words.copy()
+words_bt709[-7] = 1
+expected = expected_surface()
+expected_bt709 = expected_surface(bt709=True)
+assert expected != expected_bt709
+
 assert len(words) * 4 == 528
 (ROOT / "command.bin").write_bytes(pack_words(words))
+(ROOT / "command-bt709.bin").write_bytes(pack_words(words_bt709))
 (ROOT / "y-plane.bin").write_bytes(y_plane)
 (ROOT / "v-plane.bin").write_bytes(v_plane)
 (ROOT / "u-plane.bin").write_bytes(u_plane)
 (ROOT / "expected.bin").write_bytes(expected)
-print("wrote 528-byte command, 64/16/16-byte Y/V/U planes and 128-byte expected surface")
+(ROOT / "expected-bt709.bin").write_bytes(expected_bt709)
+print("wrote BT.601/BT.709 commands and 128-byte expected surfaces")
