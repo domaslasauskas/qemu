@@ -2527,9 +2527,12 @@ References
 * GC320 source rotation: Etnaviv's public ``rnndb/state_2d.xml`` defines the
   ``DE_ROT_MODE`` values, ``DE_ROT_ANGLE.SRC`` field and ``ROT_ANGLE`` register
   at 0x12bc. ``attic/test2d/bitblt2d_rotate.c`` demonstrates the FE/GC320
-  ``BIT_BLT`` rotation workload using the dedicated 90-degree source
-  configuration. Round 335 uses the documented ``ROT180`` source encoding;
-  its pixel mapping has not been compared against physical GC320 output.
+  ``BIT_BLT`` rotation workload using the dedicated source rotation
+  configuration. ``SRC_ROTATION_CONFIG`` at 0x1208 provides width and enable;
+  ``SRC_ROTATION_HEIGHT`` at 0x12b8 provides height. Round 335 uses the
+  documented ``ROT180`` source encoding; Round 336 implements dedicated 90
+  degree source rotation. Neither pixel mapping has been compared against
+  physical GC320 output.
 * GC880 occlusion-query result semantics: Etnaviv's public
   ``etnaviv_query_acc_occlusion.c`` uses 64-bit result slots, programs
   ``OCCLUSION_QUERY_ADDR`` on resume and writes ``0x1df5e76`` to
@@ -2628,3 +2631,15 @@ stretch fixture also checks the no-effect FE/EVENT behavior when ROT180 is
 preloaded. The enum and register field are documented by Etnaviv; pixel mapping
 and XTS7 ``galcore`` compatibility still need hardware comparison. AC5 remains
 open.
+
+Round 336 adds a bounded dedicated GC320 90-degree source rotation for one
+linear A8R8G8B8 ``BIT_BLT`` rectangle. It requires the rotation-enable bit,
+source surface width and source surface height; the destination rectangle has
+the corresponding transposed subrectangle dimensions. A deterministic
+Etnaviv-derived 3x2-to-2x3 fixture checks exact candidate clockwise pixels and
+guards, FE DMA, EVENT 5 IRQ acknowledgement, migrated rotation state, reset
+clearing and no-effect rejects for bad source dimensions or simultaneous
+``ROT_ANGLE`` state. The Etnaviv sample uses square geometry and does not state
+rotation direction or expected pixels. The selected clockwise mapping is an
+unverified model assumption; a read-only SSH check of the target timed out.
+XTS7 ``galcore`` parity and AC5 remain open.
