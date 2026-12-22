@@ -9897,11 +9897,28 @@ static void came_xts7_test_cpmem_field(uint32_t *words, unsigned int row,
     }
 }
 
+static void came_xts7_test_cpmem_rgb32(uint32_t *words, bool rgb32)
+{
+    for (unsigned int i = 0; i < 4; i++) {
+        came_xts7_test_cpmem_field(words, 1, 116 + i * 3, 3, 7);
+    }
+    came_xts7_test_cpmem_field(words, 1, 128, 5, rgb32 ? 24 : 8);
+    came_xts7_test_cpmem_field(words, 1, 133, 5, 16);
+    came_xts7_test_cpmem_field(words, 1, 138, 5, rgb32 ? 8 : 24);
+}
+
+static bool came_xts7_ipu_scanout_rgb32_mode;
+
 static void test_came_xts7_ipu_scanout(void)
 {
-    static const uint32_t pixels[] = {
+    enum { FB_STRIDE = 24 };
+    static const uint32_t bgr32_pixels[] = {
         0xff112233, 0xff445566, 0xff778899, 0xffaabbcc,
         0xffddee11, 0xff224466, 0xff88aacc, 0xff13579b,
+    };
+    static const uint32_t rgb32_pixels[] = {
+        0xff332211, 0xff665544, 0xff998877, 0xffccbbaa,
+        0xff11eedd, 0xff664422, 0xffccaa88, 0xff9b5713,
     };
     static const uint8_t expected_rgb[] = {
         0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
@@ -9919,21 +9936,36 @@ static void test_came_xts7_ipu_scanout(void)
     int header_len = 0;
     int fd;
     QDict *response;
+    const uint32_t *pixels = came_xts7_ipu_scanout_rgb32_mode ?
+                             rgb32_pixels : bgr32_pixels;
+    uint8_t guard[8];
+    uint8_t padding[8];
 
-    for (unsigned int i = 0; i < ARRAY_SIZE(pixels); i++) {
+    memset(guard, 0x6d, sizeof(guard));
+    memset(padding, 0xa7, sizeof(padding));
+    qtest_memwrite(qts, fb - sizeof(guard), guard, sizeof(guard));
+    qtest_memwrite(qts, fb + 2 * FB_STRIDE, guard, sizeof(guard));
+    for (unsigned int i = 0; i < ARRAY_SIZE(bgr32_pixels); i++) {
         uint8_t le_pixel[sizeof(uint32_t)];
+        uint32_t x = i % 4, y = i / 4;
 
         stl_le_p(le_pixel, pixels[i]);
-        qtest_memwrite(qts, fb + i * sizeof(uint32_t), le_pixel,
+        qtest_memwrite(qts, fb + y * FB_STRIDE + x * sizeof(uint32_t), le_pixel,
                        sizeof(le_pixel));
     }
+    qtest_memwrite(qts, fb + 4 * sizeof(uint32_t), padding, sizeof(padding));
+    qtest_memwrite(qts, fb + FB_STRIDE + 4 * sizeof(uint32_t),
+                   padding, sizeof(padding));
 
-    /* Channel 23: 4x2 RGB32, 16-byte stride, EBA0 at fb. */
+    /* Channel 23: 4x2 RGB32, 24-byte stride, EBA0 at fb. */
     came_xts7_test_cpmem_field(words, 0, 125, 13, 3);
     came_xts7_test_cpmem_field(words, 0, 138, 12, 1);
     came_xts7_test_cpmem_field(words, 1, 0, 29, fb >> 3);
     came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
-    came_xts7_test_cpmem_field(words, 1, 102, 14, 15);
+    came_xts7_test_cpmem_field(words, 1, 102, 14, FB_STRIDE - 1);
+    came_xts7_test_cpmem_rgb32(words, came_xts7_ipu_scanout_rgb32_mode);
+    g_assert_cmphex(words[9], ==,
+                    came_xts7_ipu_scanout_rgb32_mode ? 0x2218 : 0x6208);
     for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
         hwaddr addr = cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
                       (i % 5) * sizeof(uint32_t);
@@ -9962,6 +9994,24 @@ static void test_came_xts7_ipu_scanout(void)
     g_assert_cmpuint(ppm_len, >=, (gsize)header_len + sizeof(expected_rgb));
     g_assert_cmpmem(ppm + header_len, sizeof(expected_rgb), expected_rgb,
                     sizeof(expected_rgb));
+
+    {
+        uint8_t actual_guard[sizeof(guard)];
+        uint8_t actual_end_guard[sizeof(guard)];
+        uint8_t actual_padding[sizeof(padding)];
+
+        qtest_memread(qts, fb - sizeof(guard), actual_guard,
+                      sizeof(actual_guard));
+        qtest_memread(qts, fb + 2 * FB_STRIDE, actual_end_guard,
+                      sizeof(actual_end_guard));
+        qtest_memread(qts, fb + 4 * sizeof(uint32_t), actual_padding,
+                      sizeof(actual_padding));
+        g_assert_cmpmem(actual_guard, sizeof(guard), guard, sizeof(guard));
+        g_assert_cmpmem(actual_end_guard, sizeof(guard), guard,
+                        sizeof(guard));
+        g_assert_cmpmem(actual_padding, sizeof(padding), padding,
+                        sizeof(padding));
+    }
 
     /* Disabling scanout retains the last valid host surface. */
     qtest_writel(qts, IPU1_IDMAC_CHA_EN1, 0);
@@ -10010,6 +10060,13 @@ static void test_came_xts7_ipu_scanout(void)
     unlink(path);
 }
 
+static void test_came_xts7_ipu_scanout_rgb32(void)
+{
+    came_xts7_ipu_scanout_rgb32_mode = true;
+    test_came_xts7_ipu_scanout();
+    came_xts7_ipu_scanout_rgb32_mode = false;
+}
+
 static void test_came_xts7_ipu_fb_page_flip(void)
 {
     const uint64_t fb0 = RAM_BASE + 0x1000;
@@ -10041,6 +10098,7 @@ static void test_came_xts7_ipu_fb_page_flip(void)
     came_xts7_test_cpmem_field(words, 1, 29, 29, fb1 >> 3);
     came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
     came_xts7_test_cpmem_field(words, 1, 102, 14, 4095);
+    came_xts7_test_cpmem_rgb32(words, false);
     came_xts7_test_cpmem_field(buf2_words, 1, 0, 29, fb2 >> 3);
     for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
         qtest_writel(qts, cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
@@ -10135,6 +10193,7 @@ static void came_xts7_ipu_configure_nfack_frame(QTestState *qts,
     came_xts7_test_cpmem_field(words, 1, 0, 29, fb >> 3);
     came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
     came_xts7_test_cpmem_field(words, 1, 102, 14, stride - 1);
+    came_xts7_test_cpmem_rgb32(words, false);
     for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
         hwaddr addr = cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
                       (i % 5) * sizeof(uint32_t);
@@ -10169,6 +10228,7 @@ static void test_came_xts7_ipu_page_flip_migration(void)
     came_xts7_test_cpmem_field(words, 1, 29, 29, fb1 >> 3);
     came_xts7_test_cpmem_field(words, 1, 85, 4, 7);
     came_xts7_test_cpmem_field(words, 1, 102, 14, 4095);
+    came_xts7_test_cpmem_rgb32(words, false);
     for (unsigned int i = 0; i < ARRAY_SIZE(words); i++) {
         qtest_writel(src, cpmem + (i / 5) * IPU1_CPMEM_ROW_STRIDE +
                      (i % 5) * sizeof(uint32_t), words[i]);
@@ -25827,6 +25887,8 @@ int main(int argc, char **argv)
                    test_came_xts7_ipu_csi0_setup_migration);
     qtest_add_func("came-xts7/ipu-cpmem", test_came_xts7_ipu_cpmem);
     qtest_add_func("came-xts7/ipu-scanout", test_came_xts7_ipu_scanout);
+    qtest_add_func("came-xts7/ipu-scanout-rgb32",
+                   test_came_xts7_ipu_scanout_rgb32);
     qtest_add_func("came-xts7/ipu-fb-page-flip",
                    test_came_xts7_ipu_fb_page_flip);
     qtest_add_func("came-xts7/ipu-page-flip-migration",

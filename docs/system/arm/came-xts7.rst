@@ -882,6 +882,15 @@ When channel 23 is disabled or its configuration is invalid, the host console
 retains the last valid surface; qtest verifies both disabled IDMAC and an
 unsupported PFS value. This emulator policy is not established as the physical
 IPU's blanking behavior.
+For PFS 7, scanout reads the eight-bit R/G/B component offsets from CPMEM
+``OFS0..OFS2``. It supports the captured BGR32 layout (``OFS=8,16,24``) and the
+RGB32 layout (``OFS=24,16,8``) that Linux programs after changing fb0's
+``fb_var`` bitfields. Before this correction, scanout always read R from bit 16
+and B from bit 0; after the XTS driver changed CPMEM from ``0x6208`` to
+``0x2218``, QEMU displayed the rendered surface with red and blue exchanged.
+The focused ``ipu-scanout`` and ``ipu-scanout-rgb32`` qtests now check both
+layouts against the same independent RGB pixels, including stride padding and
+guard bytes.
 At the captured 44 Hz channel-23 frame boundary, QEMU consumes a ready buffer
 different from the current one when double- or triple-buffer mode is enabled,
 updates the read-only current-buffer selector, and invalidates the host scanout

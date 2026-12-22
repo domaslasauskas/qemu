@@ -168,6 +168,7 @@ struct IMX6IPUState {
     uint32_t fb_stride;
     uint32_t fb_width;
     uint32_t fb_height;
+    uint8_t fb_component_shift[3];
     bool fb_invalidate;
     uint32_t cpmem[IPU_CPMEM_WORD_COUNT];
     uint32_t idmac_cha_en[2];
@@ -304,13 +305,16 @@ static void imx6_ipu_draw_line_xrgb8888(void *opaque, uint8_t *dst,
                                        const uint8_t *src, int width,
                                        int dststep)
 {
+    IMX6IPUState *s = opaque;
     uint32_t *dst32 = (uint32_t *)dst;
 
     for (int x = 0; x < width; x++) {
         uint32_t pixel = ldl_le_p(src);
 
-        *dst32++ = rgb_to_pixel32((pixel >> 16) & 0xff,
-                                  (pixel >> 8) & 0xff, pixel & 0xff);
+        *dst32++ = rgb_to_pixel32(
+            (pixel >> s->fb_component_shift[0]) & 0xff,
+            (pixel >> s->fb_component_shift[1]) & 0xff,
+            (pixel >> s->fb_component_shift[2]) & 0xff);
         src += 4;
     }
 }
@@ -342,12 +346,25 @@ static bool imx6_ipu_scanout_config(IMX6IPUState *s, uint32_t *width,
                                     hwaddr *base)
 {
     uint32_t format;
+    uint32_t offsets[3];
+    uint32_t widths[3];
 
     *width = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 125, 13) + 1;
     *height = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 0, 138, 12) + 1;
     *stride = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 102, 14) + 1;
     format = imx6_ipu_cpmem_field(s, IPU_SCANOUT_CHANNEL, 1, 85, 4);
     *base = imx6_ipu_scanout_base(s);
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(offsets); i++) {
+        widths[i] = imx6_ipu_cpmem_field(
+            s, IPU_SCANOUT_CHANNEL, 1, 116 + i * 3, 3) + 1;
+        offsets[i] = imx6_ipu_cpmem_field(
+            s, IPU_SCANOUT_CHANNEL, 1, 128 + i * 5, 5);
+        if (widths[i] != 8 || offsets[i] + widths[i] > 32) {
+            return false;
+        }
+        s->fb_component_shift[i] = 32 - offsets[i] - widths[i];
+    }
 
     return format == 7 && *width <= IPU_SCANOUT_WIDTH_MAX &&
            *height <= IPU_SCANOUT_HEIGHT_MAX && *stride >= *width * 4 &&
