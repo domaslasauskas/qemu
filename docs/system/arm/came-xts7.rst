@@ -2725,10 +2725,11 @@ padding, surrounding guards, FE completion, event IRQ acknowledgement and
 reset. The captured XTS workload instead uses the supertiled ``0x20000686``
 configuration; its pre-change target surface differs from the active scanout
 only by the explicitly requested red/blue swap, and the active framebuffer
-matches the QMP screenshot pixel for pixel. Current captured text is crisp, so
-the observed swap is not evidence of the reported text corruption. The
-proprietary workload's remaining visual issues and other GC880 rendering
-differences still need separate captures and diagnosis; AC5 remains open.
+matches the QMP screenshot pixel for pixel. That channel-order result does not
+settle the reported garbled-text issue. Round363 separately replays the
+Starting UI label draw and compares a cropped output against the physical
+unit's framebuffer; the remaining screen-wide and later UI behavior still
+needs verification. AC5 remains open.
 
 Round 361 corrects GC880 render-target layout handling. Etnaviv documents
 renderable surfaces as 4x4 tiled or 64x64 supertiled; ``PE_COLOR_FORMAT`` bit
@@ -2745,5 +2746,12 @@ of fixed-point tolerance. NXP's i.MX6Solo/6DualLite Reference Manual Rev. 3,
 Table 33-5, page 1631 gives five texture-coordinate fraction bits; the exact
 ``ROUND_UV`` operation remains a fixture-calibrated interpretation, not a
 physical-GPU parity claim. The old atlas fixture came from a pre-fix QEMU run.
-Refreshed target atlas contents and the visible Qt homescreen remain unverified,
-and AC5 remains open.
+Round363 adds a later proprietary-workload capture and an independent physical
+fb0 crop for the centered Starting UI label. Its qtest replays the 204-vertex
+draw, measures a mean RGB error of 2.93 codes against the physical crop
+(maximum 20), then checks the captured supertile resolve's red/blue swap and
+destination guards. This evidence is localized to one label and does not prove
+full-screen output or resolve-to-IPU scanout parity. The Round313 screenshot's
+horizontal bands are consistent with the earlier tiled-as-linear texture
+interpretation, but the screenshot is rendered output rather than raw atlas
+memory. Other glyphs, the full Qt home screen and AC5 remain open.

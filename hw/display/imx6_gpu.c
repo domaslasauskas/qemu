@@ -1051,11 +1051,12 @@ static bool imx6_gpu_gc880_pa_viewport_width_valid(uint32_t value)
         return true;
     }
     /*
-     * The captured device uses PA state 0x0a80=0x388570af. The Etnaviv
-     * register map labels 0x0a80 unknown, so retain this observed word as
-     * opaque state instead of applying the bounded width-derived policy.
+     * The captured device uses PA state 0x0a80=0x388570af and
+     * 0x38899133. The Etnaviv register map labels 0x0a80 unknown, so retain
+     * these observed words as opaque state instead of applying the bounded
+     * width-derived policy.
      */
-    if (value == 0x388570af) {
+    if (value == 0x388570af || value == 0x38899133) {
         return true;
     }
     memcpy(&parameter, &value, sizeof(parameter));

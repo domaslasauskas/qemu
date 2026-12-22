@@ -48,5 +48,45 @@ later command-stream color-cache flush. It is not used as a post-flush pixel
 oracle. A post-flush surface from the physical GPU is not available. The atlas
 fixture came from a pre-fix QEMU run and is a compatibility reproduction, not
 an expected image for the corrected producer. The corrected layout is checked
-by the Etnaviv-derived frame695 qtest; refreshed target atlas bytes and visible
-homescreen output remain unverified.
+by the Etnaviv-derived frame695 qtest.
+
+## Starting UI replay and physical label comparison
+
+The focused Starting UI qtest also replays a later capture from the diagnostic
+QEMU workload. It uses the original vertex streams, atlas, shader state and
+the 204-vertex text draw at ``0xffeba29c``. The texture is 1168x109 A8 with
+4x4 tiling (HALIGN 16), size word ``0x006d0490``. The draw writes the
+1024x600 supertiled color target at ``0x2c600000``. It is followed in the
+capture by the normal color-cache flush and a captured ``0x20000686`` resolve
+with source stride ``0x80004000``. The qtest checks the drawn label against a
+physical device framebuffer capture and checks that resolve linearizes the
+supertiled pixels while swapping red and blue. It also checks guards around
+the resolve destination.
+
+| Fixture | Capture source | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| ``starting-ui-atlas-a8.bin`` | QEMU Round363 texture at ``0xffeba29c`` | 130816 | ``51f3b6eab62653de0c0e8ee689a0cf9ec7203ab19ffef2aa775007c992dd1f5b`` |
+| ``starting-ui-stream0.bin`` | QEMU Round363 vertex stream 0 | 2176 | ``f211c393914dc993126460e552be16aad374d5c1c6aee388ad072d49999ddf2b`` |
+| ``starting-ui-stream1.bin`` | QEMU Round363 vertex stream 1 | 544 | ``19dc2a3c08c14c2ec86b9527225bad09a720cad4731bfaacc4c9146374306864`` |
+| ``indices-u16.bin`` | Round358 glyph index buffer | 408 | ``12d3875b3294fb85c44af6028b30fa4e0f5080b32a6eb32b01c8c96eafd4f012`` |
+| ``starting-ui-before-label-rgbx.bin`` | Unit 111 fb0 sample 100, crop ``[368,259,288,21]`` | 24192 | ``a178eae65369a80b93945235f8b9f704afca05390f7ff61d8ae9a80ddc6c5585`` |
+| ``starting-ui-after-label-rgbx.bin`` | Unit 111 fb0 sample 101, same crop | 24192 | ``7ca7133fdf459af2ea58756ab14c3ed2fba48e0c70c25947c325167dc989ead9`` |
+
+The physical reference is from
+``XTS7.local/emulator-state/111-vivante-live-20261123T203404Z/roi-startUI``.
+Samples 100 and 101 were captured about 200 ms apart at 20:35:43 UTC; the
+label and animated dots changed in that interval. Both samples describe a
+4096-byte fb0 line length and the ROI ``[332,220,360,160]``. The qtest compares
+the 288x21 label crop after the draw with sample 101, with a mean RGB error
+limit of four codes and a per-channel maximum of 20. The recorded replay had
+mean error 2.9289 and maximum 20. This is a localized display-memory
+comparison, not proof that the full screenshot or Qt home screen matches.
+
+The Round363 atlas and streams are captured from QEMU's proprietary XTS
+workload; they are not Etnaviv-generated fixtures. The Etnaviv reference is
+used for the tiled layout and resolve channel-swap behavior. The historical
+Round313 screenshot shows rendered output with horizontal bands, not the atlas
+memory itself. Its appearance is consistent with the earlier linear-row
+interpretation of tiled texture data. The current focused replay verifies the
+captured text draw and resolve path; other glyph draws, UI text, texture
+formats, screen scanout, and overall XTS7 visual parity remain open.

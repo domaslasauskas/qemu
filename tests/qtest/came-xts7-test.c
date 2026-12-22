@@ -13877,6 +13877,8 @@ static size_t gpu_append_gc880_load_state(uint8_t *commands, size_t offset,
                                           unsigned int count, bool fixedpoint,
                                           const uint32_t *values);
 
+static bool gpu_gc880_captured_starting_ui_mode;
+
 /*
  * Replay the captured loader glyph draw with its original atlas, indices and
  * vertex streams.  The inputs are raw guest-memory captures; no firmware or
@@ -13891,9 +13893,11 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     } ExpectedPixel;
     enum {
         TARGET_WIDTH = 1024,
-        TARGET_HEIGHT = 640,
+        TARGET_HEIGHT = 600,
+        TARGET_STORAGE_HEIGHT = 640,
         TARGET_STRIDE = TARGET_WIDTH * 4,
-        TARGET_SIZE = TARGET_WIDTH * TARGET_HEIGHT * 4,
+        TARGET_SIZE = TARGET_WIDTH * TARGET_STORAGE_HEIGHT * 4,
+        RESOLVED_SIZE = TARGET_WIDTH * TARGET_HEIGHT * 4,
         TARGET_BASE = RAM_BASE + 0x200000,
         TEXTURE_BASE = RAM_BASE + 0x500000,
         VERTEX_BASE = RAM_BASE + 0x600000,
@@ -13933,7 +13937,8 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     uint32_t vertex_range = 0x00060000;
     uint32_t pixel_range = 0x01ff01f8;
     uint32_t texture_config = 0x00083152;
-    uint32_t texture_size = 0x009802df;
+    uint32_t texture_size = gpu_gc880_captured_starting_ui_mode ?
+                            0x006d0490 : 0x009802df;
     uint32_t texture_config1 = 0x04321000;
     uint32_t texture_address = TEXTURE_BASE;
     uint32_t texture_log_size = 0x20039d30;
@@ -13955,11 +13960,19 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     };
     uint32_t pixel_uniforms[8];
     uint8_t *target = g_malloc(TARGET_SIZE);
-    gchar *fixture_data[4] = { NULL };
-    gsize fixture_size[4] = { 0 };
-    static const char *fixture_names[] = {
+    uint8_t *resolved = g_malloc(RESOLVED_SIZE);
+    gchar *fixture_data[6] = { NULL };
+    gsize fixture_size[6] = { 0 };
+    static const char *legacy_fixture_names[] = {
         "atlas-a8.bin", "indices-u16.bin", "stream0.bin", "stream1.bin",
     };
+    static const char *starting_ui_fixture_names[] = {
+        "starting-ui-atlas-a8.bin", "indices-u16.bin",
+        "starting-ui-stream0.bin", "starting-ui-stream1.bin",
+    };
+    const char **fixture_names = gpu_gc880_captured_starting_ui_mode ?
+                                 starting_ui_fixture_names :
+                                 legacy_fixture_names;
     /*
      * Independent CPU calculation for the captured A8 atlas draw: GC880
      * 4x4 tiled fetches, clamp + bilinear ROUND_UV, the captured smoothstep
@@ -13995,17 +14008,42 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     qts = qtest_init("-machine came-xts7 -m 16M -display none");
     gpu_enable_gc880_clock(qts);
 
-    for (unsigned int i = 0; i < ARRAY_SIZE(fixture_names); i++) {
+    for (unsigned int i = 0; i < 4; i++) {
         g_autofree char *path = g_test_build_filename(
             G_TEST_DIST, "vivante-gc880-loader-text", fixture_names[i], NULL);
 
         g_assert_true(g_file_get_contents(path, &fixture_data[i],
                                           &fixture_size[i], NULL));
     }
-    g_assert_cmpuint(fixture_size[0], ==, 111872);
+    g_assert_cmpuint(fixture_size[0], ==,
+                     gpu_gc880_captured_starting_ui_mode ? 130816 : 111872);
     g_assert_cmpuint(fixture_size[1], ==, 408);
     g_assert_cmpuint(fixture_size[2], ==, 2176);
     g_assert_cmpuint(fixture_size[3], ==, 544);
+    if (gpu_gc880_captured_starting_ui_mode) {
+        static const char *roi_names[] = {
+            "starting-ui-before-label-rgbx.bin",
+            "starting-ui-after-label-rgbx.bin",
+        };
+
+        for (unsigned int i = 0; i < ARRAY_SIZE(roi_names); i++) {
+            g_autofree char *path = g_test_build_filename(
+                G_TEST_DIST, "vivante-gc880-loader-text", roi_names[i],
+                NULL);
+
+            g_assert_true(g_file_get_contents(path, &fixture_data[4 + i],
+                                              &fixture_size[4 + i], NULL));
+            g_assert_cmpuint(fixture_size[4 + i], ==, 288 * 21 * 4);
+        }
+        vertex_uniforms[0] = 0x3a607038;
+        vertex_uniforms[1] = 0x3c164fda;
+        vertex_uniforms[13] = 0;
+        vertex_uniforms[14] = 0x3f800000;
+        pixel_uniforms[0] = 0x3d75c28f;
+        pixel_uniforms[1] = 0x3d75c28f;
+        pixel_uniforms[2] = 0x3d75c28f;
+        pixel_uniforms[3] = 0x3d75c28f;
+    }
     qtest_memwrite(qts, TEXTURE_BASE, fixture_data[0], fixture_size[0]);
     qtest_memwrite(qts, INDEX_BASE, fixture_data[1], fixture_size[1]);
     qtest_memwrite(qts, VERTEX_BASE, fixture_data[2], fixture_size[2]);
@@ -14014,17 +14052,46 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     for (size_t offset = 0; offset < TARGET_SIZE; offset += 4) {
         stl_le_p(target + offset, BACKGROUND);
     }
+    if (gpu_gc880_captured_starting_ui_mode) {
+        for (unsigned int y = 0; y < 21; y++) {
+            for (unsigned int x = 0; x < 288; x++) {
+                unsigned int target_x = x + 368;
+                unsigned int target_y = y + 259;
+                unsigned int tx = target_x >> 2, ty = target_y >> 2;
+                unsigned int lx = tx & 15, ly = ty & 15;
+                unsigned int tile = (lx & 1) | ((ly & 1) << 1) |
+                                    ((ly & 2) << 1) | ((lx & 2) << 2) |
+                                    ((lx & 4) << 2) | ((lx & 8) << 2) |
+                                    ((ly & 4) << 4) | ((ly & 8) << 4);
+                size_t supertile = (size_t)(target_y >> 6) * 16 +
+                                   (target_x >> 6);
+                size_t target_offset = supertile * 16384 +
+                                       (size_t)tile * 64 +
+                                       (target_y & 3) * 16 +
+                                       (target_x & 3) * 4;
+                size_t reference_offset = ((size_t)y * 288 + x) * 4;
+
+                stl_le_p(target + target_offset,
+                         ldl_le_p((uint8_t *)fixture_data[4] +
+                                  reference_offset));
+            }
+        }
+    }
     qtest_writel(qts, TARGET_BASE - 4, 0xa55ac33c);
     qtest_memwrite(qts, TARGET_BASE, target, TARGET_SIZE);
     qtest_writel(qts, TARGET_BASE + TARGET_SIZE, 0x3cc35aa5);
 
     /* Round356 captured the Starting UI draw's dim foreground and curve. */
-    for (unsigned int i = 0; i < ARRAY_SIZE(pixel_uniforms); i++) {
-        pixel_uniforms[i] = 0x3e0b4396;
+    for (unsigned int i = 0; i < 4; i++) {
+        if (!gpu_gc880_captured_starting_ui_mode) {
+            pixel_uniforms[i] = 0x3e0b4396;
+        }
     }
     pixel_uniforms[4] = 0x3ea8b0c6; /* alpha threshold */
     pixel_uniforms[5] = 0x403ba781; /* smoothstep scale */
     pixel_uniforms[6] = 0x40400000; /* smoothstep upper endpoint */
+    pixel_uniforms[7] = gpu_gc880_captured_starting_ui_mode ?
+                        0x3d75c28f : 0x3e0b4396;
 
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0x3814 / 4, 1, false,
@@ -14100,6 +14167,13 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
         viewport_offset);
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0xa14 / 4, 1, false, &viewport_w);
+    if (gpu_gc880_captured_starting_ui_mode) {
+        uint32_t pa_zero_setup_6 = 0x38899133;
+
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x0a80 / 4, 1, false,
+            &pa_zero_setup_6);
+    }
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0xa2c / 4, 1, false, &pa_w_clip);
     command_size = gpu_append_gc880_load_state(
@@ -14146,6 +14220,50 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     command_size += 8;
 
     gpu_submit_gc880_commands(qts, COMMAND_BASE, commands, command_size);
+
+    if (gpu_gc880_captured_starting_ui_mode) {
+        const uint32_t resolve_config = 0x20000686;
+        const uint32_t resolve_source_stride = 0x80004000;
+        const uint32_t resolve_dest = RAM_BASE + 0x900000;
+        const uint32_t resolve_dest_stride = TARGET_STRIDE;
+        const uint32_t resolve_size = (TARGET_HEIGHT << 16) | TARGET_WIDTH;
+        const uint32_t resolve_clear = 0;
+        const uint32_t resolve_extra = 0x00100000;
+        const uint32_t resolve_kicker = 0xbadabeeb;
+
+        qtest_writel(qts, resolve_dest - 4, 0x5aa5c33c);
+        qtest_writel(qts, resolve_dest + RESOLVED_SIZE, 0xc33c5aa5);
+        command_size = 0;
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x1604 / 4, 1, false,
+            &resolve_config);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x1608 / 4, 1, false, &color_base);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x160c / 4, 1, false,
+            &resolve_source_stride);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x1610 / 4, 1, false, &resolve_dest);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x1614 / 4, 1, false,
+            &resolve_dest_stride);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x1620 / 4, 1, false, &resolve_size);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x163c / 4, 1, false, &resolve_clear);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x16a0 / 4, 1, false, &resolve_extra);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, 0x1600 / 4, 1, false, &resolve_kicker);
+        stl_le_p(commands + command_size, 2U << 27);
+        command_size += 8;
+        gpu_submit_gc880_commands(qts, COMMAND_BASE, commands, command_size);
+        qtest_memread(qts, resolve_dest, resolved, RESOLVED_SIZE);
+        g_assert_cmphex(qtest_readl(qts, resolve_dest - 4), ==, 0x5aa5c33c);
+        g_assert_cmphex(qtest_readl(qts, resolve_dest + RESOLVED_SIZE), ==,
+                        0xc33c5aa5);
+    }
+
     g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
                     COMMAND_BASE + command_size);
     g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x380c), ==,
@@ -14172,29 +14290,115 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
         }
     }
     g_assert_cmpuint(changed_pixels, >, 0);
-    for (unsigned int i = 0; i < ARRAY_SIZE(expected_pixels); i++) {
-        unsigned int x = expected_pixels[i].x;
-        unsigned int y = expected_pixels[i].y;
-        unsigned int tx = x >> 2, ty = y >> 2;
-        unsigned int lx = tx & 15, ly = ty & 15;
-        unsigned int tile = (lx & 1) | ((ly & 1) << 1) |
-                            ((ly & 2) << 1) | ((lx & 2) << 2) |
-                            ((lx & 4) << 2) | ((lx & 8) << 2) |
-                            ((ly & 4) << 4) | ((ly & 8) << 4);
-        size_t supertile = (size_t)(y >> 6) * 16 + (x >> 6);
-        size_t offset = supertile * 16384 + (size_t)tile * 64 +
-                        (y & 3) * 16 + (x & 3) * 4;
-        uint32_t actual = ldl_le_p(target + offset);
+    if (gpu_gc880_captured_starting_ui_mode) {
+        /* Compare against unit 111's physical ROI immediately after draw. */
+        uint64_t error_sum = 0;
+        unsigned int error_count = 0;
+        unsigned int maximum_error = 0;
+        unsigned int maximum_x = 0, maximum_y = 0, maximum_channel = 0;
+        unsigned int pixels_over_four = 0;
 
-        uint32_t expected = expected_pixels[i].pixel;
+        for (unsigned int y = 0; y < 21; y++) {
+            for (unsigned int x = 0; x < 288; x++) {
+                unsigned int target_x = x + 368;
+                unsigned int target_y = y + 259;
+                unsigned int tx = target_x >> 2, ty = target_y >> 2;
+                unsigned int lx = tx & 15, ly = ty & 15;
+                unsigned int tile = (lx & 1) | ((ly & 1) << 1) |
+                                    ((ly & 2) << 1) | ((lx & 2) << 2) |
+                                    ((lx & 4) << 2) | ((lx & 8) << 2) |
+                                    ((ly & 4) << 4) | ((ly & 8) << 4);
+                size_t supertile = (size_t)(target_y >> 6) * 16 +
+                                   (target_x >> 6);
+                size_t target_offset = supertile * 16384 +
+                                       (size_t)tile * 64 +
+                                       (target_y & 3) * 16 +
+                                       (target_x & 3) * 4;
+                size_t reference_offset = ((size_t)y * 288 + x) * 4;
+                bool pixel_over_four = false;
 
-        g_assert_cmphex(actual >> 24, ==, expected >> 24);
-        g_assert_cmpuint(ABS((int)((actual >> 16) & 0xff) -
-                             (int)((expected >> 16) & 0xff)), <=, 1);
-        g_assert_cmpuint(ABS((int)((actual >> 8) & 0xff) -
-                             (int)((expected >> 8) & 0xff)), <=, 1);
-        g_assert_cmpuint(ABS((int)(actual & 0xff) -
-                             (int)(expected & 0xff)), <=, 1);
+                for (unsigned int c = 0; c < 3; c++) {
+                    int actual = target[target_offset + c];
+                    int expected = (uint8_t)fixture_data[5][
+                        reference_offset + c];
+                    unsigned int error = ABS(actual - expected);
+
+                    error_sum += error;
+                    error_count++;
+                    pixel_over_four |= error > 4;
+                    if (error > maximum_error) {
+                        maximum_error = error;
+                        maximum_x = target_x;
+                        maximum_y = target_y;
+                        maximum_channel = c;
+                    }
+                }
+                pixels_over_four += pixel_over_four;
+            }
+        }
+        g_test_message("unit 111 label RGB error: mean %.4f max %u at %u,%u "
+                       "channel %u, %u pixels >4",
+                       (double)error_sum / error_count, maximum_error,
+                       maximum_x, maximum_y, maximum_channel,
+                       pixels_over_four);
+        g_assert_cmpuint(error_sum, <=, (uint64_t)error_count * 4);
+        g_assert_cmpuint(maximum_error, <=, 20);
+
+        /* Captured resolve swaps red and blue when linearizing the surface. */
+        for (unsigned int y = 0; y < 21; y++) {
+            for (unsigned int x = 0; x < 288; x++) {
+                unsigned int target_x = x + 368;
+                unsigned int target_y = y + 259;
+                unsigned int tx = target_x >> 2, ty = target_y >> 2;
+                unsigned int lx = tx & 15, ly = ty & 15;
+                unsigned int tile = (lx & 1) | ((ly & 1) << 1) |
+                                    ((ly & 2) << 1) | ((lx & 2) << 2) |
+                                    ((lx & 4) << 2) | ((lx & 8) << 2) |
+                                    ((ly & 4) << 4) | ((ly & 8) << 4);
+                size_t supertile = (size_t)(target_y >> 6) * 16 +
+                                   (target_x >> 6);
+                size_t source_offset = supertile * 16384 +
+                                       (size_t)tile * 64 +
+                                       (target_y & 3) * 16 +
+                                       (target_x & 3) * 4;
+                size_t dest_offset = (size_t)target_y * TARGET_STRIDE +
+                                     target_x * 4;
+
+                g_assert_cmpuint(resolved[dest_offset], ==,
+                                 target[source_offset + 2]);
+                g_assert_cmpuint(resolved[dest_offset + 1], ==,
+                                 target[source_offset + 1]);
+                g_assert_cmpuint(resolved[dest_offset + 2], ==,
+                                 target[source_offset]);
+                g_assert_cmpuint(resolved[dest_offset + 3], ==,
+                                 target[source_offset + 3]);
+            }
+        }
+
+    } else {
+        for (unsigned int i = 0; i < ARRAY_SIZE(expected_pixels); i++) {
+            unsigned int x = expected_pixels[i].x;
+            unsigned int y = expected_pixels[i].y;
+            unsigned int tx = x >> 2, ty = y >> 2;
+            unsigned int lx = tx & 15, ly = ty & 15;
+            unsigned int tile = (lx & 1) | ((ly & 1) << 1) |
+                                ((ly & 2) << 1) | ((lx & 2) << 2) |
+                                ((lx & 4) << 2) | ((lx & 8) << 2) |
+                                ((ly & 4) << 4) | ((ly & 8) << 4);
+            size_t supertile = (size_t)(y >> 6) * 16 + (x >> 6);
+            size_t offset = supertile * 16384 + (size_t)tile * 64 +
+                            (y & 3) * 16 + (x & 3) * 4;
+            uint32_t actual = ldl_le_p(target + offset);
+            uint32_t expected = expected_pixels[i].pixel;
+
+            g_assert_cmphex(actual >> 24, ==, expected >> 24);
+            g_assert_cmpuint(ABS((int)((actual >> 16) & 0xff) -
+                                 (int)((expected >> 16) & 0xff)), <=, 1);
+            g_assert_cmpuint(ABS((int)((actual >> 8) & 0xff) -
+                                 (int)((expected >> 8) & 0xff)), <=, 1);
+            g_assert_cmpuint(ABS((int)(actual & 0xff) -
+                                 (int)(expected & 0xff)), <=, 1);
+        }
     }
     g_assert_cmphex(qtest_readl(qts, TARGET_BASE - 4), ==, 0xa55ac33c);
     g_assert_cmphex(qtest_readl(qts, TARGET_BASE + TARGET_SIZE), ==,
@@ -14204,6 +14408,14 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
         g_free(fixture_data[i]);
     }
     g_free(target);
+    g_free(resolved);
+}
+
+static void test_came_xts7_gpu_gc880_a8_starting_ui_reference(void)
+{
+    gpu_gc880_captured_starting_ui_mode = true;
+    test_came_xts7_gpu_gc880_a8_glyph_reference();
+    gpu_gc880_captured_starting_ui_mode = false;
 }
 
 static void gpu_enable_gc320_clock(QTestState *qts)
@@ -17814,7 +18026,7 @@ static void test_came_xts7_gpu_frame695_pa_viewport_setup(void)
     static const uint32_t values[] = {
         0x38801003, 0x3829d53c, 0x38089113, 0x37f49e96,
         0x38669cd5, 0x37c518a5, 0x385e9bd5, 0x3805d0bb,
-        0x388570af,
+        0x388570af, 0x38899133,
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(values); i++) {
@@ -26521,6 +26733,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_frame695_texture_cache_boundary);
     qtest_add_func("came-xts7/gpu-gc880-a8-glyph-reference",
                    test_came_xts7_gpu_gc880_a8_glyph_reference);
+    qtest_add_func("came-xts7/gpu-gc880-a8-starting-ui-reference",
+                   test_came_xts7_gpu_gc880_a8_starting_ui_reference);
     qtest_add_func("came-xts7/gpu-frame695-tiled-color-target-render",
                    test_came_xts7_gpu_frame695_tiled_color_target);
     qtest_add_func("came-xts7/gpu-frame695-tiled-color-depth-disabled-render",
