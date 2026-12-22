@@ -2537,3 +2537,13 @@ References
   The diagnostic observes EOF status, but INT_CTRL_1[23] is disabled, so its
   lack of a flip-timeout message does not prove the driver waited for or serviced
   EOF. It does not show rendered MegatronUI pixels or app-level touch use.
+
+Round 330 adds packed YUY2 (``Y0 Cb Y1 Cr``) and UYVY
+(``Cb Y0 Cr Y1``) input to the GC320 vertical filter. The FE fixtures check
+BT.601 and BT.709 conversion before the stored nine-tap 1.14 kernel, complete
+guarded output, FE completion/EVENT 5, migration of the selected format,
+color-space state and kernel, reset retention, and pre-effect rejection for
+misaligned and wrapping source addresses. Packed rows use pair-aligned four-
+byte reads. This is Etnaviv-format qtest coverage rather than an XTS7 capture;
+mirrored phases 17–31, other vertical source formats, physical pixel parity,
+and proprietary ``galcore`` compatibility remain unverified.
