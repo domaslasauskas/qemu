@@ -2513,6 +2513,9 @@ References
   Rev. L3.14.28_1.0.0-ga, §§13.1–13.1.1.1; identifies Solo/DualLite GPU cores
   as GC880 3D and GC320 2D and points to the processor reference manual for
   hardware programming details.
+* GC880 resolve channel order: Etnaviv's public ``rnndb/state_3d.xml`` defines
+  ``RS_CONFIG.SWAP_RB`` at bit 29 as swapping red and blue. It documents the
+  field but does not establish which resolve layouts the XTS7 galcore submits.
 * PE2.0 2D transparency selector and key registers: Etnaviv's public
   ``rnndb/state_2d.xml`` (``2D_SRC_CONFIG``, ``2D_SRC_COLOR_BG`` and
   ``2D_TRANSPARENCY_KIND``). The reference is mutable and does not establish
@@ -2701,3 +2704,16 @@ same-format rectangle copies with possible overlap among GC320-backed EXA
 operations; Etnaviv's public BIT_BLT sample uses separate buffers. XTS7
 ``galcore`` overlap stream parity and physical output remain unverified; AC5
 stays open.
+
+Round 342 audits the GC880 resolve channel order against Etnaviv's
+``RS_CONFIG.SWAP_RB`` field in ``state_3d.xml``. Linear A8R8G8B8 resolve now
+accepts config ``0x20000606`` and exchanges source bytes 0 and 2 while copying
+each row. A 2x2 qtest uses distinct channel values, source and destination row
+padding, surrounding guards, FE completion, event IRQ acknowledgement and
+reset. The captured XTS workload instead uses the supertiled ``0x20000686``
+configuration; its pre-change target surface differs from the active scanout
+only by the explicitly requested red/blue swap, and the active framebuffer
+matches the QMP screenshot pixel for pixel. Current captured text is crisp, so
+the observed swap is not evidence of the reported text corruption. The
+proprietary workload's remaining visual issues and other GC880 rendering
+differences still need separate captures and diagnosis; AC5 remains open.

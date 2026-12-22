@@ -184,6 +184,8 @@
 #define GPU_FE_3D_RESOLVE_CONFIG_TILED_A8R8G8B8  0x00000686
 #define GPU_FE_3D_RESOLVE_SOURCE_TILED           (1U << 7)
 #define GPU_FE_3D_RESOLVE_SWAP_RB                (1U << 29)
+#define GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8_SWAP_RB \
+    (GPU_FE_3D_RESOLVE_SWAP_RB | GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8)
 #define GPU_FE_3D_RESOLVE_CONFIG_CAPTURED \
     (GPU_FE_3D_RESOLVE_SWAP_RB | (6U << 8) | \
      GPU_FE_3D_RESOLVE_SOURCE_TILED | 6U)
@@ -825,8 +827,9 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
                              source_stride ==
                              (GPU_FE_3D_RESOLVE_STRIDE_TILING |
                               GPU_FE_3D_RESOLVE_SUPERTILE_BYTES);
-    bool linear_source = config ==
-                         GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8;
+    bool linear_source =
+        (config & ~GPU_FE_3D_RESOLVE_SWAP_RB) ==
+        GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8;
     bool captured_clear = config == GPU_FE_3D_RESOLVE_CONFIG_CAPTURED &&
                           clear_mode == 1;
     uint64_t tiled_row_pitch = 0;
@@ -964,6 +967,16 @@ static bool imx6_gpu_gc880_resolve(IMX6GPUCore *core)
                     qemu_log_mask(LOG_GUEST_ERROR,
                                   "imx6-gpu: GC880 resolve source DMA failed\n");
                     return false;
+                }
+                if (config & GPU_FE_3D_RESOLVE_SWAP_RB) {
+                    for (uint32_t x = 0; x < width; x++) {
+                        uint8_t *pixel = source_image +
+                                         ((uint64_t)y * width + x) * 4;
+                        uint8_t low_channel = pixel[0];
+
+                        pixel[0] = pixel[2];
+                        pixel[2] = low_channel;
+                    }
                 }
             }
         }
@@ -1727,6 +1740,7 @@ static bool imx6_gpu_gc880_load_state(IMX6GPUCore *core, hwaddr offset,
     case GPU_FE_3D_RESOLVE_BASE:
         if (value != 0 &&
             value != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8 &&
+            value != GPU_FE_3D_RESOLVE_CONFIG_LINEAR_A8R8G8B8_SWAP_RB &&
             value != GPU_FE_3D_RESOLVE_CONFIG_TILED_A8R8G8B8 &&
             value != GPU_FE_3D_RESOLVE_CONFIG_CAPTURED) {
             return false;

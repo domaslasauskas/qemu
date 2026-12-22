@@ -19043,6 +19043,88 @@ static void test_came_xts7_gpu_3d_resolve_copy(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_3d_resolve_linear_swap_rb(void)
+{
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+    const uint64_t command_address = RAM_BASE + 0x2000;
+    const uint32_t source_address = RAM_BASE + 0x10000;
+    const uint32_t dest_buffer_address = RAM_BASE + 0x11000;
+    const uint32_t dest_address = dest_buffer_address + 8;
+    const uint32_t source_stride = 12;
+    const uint32_t dest_stride = 16;
+    const uint32_t window_size = (2U << 16) | 2U;
+    const uint32_t extra_config = 0x00100000;
+    const uint32_t kicker = 0xbadabeeb;
+    const uint32_t event_irq = 1U << 29;
+    const uint32_t event = (1U << 5) | 29;
+    const uint8_t source[24] = {
+        0x11, 0x22, 0x33, 0xff, 0x44, 0x55, 0x66, 0xff,
+        0xa1, 0xa2, 0xa3, 0xa4,
+        0x77, 0x88, 0x99, 0xff, 0xaa, 0xbb, 0xcc, 0xff,
+        0xb1, 0xb2, 0xb3, 0xb4,
+    };
+    const uint8_t expected[40] = {
+        0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5,
+        0x33, 0x22, 0x11, 0xff, 0x66, 0x55, 0x44, 0xff,
+        0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5,
+        0x99, 0x88, 0x77, 0xff, 0xcc, 0xbb, 0xaa, 0xff,
+        0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5,
+    };
+    const uint32_t config = 0x20000606;
+    uint8_t commands[160] = { 0 };
+    uint8_t dest[sizeof(expected)];
+    size_t command_size = 0;
+
+    memset(dest, 0xa5, sizeof(dest));
+    qtest_memwrite(qts, source_address, source, sizeof(source));
+    qtest_memwrite(qts, dest_buffer_address, dest, sizeof(dest));
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_writel(qts, GPU3D_IRQ_ENABLE, event_irq);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1604 / 4, 1, false,
+                                                &config);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1608 / 4, 1, false,
+                                                &source_address);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x160c / 4, 1, false,
+                                                &source_stride);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1610 / 4, 1, false,
+                                                &dest_address);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1614 / 4, 1, false,
+                                                &dest_stride);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1620 / 4, 1, false,
+                                                &window_size);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x16a0 / 4, 1, false,
+                                                &extra_config);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x1600 / 4, 1, false,
+                                                &kicker);
+    command_size = gpu_append_gc880_load_state(commands, command_size,
+                                                0x0e01, 1, false, &event);
+    stl_le_p(commands + command_size, 2U << 27);
+    command_size += 8;
+    gpu_submit_gc880_commands(qts, command_address, commands, command_size);
+
+    qtest_memread(qts, dest_buffer_address, dest, sizeof(dest));
+    g_assert_cmpmem(dest, sizeof(dest), expected, sizeof(expected));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_true(qtest_get_irq(qts, 9));
+    g_assert_cmphex(qtest_readl(qts, GPU3D_IRQ_ACKNOWLEDGE), ==, event_irq);
+    g_assert_false(qtest_get_irq(qts, 9));
+    qtest_system_reset(qts);
+    qtest_memread(qts, dest_buffer_address, dest, sizeof(dest));
+    g_assert_cmpmem(dest, sizeof(dest), expected, sizeof(expected));
+    g_assert_cmphex(qtest_readl(qts, IMX6_GPU_3D_BASE + 0x1604), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU3D_FE_DMA_ADDRESS), ==, 0);
+    qtest_quit(qts);
+}
+
 static size_t gpu_build_gc880_tiled_resolve_commands(
     uint8_t *commands, uint32_t source_addr, uint32_t source_stride,
     uint32_t dest_addr, uint32_t dest_stride, uint32_t width,
@@ -25252,7 +25334,7 @@ static void test_came_xts7_gpu_migration(void)
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x418, 0x10203040);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x16a0, 0x00100000);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1604, 0x20000686);
-    qtest_writel(src, IMX6_GPU_3D_BASE + 0x1604, 0x00000686);
+    qtest_writel(src, IMX6_GPU_3D_BASE + 0x1604, 0x20000606);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1610, RAM_BASE + 0x11000);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1614, 0x200);
     qtest_writel(src, IMX6_GPU_3D_BASE + 0x1620, 0x00140080);
@@ -25351,7 +25433,7 @@ static void test_came_xts7_gpu_migration(void)
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x418), ==,
                     0x10203040);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1604), ==,
-                    0x00000686);
+                    0x20000606);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1610), ==,
                     RAM_BASE + 0x11000);
     g_assert_cmphex(qtest_readl(dst, IMX6_GPU_3D_BASE + 0x1614), ==,
@@ -26005,6 +26087,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_3d_color_auto_disable_count);
     qtest_add_func("came-xts7/gpu-3d-resolve-copy",
                    test_came_xts7_gpu_3d_resolve_copy);
+    qtest_add_func("came-xts7/gpu-3d-resolve-linear-swap-rb",
+                   test_came_xts7_gpu_3d_resolve_linear_swap_rb);
     qtest_add_func("came-xts7/gpu-3d-resolve-captured-tiled",
                    test_came_xts7_gpu_3d_resolve_captured_tiled);
     qtest_add_func("came-xts7/gpu-3d-resolve-clear",
