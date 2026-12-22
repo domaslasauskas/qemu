@@ -5534,7 +5534,8 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
     uint32_t origin_y = regs[GPU_2D_VR_SOURCE_ORIGIN_HIGH / 4];
     uint32_t target_low = regs[GPU_2D_VR_TARGET_WINDOW_LOW / 4];
     uint32_t target_high = regs[GPU_2D_VR_TARGET_WINDOW_HIGH / 4];
-    uint32_t factor = regs[GPU_2D_STRETCH_FACTOR_LOW / 4];
+    uint32_t factor_x = regs[GPU_2D_STRETCH_FACTOR_LOW / 4];
+    uint32_t factor_y = regs[GPU_2D_STRETCH_FACTOR_HIGH / 4];
     uint32_t src_left = src_low & 0xffff;
     uint32_t src_top = src_low >> 16;
     uint32_t src_right = src_high & 0xffff;
@@ -5580,12 +5581,11 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
         ((!yv12 && (src_stride & 3)) || (packed_422 && (src_stride & 1))) ||
         !dest_stride || dest_stride > 0x3ffff || (dest_stride & 3) ||
         (src & 3) || (dest & 3) || (yv12 && ((uplane | vplane) & 3)) ||
-        (factor & 0x80000000) || !factor ||
+        (factor_x & 0x80000000) || !factor_x ||
+        (factor_y & 0x80000000) || !factor_y ||
         src_left >= src_right || src_top >= src_bottom ||
         target_left >= target_right || target_top >= target_bottom ||
-        (origin_y & 0xffff) ||
-        src_right > src_row_pixels || target_right > dest_row_pixels ||
-        src_bottom - src_top != target_bottom - target_top) {
+        src_right > src_row_pixels || target_right > dest_row_pixels) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported GC320 horizontal filter state\n");
         return false;
@@ -5606,8 +5606,9 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
     src_max = 0;
     for (y = target_top; y < target_bottom; y++) {
         uint32_t x;
-        uint64_t source_y = (uint64_t)src_top +
-                            (origin_y >> 16) + (y - target_top);
+        uint64_t source_y_fixed = ((uint64_t)src_top << 16) + origin_y +
+                                  (uint64_t)(y - target_top) * factor_y;
+        uint64_t source_y = source_y_fixed >> 16;
 
         if (source_y >= src_bottom) {
             qemu_log_mask(LOG_GUEST_ERROR,
@@ -5616,7 +5617,7 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
         }
         for (x = target_left; x < target_right; x++) {
             uint64_t source_x = ((uint64_t)src_left << 16) + origin_x +
-                                (uint64_t)(x - target_left) * factor;
+                                (uint64_t)(x - target_left) * factor_x;
             uint64_t source_pixel = source_x >> 16;
             uint64_t first = source_pixel - 4;
             uint64_t last = source_pixel + 4;
@@ -5682,12 +5683,13 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
     pixels = g_new(uint32_t, total_pixels);
     for (y = target_top; y < target_bottom; y++) {
         uint32_t x;
-        uint64_t source_y = (uint64_t)src_top +
-                            (origin_y >> 16) + (y - target_top);
+        uint64_t source_y_fixed = ((uint64_t)src_top << 16) + origin_y +
+                                  (uint64_t)(y - target_top) * factor_y;
+        uint64_t source_y = source_y_fixed >> 16;
 
         for (x = target_left; x < target_right; x++) {
             uint64_t source_x = ((uint64_t)src_left << 16) + origin_x +
-                                (uint64_t)(x - target_left) * factor;
+                                (uint64_t)(x - target_left) * factor_x;
             unsigned int phase = (source_x >> 11) & 31;
             uint64_t center = source_x >> 16;
             int64_t accum[4] = { 0 };
@@ -5792,8 +5794,8 @@ static bool imx6_gpu_horizontal_filter(IMX6GPUCore *core)
     }
     g_free(pixels);
 
-    trace_imx6_gpu_horizontal_filter(core->index, src, dest, factor,
-                                     total_pixels);
+    trace_imx6_gpu_horizontal_filter(core->index, src, dest, factor_x,
+                                     factor_y, total_pixels);
     return true;
 }
 
@@ -5873,11 +5875,10 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
          (!yv12 && !packed_422 && (src_stride & 3))) ||
         !dest_stride || dest_stride > 0x3ffff || (dest_stride & 3) ||
         (src & 3) || (dest & 3) || (yv12 && ((uplane | vplane) & 3)) ||
-        factor_x != 0x10000 ||
+        (factor_x & 0x80000000) || !factor_x ||
         (factor & 0x80000000) || !factor ||
         src_left >= src_right || src_top >= src_bottom ||
         target_left >= target_right || target_top >= target_bottom ||
-        (origin_x & 0xffff) ||
         src_right > src_row_pixels || target_right > dest_row_pixels) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "imx6-gpu: unsupported GC320 vertical filter state\n");
@@ -5911,8 +5912,9 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
             return false;
         }
         for (x = target_left; x < target_right; x++) {
-            uint64_t source_x = (uint64_t)src_left + (origin_x >> 16) +
-                                (x - target_left);
+            uint64_t source_x_fixed = ((uint64_t)src_left << 16) + origin_x +
+                                      (uint64_t)(x - target_left) * factor_x;
+            uint64_t source_x = source_x_fixed >> 16;
             uint64_t first_addr, last_addr;
 
             if (source_x >= src_right) {
@@ -5985,8 +5987,9 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
         uint32_t x;
 
         for (x = target_left; x < target_right; x++) {
-            uint64_t source_x = (uint64_t)src_left + (origin_x >> 16) +
-                                (x - target_left);
+            uint64_t source_x_fixed = ((uint64_t)src_left << 16) + origin_x +
+                                      (uint64_t)(x - target_left) * factor_x;
+            uint64_t source_x = source_x_fixed >> 16;
             int64_t accum[4] = { 0 };
             unsigned int tap;
 
@@ -6077,7 +6080,7 @@ static bool imx6_gpu_vertical_filter(IMX6GPUCore *core)
     }
     g_free(pixels);
 
-    trace_imx6_gpu_vertical_filter(core->index, src, dest, factor,
+    trace_imx6_gpu_vertical_filter(core->index, src, dest, factor_x, factor,
                                    total_pixels);
     return true;
 }

@@ -101,6 +101,7 @@ state[0] = SOURCE
 state[1] = SOURCE_STRIDE
 state[3] = (8 << 24) | 8          # packed UYVY source and PE format
 state[8] = FACTOR_X
+state[9] = 0x10000             # unit Y source step for horizontal filter
 state[10] = DESTINATION
 state[11] = DEST_STRIDE
 state[13] = (5 << 12) | 6        # HOR_FILTER_BLT, A8R8G8B8

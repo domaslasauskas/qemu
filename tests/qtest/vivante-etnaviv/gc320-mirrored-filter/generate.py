@@ -78,7 +78,7 @@ def make_case(axis, phase):
     state[1] = src_stride
     state[3] = 6
     state[8] = 0x10000 if axis == "vertical" else 0x10000
-    state[9] = 0x10000 if axis == "vertical" else 0
+    state[9] = 0x10000
     state[10] = DST
     state[11] = DEST_STRIDE
     state[13] = (command << 12) | 6

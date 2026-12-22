@@ -2573,3 +2573,17 @@ a hypothesis: Etnaviv's sample generator builds stored row 0 at offset 0.5 and
 row 16 at offset 0, while the documentation does not state the hardware phase
 orientation or tap reversal. The qtest proves the chosen implementation's
 output against its candidate reference only.
+
+Round 333 applies both GC320 15.16 stretch factors to both filter passes.
+``STRETCH_FACTOR_LOW.X`` advances source X and ``STRETCH_FACTOR_HIGH.Y``
+advances source Y; the 32-bit VR source-origin registers contribute the source
+window offsets. Horizontal filtering applies the nine-tap kernel in X while
+selecting the scaled source row for each output row. Vertical filtering applies
+the kernel in Y while selecting the scaled source column for each output
+column. The deterministic fixture covers non-unity factors on both axes,
+fractional origins, exact guarded pixels, FE DMA/EVENT 5, pre-effect rejects
+when mapped samples exceed the source window, reset/table reload, and replay
+after migration using the migrated factors, origins and kernel. The fixed-point
+origin interpretation and sample rounding remain a source-derived model
+assumption; no physical XTS7 parity is claimed. Other GPU operations and full
+``galcore`` compatibility remain incomplete.
