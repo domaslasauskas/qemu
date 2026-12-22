@@ -2679,3 +2679,16 @@ guarded output, FE/EVENT 5, migration replay and reset retention for all three
 formats. Etnaviv describes keys in the corresponding surface format but its
 public BIT_BLT sample disables transparency, so enabled RGB16 key output is a
 QEMU model assumption. XTS7 ``galcore`` parity and AC5 remain open.
+
+Round 340 adds one-rectangle linear ``BIT_BLT`` support for aliased source and
+destination surfaces. QEMU reads the bounded source rectangle before its first
+destination write, so horizontal and vertical overlapping moves preserve the
+original source pixels in both directions. Deterministic fixtures cover
+X8R8G8B8, A8R8G8B8, R5G6B5, A4R4G4B4 and A1R5G5B5. Qtests verify exact guarded
+8x8 output, EVENT 5, FE completion, migration replay, reset retention, and
+pre-effect rejects for invalid source bounds and overlapping YUY2. The NXP
+i.MX 6Solo/6DualLite Linux Reference Manual Rev. L3.0.35_4.1.0 §14.3 lists
+same-format rectangle copies with possible overlap among GC320-backed EXA
+operations; Etnaviv's public BIT_BLT sample uses separate buffers. XTS7
+``galcore`` overlap stream parity and physical output remain unverified; AC5
+stays open.

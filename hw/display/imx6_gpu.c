@@ -5110,6 +5110,7 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
                             format == GPU_2D_FORMAT_R5G6B5 ||
                             format == GPU_2D_FORMAT_A4R4G4B4 ||
                             format == GPU_2D_FORMAT_A1R5G5B5;
+    bool overlap;
     uint32_t src_row_pixels, dest_row_pixels, i;
     uint64_t total_pixels = 0;
     uint64_t src_min = UINT64_MAX, src_max = 0;
@@ -5281,13 +5282,16 @@ static bool imx6_gpu_bitblt_rects(IMX6GPUCore *core,
         total_pixels += rect_pixels;
     }
 
-    if (src_min < dest_max && dest_min < src_max) {
+    overlap = src_min < dest_max && dest_min < src_max;
+    if (overlap && (count != 1 || packed_422 || source_rotate_90 ||
+                    source_rotate_180 || dest_rotate_90 || alpha_control ||
+                    source_color_key_enabled || dest_color_key_enabled)) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "imx6-gpu: overlapping GC320 bitblt surfaces unsupported\n");
+                      "imx6-gpu: unsupported overlapping GC320 bitblt state\n");
         return false;
     }
 
-    if ((source_rotate_90 || source_rotate_180 || dest_rotate_90) &&
+    if ((source_rotate_90 || source_rotate_180 || dest_rotate_90 || overlap) &&
         total_pixels) {
         uint8_t *staged = g_malloc(total_pixels * pixel_bytes);
         uint64_t staged_index = 0;

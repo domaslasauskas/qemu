@@ -21088,6 +21088,126 @@ static void test_came_xts7_gpu_draw2d_rotate_90_fixture(void)
     qtest_quit(qts);
 }
 
+static void test_came_xts7_gpu_draw2d_overlap_blit_fixture(
+    gconstpointer opaque)
+{
+    enum {
+        SURFACE_SIZE = 8 * 8 * sizeof(uint32_t),
+        SETUP_WORDS = 34,
+        TAIL_WORDS = 8,
+        SRC_ORIGIN_WORD = 5,
+        EVENT_MASK = 1U << 5,
+    };
+    const char *fixture = opaque;
+    const uint64_t command_address = RAM_BASE + 0x1000;
+    const uint64_t surface_address = RAM_BASE + 0x4000;
+    g_autofree gchar *command_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", fixture, "command.bin", NULL);
+    g_autofree gchar *initial_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", fixture, "initial.bin", NULL);
+    g_autofree gchar *expected_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", fixture, "expected.bin", NULL);
+    g_autofree gchar *resume_path = g_test_build_filename(
+        G_TEST_DIST, "vivante-etnaviv", fixture, "resume.bin", NULL);
+    g_autofree gchar *command = NULL;
+    g_autofree gchar *bad_command = NULL;
+    g_autofree gchar *initial = NULL;
+    g_autofree gchar *expected = NULL;
+    g_autofree gchar *resume = NULL;
+    g_autofree gchar *actual = g_malloc(SURFACE_SIZE);
+    g_autofree gchar *migration_path = NULL;
+    g_autofree gchar *migration_uri = NULL;
+    gsize command_size, initial_size, expected_size, resume_size;
+    int migration_fd;
+    QTestState *dst;
+    QTestState *qts = qtest_init("-machine came-xts7 -m 16M");
+
+    g_assert_true(g_file_get_contents(command_path, &command, &command_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(initial_path, &initial, &initial_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(expected_path, &expected, &expected_size,
+                                      NULL));
+    g_assert_true(g_file_get_contents(resume_path, &resume, &resume_size,
+                                      NULL));
+    g_assert_cmpuint(command_size, ==,
+                     (SETUP_WORDS + TAIL_WORDS) * sizeof(uint32_t));
+    g_assert_cmpuint(initial_size, ==, expected_size);
+    g_assert_cmpuint(initial_size, <=, SURFACE_SIZE);
+    g_assert_cmpuint(resume_size, ==, TAIL_WORDS * sizeof(uint32_t));
+
+    gpu_enable_gc320_clock(qts);
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_memwrite(qts, surface_address, initial, initial_size);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)command,
+                        command_size);
+    qtest_memread(qts, surface_address, actual, expected_size);
+    g_assert_cmpmem(actual, expected_size, expected, expected_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==,
+                    command_address + command_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    migration_fd = g_file_open_tmp("came-xts7-gc320-overlap-XXXXXX",
+                                   &migration_path, NULL);
+    g_assert_cmpint(migration_fd, >=, 0);
+    close(migration_fd);
+    g_assert_cmpint(unlink(migration_path), ==, 0);
+    migration_uri = g_strdup_printf("file:%s", migration_path);
+    dst = qtest_init("-machine came-xts7 -m 16M -incoming defer");
+    pcf8563_migrate(qts, dst, migration_uri);
+    qtest_quit(qts);
+    qts = dst;
+    qtest_irq_intercept_in(qts, IMX6_GIC_QOM_PATH);
+    qtest_memwrite(qts, surface_address, initial, initial_size);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)resume,
+                        resume_size);
+    qtest_memread(qts, surface_address, actual, expected_size);
+    g_assert_cmpmem(actual, expected_size, expected, expected_size);
+    g_assert_true(qtest_get_irq(qts, 10));
+    g_assert_cmphex(qtest_readl(qts, GPU2D_IRQ_ACKNOWLEDGE), ==, EVENT_MASK);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_SRC_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_DE_DEST_ADDRESS), ==, 0);
+    qtest_memread(qts, surface_address, actual, expected_size);
+    g_assert_cmpmem(actual, expected_size, expected, expected_size);
+
+    bad_command = g_memdup2(command, command_size);
+    stl_le_p((uint8_t *)bad_command + 4 * sizeof(uint32_t), 7);
+    stl_le_p((uint8_t *)bad_command + 14 * sizeof(uint32_t),
+             (2U << 12) | 7);
+    gpu_enable_gc320_clock(qts);
+    qtest_memwrite(qts, surface_address, initial, initial_size);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        command_size);
+    qtest_memread(qts, surface_address, actual, initial_size);
+    g_assert_cmpmem(actual, initial_size, initial, initial_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+
+    qtest_system_reset(qts);
+    g_clear_pointer(&bad_command, g_free);
+    bad_command = g_memdup2(command, command_size);
+    stl_le_p((uint8_t *)bad_command + SRC_ORIGIN_WORD * sizeof(uint32_t),
+             (ldl_le_p((uint8_t *)command +
+                       SRC_ORIGIN_WORD * sizeof(uint32_t)) & 0xffff0000) | 8);
+    gpu_enable_gc320_clock(qts);
+    qtest_memwrite(qts, surface_address, initial, initial_size);
+    qtest_writel(qts, GPU2D_IRQ_ENABLE, EVENT_MASK);
+    gpu_submit_commands(qts, command_address, (const uint8_t *)bad_command,
+                        command_size);
+    qtest_memread(qts, surface_address, actual, initial_size);
+    g_assert_cmpmem(actual, initial_size, initial, initial_size);
+    g_assert_cmphex(qtest_readl(qts, GPU2D_FE_DMA_ADDRESS), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 10));
+    qtest_quit(qts);
+}
+
 static void test_came_xts7_gpu_draw2d_color_key_16_fixture(
     gconstpointer opaque)
 {
@@ -23527,7 +23647,8 @@ static void test_came_xts7_gpu_draw2d_bitblt_reject(void)
 
     qtest_system_reset(qts);
     command_size = gpu_build_draw2d_bitblt(
-        commands, dest, 32, 5, 0, dest, 32, 0x2005,
+        /* Packed 4:2:2 overlap remains unsupported. */
+        commands, dest, 32, 7, 0, dest, 32, 0x2007,
         (1U << 20) | 0x0c, 0, (1U << 16) | 8, 0, (1U << 16) | 4);
     gpu_submit_commands(qts, command_address, commands, command_size);
     for (i = 0; i < ARRAY_SIZE(initial); i++) {
@@ -25742,6 +25863,32 @@ int main(int argc, char **argv)
     qtest_add_data_func("came-xts7/gpu-draw2d-dest-rotate-90-a1r5g5b5",
                         "gc320-dest-rotate-90-16/a1r5g5b5",
                         test_came_xts7_gpu_draw2d_dest_rotate_90_fixture);
+#define GPU_OVERLAP_CASE(format, direction) \
+    qtest_add_data_func("came-xts7/gpu-draw2d-overlap-" #format "-" \
+                        #direction, \
+                        "gc320-overlap-blit/" #format "/" #direction, \
+                        test_came_xts7_gpu_draw2d_overlap_blit_fixture)
+    GPU_OVERLAP_CASE(x8r8g8b8, right);
+    GPU_OVERLAP_CASE(x8r8g8b8, left);
+    GPU_OVERLAP_CASE(x8r8g8b8, down);
+    GPU_OVERLAP_CASE(x8r8g8b8, up);
+    GPU_OVERLAP_CASE(a8r8g8b8, right);
+    GPU_OVERLAP_CASE(a8r8g8b8, left);
+    GPU_OVERLAP_CASE(a8r8g8b8, down);
+    GPU_OVERLAP_CASE(a8r8g8b8, up);
+    GPU_OVERLAP_CASE(r5g6b5, right);
+    GPU_OVERLAP_CASE(r5g6b5, left);
+    GPU_OVERLAP_CASE(r5g6b5, down);
+    GPU_OVERLAP_CASE(r5g6b5, up);
+    GPU_OVERLAP_CASE(a4r4g4b4, right);
+    GPU_OVERLAP_CASE(a4r4g4b4, left);
+    GPU_OVERLAP_CASE(a4r4g4b4, down);
+    GPU_OVERLAP_CASE(a4r4g4b4, up);
+    GPU_OVERLAP_CASE(a1r5g5b5, right);
+    GPU_OVERLAP_CASE(a1r5g5b5, left);
+    GPU_OVERLAP_CASE(a1r5g5b5, down);
+    GPU_OVERLAP_CASE(a1r5g5b5, up);
+#undef GPU_OVERLAP_CASE
     qtest_add_data_func("came-xts7/gpu-draw2d-color-key-16-r5g6b5",
                         "gc320-color-key-16/r5g6b5",
                         test_came_xts7_gpu_draw2d_color_key_16_fixture);
