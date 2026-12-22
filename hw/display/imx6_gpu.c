@@ -2331,7 +2331,8 @@ static bool imx6_gpu_render_read_texel(IMX6GPURendererState *s,
     uint8_t tile[4 * 4 * sizeof(uint32_t)];
     IMX6GPUTextureCacheLine *line;
 
-    if (sampler || (config & 7) != 2 || !width || !height ||
+    if (sampler >= GPU_FE_3D_TEXTURE_STATE_COUNT ||
+        (config & 7) != 2 || !width || !height ||
         x >= width || y >= height) {
         return false;
     }
@@ -2451,7 +2452,7 @@ static bool imx6_gpu_render_sample_texture(IMX6GPURendererState *s,
     IMX6GPUVector samples[4];
     uint32_t coordinates[4][2];
 
-    if (!width || !height || sampler) {
+    if (!width || !height || sampler >= GPU_FE_3D_TEXTURE_STATE_COUNT) {
         return false;
     }
     if (!isfinite(u) || !isfinite(v)) {

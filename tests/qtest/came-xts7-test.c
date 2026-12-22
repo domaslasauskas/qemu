@@ -13878,6 +13878,7 @@ static size_t gpu_append_gc880_load_state(uint8_t *commands, size_t offset,
                                           const uint32_t *values);
 
 static bool gpu_gc880_captured_starting_ui_mode;
+static bool gpu_gc880_use_sampler1;
 
 /*
  * Replay the captured loader glyph draw with its original atlas, indices and
@@ -13941,6 +13942,11 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
                             0x006d0490 : 0x009802df;
     uint32_t texture_config1 = 0x04321000;
     uint32_t texture_address = TEXTURE_BASE;
+    uint32_t sampler1_config = 0x00083152;
+    uint32_t sampler1_size = gpu_gc880_captured_starting_ui_mode ?
+                             0x006d0490 : 0x009802df;
+    uint32_t sampler1_config1 = 0x04321000;
+    uint32_t sampler1_address = TEXTURE_BASE;
     uint32_t texture_log_size = 0x20039d30;
     uint32_t blend = 0x05110511;
     uint32_t color_config = 0x06100f10;
@@ -13959,8 +13965,10 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
         0xbf800000, 0x3f4ccccd, 0, 0x3f800000,
     };
     uint32_t pixel_uniforms[8];
+    uint32_t pixel_shader[ARRAY_SIZE(ps)];
     uint8_t *target = g_malloc(TARGET_SIZE);
     uint8_t *resolved = g_malloc(RESOLVED_SIZE);
+    uint8_t *decoy = g_malloc0(130816);
     gchar *fixture_data[6] = { NULL };
     gsize fixture_size[6] = { 0 };
     static const char *legacy_fixture_names[] = {
@@ -14045,6 +14053,14 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
         pixel_uniforms[3] = 0x3d75c28f;
     }
     qtest_memwrite(qts, TEXTURE_BASE, fixture_data[0], fixture_size[0]);
+    memcpy(pixel_shader, ps, sizeof(pixel_shader));
+    if (gpu_gc880_use_sampler1) {
+        /* Sampler 0 must be ignored; sampler 1 owns the captured atlas. */
+        texture_address = RAM_BASE + 0x700000;
+        qtest_memwrite(qts, texture_address, decoy, fixture_size[0]);
+        sampler1_address = TEXTURE_BASE;
+        pixel_shader[0] |= 1U << 27;
+    }
     qtest_memwrite(qts, INDEX_BASE, fixture_data[1], fixture_size[1]);
     qtest_memwrite(qts, VERTEX_BASE, fixture_data[2], fixture_size[2]);
     qtest_memwrite(qts, AUX_BASE, fixture_data[3], fixture_size[3]);
@@ -14130,8 +14146,8 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0x101c / 4, 1, false, &pixel_range);
     command_size = gpu_append_gc880_load_state(
-        commands, command_size, 0xc000 / 4 + 504 * 4, ARRAY_SIZE(ps), false,
-        ps);
+        commands, command_size, 0xc000 / 4 + 504 * 4,
+        ARRAY_SIZE(pixel_shader), false, pixel_shader);
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0x1004 / 4, 1, false, &pe_output);
     command_size = gpu_append_gc880_load_state(
@@ -14154,6 +14170,20 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
         commands, command_size, 0x21c0 / 4, 1, false, &texture_config1);
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0x2400 / 4, 1, false, &texture_address);
+    if (gpu_gc880_use_sampler1) {
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, (0x2000 + 0x40) / 4, 1, false,
+            &sampler1_config);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, (0x2040 + 0x40) / 4, 1, false,
+            &sampler1_size);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, (0x21c0 + 0x40) / 4, 1, false,
+            &sampler1_config1);
+        command_size = gpu_append_gc880_load_state(
+            commands, command_size, (0x2400 + 0x40) / 4, 1, false,
+            &sampler1_address);
+    }
     uint32_t texture_enable = 1;
     command_size = gpu_append_gc880_load_state(
         commands, command_size, 0x2180 / 4, 1, false, &texture_enable);
@@ -14409,12 +14439,22 @@ static void test_came_xts7_gpu_gc880_a8_glyph_reference(void)
     }
     g_free(target);
     g_free(resolved);
+    g_free(decoy);
 }
 
 static void test_came_xts7_gpu_gc880_a8_starting_ui_reference(void)
 {
     gpu_gc880_captured_starting_ui_mode = true;
     test_came_xts7_gpu_gc880_a8_glyph_reference();
+    gpu_gc880_captured_starting_ui_mode = false;
+}
+
+static void test_came_xts7_gpu_gc880_a8_starting_ui_sampler1(void)
+{
+    gpu_gc880_captured_starting_ui_mode = true;
+    gpu_gc880_use_sampler1 = true;
+    test_came_xts7_gpu_gc880_a8_glyph_reference();
+    gpu_gc880_use_sampler1 = false;
     gpu_gc880_captured_starting_ui_mode = false;
 }
 
@@ -26735,6 +26775,8 @@ int main(int argc, char **argv)
                    test_came_xts7_gpu_gc880_a8_glyph_reference);
     qtest_add_func("came-xts7/gpu-gc880-a8-starting-ui-reference",
                    test_came_xts7_gpu_gc880_a8_starting_ui_reference);
+    qtest_add_func("came-xts7/gpu-gc880-a8-starting-ui-sampler1",
+                   test_came_xts7_gpu_gc880_a8_starting_ui_sampler1);
     qtest_add_func("came-xts7/gpu-frame695-tiled-color-target-render",
                    test_came_xts7_gpu_frame695_tiled_color_target);
     qtest_add_func("came-xts7/gpu-frame695-tiled-color-depth-disabled-render",

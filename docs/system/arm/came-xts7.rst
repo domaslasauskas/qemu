@@ -2755,3 +2755,12 @@ full-screen output or resolve-to-IPU scanout parity. The Round313 screenshot's
 horizontal bands are consistent with the earlier tiled-as-linear texture
 interpretation, but the screenshot is rendered output rather than raw atlas
 memory. Other glyphs, the full Qt home screen and AC5 remain open.
+
+Round364 also enables the GC880 pixel shader to select texture samplers 0
+through 11. Its qtest reruns the captured Starting UI label through sampler 1
+while sampler 0 reads a transparent decoy, then checks the same physical
+framebuffer crop and captured resolve. This verifies sampler selection with a
+guest-visible draw. Mesa's Etnaviv driver builds sampler state per view in
+``src/gallium/drivers/etnaviv/etnaviv_texture_state.c``. The capture remains
+proprietary XTS evidence. Vertex-shader texture sampling, additional
+simultaneous slots, complete screen output and AC5 remain open.

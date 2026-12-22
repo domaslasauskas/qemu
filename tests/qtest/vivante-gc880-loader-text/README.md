@@ -90,3 +90,14 @@ memory itself. Its appearance is consistent with the earlier linear-row
 interpretation of tiled texture data. The current focused replay verifies the
 captured text draw and resolve path; other glyph draws, UI text, texture
 formats, screen scanout, and overall XTS7 visual parity remain open.
+
+Round364 also replays the same label shader with sampler index 1. Sampler 0 is
+configured to read a transparent decoy buffer, while sampler 1 points to the
+captured atlas. The physical framebuffer crop and resolve assertions remain
+unchanged, so passing proves that the shader fetches the selected sampler
+slot. Etnaviv's sampler-state builder indexes independent sampler views in
+the texture state array; see
+`Mesa etnaviv_texture_state.c <https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa/+/master/src/gallium/drivers/etnaviv/etnaviv_texture_state.c>`_.
+The workload and atlas are proprietary XTS captures, not Etnaviv-generated
+inputs. Vertex-shader texture sampling and more than two simultaneous slots
+remain untested.
